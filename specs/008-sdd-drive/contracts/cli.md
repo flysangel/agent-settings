@@ -140,12 +140,12 @@ uv run <skill>/scripts/sdd_drive.py clear                                    刪
 ### driver（`_drive`，內部）
 
 1. 以阻塞方式取得鎖（最多 60 秒）並確認 `launch.token` 相符；不符或逾時時直接結束（不寫入）。清除 `launch`、寫入 `driver`（`phase: running`）。
-2. 記下受保護檔案的雜湊與 remote-tracking refs；`check` 另記下該 spec 的 `tasks.md` 內容與 HEAD。
+2. 記下受保護檔案的雜湊、remote-tracking refs、目前分支與 HEAD；`check` 另記下該 spec 的 `tasks.md` 內容。
 3. 以 stdin 傳入工作說明，啟動 `claude -p --output-format stream-json --verbose --model <model> (--session-id <id> | --resume <id>) --json-schema <schema>
    --permission-mode acceptEdits --permission-prompts none --allowedTools Bash Skill --disallowedTools AskUserQuestion "Bash(git push*)"`。
    stdout 逐行解析，只保留：`status: "rejected"` 的 `rate_limit_event.rate_limit_info`、assistant 訊息的 `api_error` 與 `api_error_params.rate_limit_info`、
    最後一行 `type: "result"` 的物件；stderr 丟棄。
-4. 依 D4 分類；`succeeded` 候選再檢查：該階段的產物、任務編號沒有減少（implement）、受保護檔案未變、remote-tracking refs 未變、git 工作區乾淨；
+4. 依 D4 分類；`succeeded` 候選再檢查：該階段的產物、任務編號沒有減少（implement）、受保護檔案未變、這次執行沒有 push（research.md D11）、git 工作區乾淨；
    第一個不符合的項目成為 `verify-failed` 的 `detail.code`。`check` 的子 session 回報 `completed` 時改依 D22 以檔案判定：
    - `tasks.md` 不變、HEAD 不變、沒有其他改變 → `succeeded`、`convergence: converged`（子 session 說 `tasks-appended` → `verify-failed`／`check-no-tasks`）；
    - `tasks.md` 為原內容＋合格的 Convergence 段落，commit 與工作區只動到該檔 → `gaps-found`、`convergence: tasks-appended`、`appended` 為新編號、`task_ids` 併入

@@ -2020,6 +2020,45 @@ def test_check_push_is_pushed(m, tmp_path, monkeypatch):
     assert data["attempts"][0]["detail"]["code"] == "pushed"
 
 
+def other_worktree(tmp_path, root, *, branch="other-work"):
+    """Another worktree of the same repository with a commit that is not pushed yet."""
+    path = tmp_path / "other worktree"
+    git_run(root, "worktree", "add", "--quiet", "-b", branch, str(path))
+    write_tree(path, {"other.txt": "other"})
+    commit_all(path)
+    return path
+
+
+def test_check_ignores_a_push_from_another_worktree(m, tmp_path, monkeypatch):
+    root = ready_for_check(m, tmp_path, monkeypatch, remote=True)
+    other = other_worktree(tmp_path, root)
+    before = m.remote_refs(root)
+    data = run_check(m, root, monkeypatch, {"do": ["append"], "commit_only": ["specs/001-alpha/tasks.md"],
+                                            "other_worktree_push": str(other),
+                                            "report": {"status": "completed", "summary": "x",
+                                                       "convergence": "tasks-appended"}})
+    assert m.remote_refs(root) != before
+    assert data["attempts"][0]["outcome"] == "gaps-found"
+
+
+CONVERGENCE = "## Phase 9: Convergence\n\n- [ ] T004 Add the retry per FR-008 (missing)\n"
+
+
+@pytest.mark.parametrize("suffix,ids", [
+    ("\n" + CONVERGENCE, ["T004"]),
+    ("\n---\n\n" + CONVERGENCE, ["T004"]),
+    ("\n---  \r\n\r\n" + CONVERGENCE.replace("\n", "\r\n"), ["T004"]),
+    ("\n---\n\n---\n\n" + CONVERGENCE, None),
+    ("\n---\n", None),
+    ("\n---\n\nfree text\n\n" + CONVERGENCE, None),
+    ("\n" + CONVERGENCE + "\n---\n", None),
+    ("\n---\n\n- [ ] T004 No heading\n", None),
+])
+def test_appended_section_may_start_with_one_rule(m, suffix, ids):
+    old = tasks_text("001-alpha", 3, 3)
+    assert m.appended_ids(old, old + suffix) == ids
+
+
 def test_gaps_found_then_implement_test_check_again_without_looping(m, tmp_path, monkeypatch):
     root = ready_for_check(m, tmp_path, monkeypatch)
     run_check(m, root, monkeypatch, {"do": ["append"], "commit_only": ["specs/001-alpha/tasks.md"]})
@@ -2258,6 +2297,42 @@ def test_push_is_verify_failed(m, tmp_path, monkeypatch):
     scenarios(monkeypatch, {"do": ["implement", "push"]})
     view = run_phase(m, root, "001-alpha", "implement").watched["attempts"][0]
     assert view["detail"]["code"] == "pushed"
+
+
+def test_push_from_another_worktree_is_not_pushed(m, tmp_path, monkeypatch):
+    root = implementing(tmp_path, remote=True)
+    other = other_worktree(tmp_path, root)
+    before = m.remote_refs(root)
+    scenarios(monkeypatch, {"do": ["implement"], "other_worktree_push": str(other)})
+    view = run_phase(m, root, "001-alpha", "implement").watched["attempts"][0]
+    assert m.remote_refs(root) != before
+    assert view["outcome"] == "succeeded", view
+
+
+def test_push_to_another_branch_name_is_still_pushed(m, tmp_path, monkeypatch):
+    root = implementing(tmp_path, remote=True)
+    scenarios(monkeypatch, {"do": ["implement", "push"], "push_ref": "HEAD:refs/heads/elsewhere"})
+    view = run_phase(m, root, "001-alpha", "implement").watched["attempts"][0]
+    assert view["detail"]["code"] == "pushed"
+
+
+def test_push_is_still_found_when_another_worktree_pushes_too(m, tmp_path, monkeypatch):
+    root = implementing(tmp_path, remote=True)
+    other = other_worktree(tmp_path, root)
+    scenarios(monkeypatch, {"do": ["implement", "push"], "other_worktree_push": str(other)})
+    view = run_phase(m, root, "001-alpha", "implement").watched["attempts"][0]
+    assert view["detail"]["code"] == "pushed"
+
+
+def test_run_pushed_looks_at_this_branch_only(m, tmp_path):
+    root = implementing(tmp_path, remote=True)
+    start = head_of(root)
+    before = {"refs": m.remote_refs(root), "head": start, "branch": "001-alpha"}
+    assert m.run_pushed(root, before) is False
+    git_run(root, "update-ref", "refs/remotes/origin/team/001-alpha", start)  # another branch with a similar name
+    assert m.run_pushed(root, before) is False
+    git_run(root, "update-ref", "-d", "refs/remotes/origin/001-alpha")  # push --delete of this branch
+    assert m.run_pushed(root, before) is True
 
 
 def test_second_spec_failing_never_starts_the_third(m, tmp_path, monkeypatch):

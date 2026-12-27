@@ -875,6 +875,34 @@ def remote_refs(root: Path) -> str:
     return done.stdout.decode("utf-8", "replace")
 
 
+def commits(root: Path, *revisions: str) -> set[str] | None:
+    done = run_cmd(["git", "rev-list", *revisions, "--"], root)
+    return set(done.stdout.decode("ascii", "replace").split()) if done.returncode == 0 else None
+
+
+def run_pushed(root: Path, before: dict) -> bool:
+    """Whether this run pushed: its branch changed on a remote, or a changed ref holds a commit made since before.
+
+    All worktrees share refs/remotes, so another session's push or fetch changes them too and does not count.
+    """
+    old, new = (dict(line.rsplit(" ", 1) for line in text.splitlines()) for text in (before["refs"], remote_refs(root)))
+    changed = changed_keys(old, new)
+    if not changed:
+        return False
+    remotes = run_cmd(["git", "remote"], root).stdout.decode("utf-8", "replace").splitlines()
+    if any(f"refs/remotes/{remote}/{before['branch']}" in changed for remote in remotes):
+        return True
+    since = [f"^{before['head']}"] if before["head"] else []
+    made = commits(root, "HEAD", *since)
+    if made is None:
+        return True  # cannot tell: report it rather than miss a push
+    for value in {new[ref] for ref in changed if ref in new}:
+        held = commits(root, value, *since)
+        if held is None or held & made:
+            return True
+    return False
+
+
 def prepare_branch(root: Path, name: str) -> None:
     """Stay, create from HEAD, or switch when HEAD is an ancestor; never merge or reset."""
     branch = current_branch(root)
@@ -2438,6 +2466,7 @@ def run_child(root: Path, attempt_id: int) -> None:
         "refs": remote_refs(root) if git else "",
         "tasks": read_text(tasks_file) if phase == "check" else None,
         "head": head(root) if git else None,
+        "branch": current_branch(root) if git else None,
         "tree": tree_hashes(root, git) if phase == "check" else None,
     }
     earlier = [a for a in state["attempts"] if a["spec"] == spec and a["phase"] == phase and a["id"] < attempt_id]
@@ -2551,7 +2580,7 @@ def verify_phase(root: Path, attempt: dict, before: dict, git: bool) -> dict:
         changed = changed_keys(before["protected"], protected_hashes(root))
         if changed:
             code, paths = "protected-changed", changed
-    if code is None and git and remote_refs(root) != before["refs"]:
+    if code is None and git and run_pushed(root, before):
         code = "pushed"
     if code is None and git:
         dirty = dirty_paths(root)
@@ -2566,6 +2595,7 @@ def verify_phase(root: Path, attempt: dict, before: dict, git: bool) -> dict:
 
 
 CONVERGENCE_HEADING = re.compile(r"^## Phase \d+: Convergence\s*$")
+RULE = re.compile(r"^---\s*$")
 OPEN_TASK = re.compile(r"^- \[ \] (T\d{3,})\b")
 
 
@@ -2581,10 +2611,15 @@ def appended_ids(old: str, new: str) -> list[str] | None:
         lines = lines[1:]
     old_ids = [int(task_id[1:]) for task_id, _ in task_entries(old)]
     top = max(old_ids) if old_ids else 0
-    headings = 0
+    rules = headings = 0
     ids: list[str] = []
     for line in lines:
         if not line.strip():
+            continue
+        if RULE.match(line):  # speckit-converge often separates its section with one rule
+            if rules or headings:
+                return None
+            rules += 1
             continue
         if CONVERGENCE_HEADING.match(line):
             if headings or ids:
@@ -2630,7 +2665,7 @@ def verify_check(root: Path, attempt: dict, report: dict, before: dict, git: boo
         ids = appended_ids(old, new)
         if ids is None:
             return failed("check-rewrote-tasks", [tasks_rel])
-    if git and remote_refs(root) != before["refs"]:
+    if git and run_pushed(root, before):
         return failed("pushed")
     if git:
         dirty = dirty_paths(root)

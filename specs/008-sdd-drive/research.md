@@ -337,7 +337,10 @@ Windows 上對應的做法是 `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP`（�
 - **commit**：子 session 每完成一份文件或一組任務就 commit 到目前分支（`home/CLAUDE.md` 的偏好），訊息遵循專案與使用者的 CLAUDE.md；
   MUST NOT 切換、建立、刪除分支，MUST NOT amend、rebase、reset、merge。
 - **push**：一律不 push（`home/CLAUDE.md`：只在明確要求時才 push；全自動流程中沒有人能明確要求）。三層保護：工作說明禁止、
-  `--disallowedTools "Bash(git push*)"`、`run` 前後比對 remote-tracking refs（`git for-each-ref refs/remotes`），有變化時 `verify-failed`（`pushed`）。
+  `--disallowedTools "Bash(git push*)"`、`run` 前後比對 remote-tracking refs（`git for-each-ref refs/remotes`），這次執行有 push 時 `verify-failed`（`pushed`）。
+  同一個 repository 的所有 worktree 共用這些 refs，其他 session 的 push 或 fetch 也會改變它們，因此只有下列情況算是這次執行 push：
+  目前分支在任一 remote 的 ref 改變（含新增、刪除），或改變的 ref 含有這次執行新增的 commit；無法判斷時視為 push。
+  已知限制：子 session 推送其他分支原有的 commit 時不會察覺，由前兩層保護涵蓋。
 - 不是 git repository：跳過分支、未提交變更與 push 的檢查，工作說明告訴子 session 不要 commit；`status` 的 `git: false` 讓主 session 說明
   「無法依版本紀錄判斷變更」（Edge Case）。
 
@@ -452,7 +455,7 @@ spec 編號、原子寫入、機密樣式（004、007 的做法）；載入失�
 - **位置**：每份 spec 的第四個子 session 階段 `check`，在「任務全部勾選＋測試通過」之後；以 Skill 工具呼叫 `speckit-converge`（Spec Kit，FR-023「MUST NOT 自行手寫」）。
 - **判定只看檔案**（E12）。driver 在啟動前記下 `tasks.md` 的內容、HEAD、受保護檔案與 remote refs，結束後比對：
   - `tasks.md` 不變、HEAD 不變、工作區乾淨、沒有其他檔案改變 → `succeeded`，`convergence: converged`。
-  - `tasks.md` = 原內容＋合格的附加段落（只含空行、一行 `## Phase N: Convergence`、未勾選的 `- [ ] Tnnn …` 任務行與縮排的續行；新任務編號都大於原最大編號），
+  - `tasks.md` = 原內容＋合格的附加段落（只含空行、標題前至多一條 `---` 分隔線、一行 `## Phase N: Convergence`、未勾選的 `- [ ] Tnnn …` 任務行與縮排的續行；新任務編號都大於原最大編號），
     且從原 HEAD 起的 commit 與工作區只動到這個 spec 的 `tasks.md` → `gaps-found`，把附加的任務編號併入 `task_ids`（之後 implement 不得刪除它們，D9 的 `tasks-removed`）。
   - 子 session 說 converged 但檔案有合格的附加段落 → 以檔案為準記 `gaps-found`，`detail.code: report-mismatch` 一併回報。
   - 子 session 說找到漏做但 `tasks.md` 沒有變 → `verify-failed`（`check-no-tasks`）：沒有證據，不當成 converged，也不當成漏做。

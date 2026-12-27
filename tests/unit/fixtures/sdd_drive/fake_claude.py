@@ -308,7 +308,9 @@ def main() -> int:
         if staged:
             git("commit", "--quiet", "-m", f"fake {phase} for {spec_dir.name}")
     if "push" in actions:
-        git("push", "--quiet", "origin", "HEAD")
+        git("push", "--quiet", "origin", scenario.get("push_ref", "HEAD"))
+    if scenario.get("other_worktree_push"):  # someone else pushes from another worktree of this repository
+        git("-C", scenario["other_worktree_push"], "push", "--quiet", "origin", "HEAD")
     if scenario.get("sleep"):
         time.sleep(float(scenario["sleep"]))
     for event in scenario.get("events") or []:
