@@ -814,7 +814,8 @@ def _apply_init(root: Path, record: Record | None, version: str, sources: dict, 
     for path in create + [RECORD_PATH]:
         new_dirs.update(_missing_dirs(root, path))
 
-    result = Record("applying", version, list(entries.values()), sorted(new_dirs))
+    created_before = record.repository_created if record else False
+    result = Record("applying", version, list(entries.values()), sorted(new_dirs), repository_created=created_before)
 
     # ---- apply
     staged = []

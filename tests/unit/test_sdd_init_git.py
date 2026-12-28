@@ -732,6 +732,20 @@ def test_remove_keeps_the_repository_and_every_commit(init, make_project):
     assert sorted(status(root).splitlines()) == sorted(f" D {p}" for p in CREATED + [RECORD])
 
 
+def test_filling_in_a_missing_file_keeps_repository_created(init, make_project):
+    root = make_project(git=False)
+    init(root)
+    (root / SKILL).unlink()
+
+    assert init(root)[0] == 0
+
+    assert (root / SKILL).is_file()
+    assert json.loads((root / RECORD).read_bytes())["repository_created"] is True
+    code, out, _ = init(root, "remove")
+    assert code == 0
+    assert git_lines(out) == [f"{KEPT} The deletions are not committed."]
+
+
 def test_remove_after_a_failed_initial_commit_leaves_nothing_in_the_index(init, make_project, monkeypatch, tmp_path):
     root = make_project(git=False)
     without_identity(monkeypatch, tmp_path)
