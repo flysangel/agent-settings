@@ -120,3 +120,12 @@ unknown 時導入成功，不建立 repository 是規定的行為而不是失敗
 - commit 失敗：不設定身分、`commit.gpgSign` 配上不存在的 `gpg.program`、`init.templateDir` 內放會拒絕的 `pre-commit` hook。
 - `git init` 失敗：以既有的測試替換方式讓 `git` 函式對 `init` 回傳失敗。
 - 跨平台：既有的 e2e 改由 `/sdd-init` 的初始 commit 產生 bundle，由另一個平台 clone 後執行 Spec Kit 腳本，涵蓋 FR-004。
+
+## R11. 實作時的決定
+
+- `unknown` 的原因不含本機路徑（git 自己的錯誤文字除外），讓兩個平台的輸出格式相同。
+- 移除時先刪除導入紀錄，再取消加入 index：紀錄此時已不在工作目錄，`git rm --cached` 不會因內容不同而拒絕。
+- 寫入紀錄失敗時刪除暫存檔 `sdd-init.json.tmp`，避免依 stderr 指令執行 `git add .specify` 時把它提交進去。
+- 測試用的假官方工具把 `.sh` 設為可執行，與真正的工具相同；否則在 Linux 上初始 commit 後工作區會顯示模式差異。
+- 既有測試中需要「不在任何 repository 內」的情境，改以替換狀態判定維持；`tests/integration/test_sdd_update_real.py`
+  的比對專案改為先 `git init`，因為測試環境沒有 git 身分。
