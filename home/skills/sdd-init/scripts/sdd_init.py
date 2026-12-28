@@ -52,6 +52,9 @@ COPIES_DIR = ".specify/sdd-update/"
 COPY_SUFFIX = ".new"
 ORIGINS = ("speckit", "sdd-init", "sdd-update")
 
+# With any of these set, "no repository found" says nothing about the directory itself.
+GIT_LOCATION_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR")
+
 NEXT_STEPS = (
     "Next: run /sdd-grill to be questioned until the constitution and specs are decided.",
     "Or use Spec Kit directly: run /speckit-constitution, then /speckit-specify.",
@@ -196,6 +199,43 @@ def find_project_root(cwd: Path) -> Path:
 def is_git_work_tree(root: Path) -> bool:
     done = git(root, "rev-parse", "--is-inside-work-tree")
     return done is not None and done.returncode == 0 and _text(done.stdout).strip() == "true"
+
+
+def repository_state(root: Path) -> tuple[str, str]:
+    """("inside" | "none" | "unknown", reason); only "unknown" has a reason.
+
+    "none" allows creating a repository, so it takes two proofs: git says it
+    found none, and no directory from root upwards holds a .git entry.
+    """
+    try:
+        done = subprocess.run(
+            ["git", "rev-parse", "--git-dir"],
+            cwd=root,
+            env={**os.environ, "LC_ALL": "C"},  # the message below must not be translated
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+        )
+    except OSError:
+        return "unknown", "git could not be started"
+    if done.returncode == 0:
+        return "inside", ""
+    message = _text(done.stderr).strip()
+    if not message.startswith("fatal: not a git repository (or any"):
+        first = message.splitlines()[0] if message else f"git exited with code {done.returncode}"
+        return "unknown", _one_line(first)
+    named = [name for name in GIT_LOCATION_VARIABLES if name in os.environ]
+    if named:
+        return "unknown", f"the environment sets {', '.join(named)}"
+    start = Path(root).resolve()
+    for directory in (start, *start.parents):
+        try:
+            os.lstat(directory / ".git")
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return "unknown", "a directory above this project cannot be checked for .git"
+        return "unknown", "there is a .git here or above that git does not accept as a repository"
+    return "none", ""
 
 
 def _listed_paths(root: Path, *args: str) -> set[str]:

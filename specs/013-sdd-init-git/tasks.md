@@ -25,7 +25,7 @@ description: "013 sdd-init 補上 git repository 的建立：任務清單"
 **Purpose**: 紀錄欄位與狀態判定。這一階段不改變任何指令的行為。
 
 - [X] T001 在 `home/skills/sdd-init/scripts/sdd_init.py` 的 `Record`、`serialize_record`、`load_record` 加入欄位 `data-model.md` `Record.repository_created`；在 `home/skills/sdd-update/scripts/sdd_update.py` 改寫紀錄的兩處 `S.Record(...)`（`applying` 與 `complete`）帶過它；測試寫在新檔 `tests/unit/test_sdd_init_git.py`（讀寫、沒有欄位的紀錄重新寫出時位元組不變、非 boolean 視為無法解析）與 `tests/unit/test_sdd_update.py`（更新後欄位仍在）
-- [ ] T002 在 `home/skills/sdd-init/scripts/sdd_init.py` 新增判定 `data-model.md`「Repository 狀態」（`inside`、`none`、`unknown` 加一行原因）的函式，依 `research.md` R1，先不接到指令；在 `tests/unit/test_sdd_init_git.py` 以真正的 git 測試三種狀態（根目錄、子目錄、worktree、尚無 commit、bare、`GIT_DIR` 等環境變數、空的 `.git` 目錄、內容損壞的 `.git` 檔案、擁有者不符依 `research.md` R10）
+- [X] T002 在 `home/skills/sdd-init/scripts/sdd_init.py` 新增判定 `data-model.md`「Repository 狀態」（`inside`、`none`、`unknown` 加一行原因）的函式，依 `research.md` R1，先不接到指令；在 `tests/unit/test_sdd_init_git.py` 以真正的 git 測試三種狀態（根目錄、子目錄、worktree、尚無 commit、bare、`GIT_DIR` 等環境變數、空的 `.git` 目錄、內容損壞的 `.git` 檔案、擁有者不符依 `research.md` R10）
 
 **Checkpoint**: 既有行為不變，全部測試通過。
 
