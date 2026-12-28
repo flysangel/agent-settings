@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import FAKE_VERSION, fake_official_files, git_run, snapshot, write_fake_official_output, write_tree
+from conftest import FAKE_VERSION, fake_official_files, find_bash, git_run, snapshot, write_fake_official_output, write_tree
 
 RECORD = ".specify/sdd-init.json"
 
@@ -408,3 +408,203 @@ def test_an_earlier_import_that_cannot_be_judged_only_says_why(init, sdd_init, m
     assert len(out) == 2
     assert snapshot(root, with_mtime=True) == before
     assert init.official_versions == []
+
+
+# =============================================================== US1: failures
+
+MESSAGE = f"chore: add Spec Kit {FAKE_VERSION} with sdd-init"
+COMMIT_COMMAND = f'git commit -m "{MESSAGE}"'
+WILL_NOT_COMMIT = "Running /sdd-init again will not commit: the project is already in a repository."
+INIT_FAILED = "Git: no repository was created: git init failed."
+COMMIT_FAILED = "Git: created a repository, but the initial commit failed."
+
+
+def add_config(text: str) -> None:
+    config = Path(os.environ["GIT_CONFIG_GLOBAL"])
+    config.write_bytes(config.read_bytes() + text.encode("utf-8"))
+
+
+def commands(err: str) -> list[str]:
+    """The commands sdd-init lists; git's own output above them may hold examples of its own."""
+    _, _, listed = err.partition("Fix the cause, then run:\n")
+    return [text.strip() for text in listed.splitlines() if text.startswith("  git ")]
+
+
+def run_commands(root: Path, err: str) -> None:
+    for command in commands(err):
+        done = subprocess.run([find_bash(), "-c", command], cwd=root, capture_output=True)
+        assert done.returncode == 0, (command, done.stderr)
+
+
+def assert_import_kept(root: Path, out: list[str]) -> None:
+    for rel, content in fake_official_files().items():
+        assert (root / rel).read_bytes() == content.encode("utf-8"), rel
+    assert json.loads((root / RECORD).read_bytes())["status"] == "complete"
+    assert f"Spec Kit {FAKE_VERSION} initialized: {len(CREATED)} created, 0 skipped." in out
+    assert out[-2].startswith("Next: ")
+
+
+def assert_initial_commit_is_complete(root: Path) -> None:
+    files = committed(root)
+    assert sorted(files) == sorted(CREATED + [RECORD])
+    assert {p for p, mode in files.items() if mode == "100755"} == set(OFFICIAL_SH)
+    assert commits(root) == 1 and status(root) == ""
+
+
+def without_identity(monkeypatch, tmp_path: Path) -> Path:
+    config = tmp_path / "empty-gitconfig"
+    config.write_bytes(b"")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    for name in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL"):
+        monkeypatch.delenv(name, raising=False)
+    return config
+
+
+def test_without_an_identity_the_commit_fails_and_the_command_finishes_it(init, make_project, monkeypatch, tmp_path):
+    root = make_project(git=False)
+    config = without_identity(monkeypatch, tmp_path)
+
+    code, out, err = init(root)
+
+    assert code == 5
+    assert_import_kept(root, out)
+    assert git_lines(out) == [COMMIT_FAILED]
+    assert commits(root) == 0
+    assert err.startswith("error: git commit failed: ")
+    assert "user.name" in err and "user.email" in err and WILL_NOT_COMMIT in err
+    assert commands(err) == [COMMIT_COMMAND]
+    assert config.read_bytes() == b"", "no identity is set for the maintainer"
+
+    # Running again does not commit: the project is in a repository now.
+    assert init(root)[0] == 0 and commits(root) == 0
+
+    config.write_bytes(b"[user]\n\tname = test\n\temail = test@example.invalid\n")
+    run_commands(root, err)
+    assert_initial_commit_is_complete(root)
+
+
+def test_a_signing_failure_is_reported_and_not_bypassed(init, make_project, tmp_path):
+    missing = (tmp_path / "no-such-gpg").as_posix()
+    add_config(f"[commit]\n\tgpgSign = true\n[gpg]\n\tprogram = {missing}\n")
+    root = make_project(git=False)
+
+    code, out, err = init(root)
+
+    assert code == 5
+    assert_import_kept(root, out)
+    assert git_lines(out) == [COMMIT_FAILED]
+    assert commits(root) == 0 and "user.email" not in err
+    assert commands(err) == [COMMIT_COMMAND]
+
+
+def test_a_rejecting_hook_is_reported_with_its_last_lines(init, make_project, tmp_path):
+    template = tmp_path / "template"
+    hook = "#!/bin/sh\nfor i in $(seq 1 30); do echo \"hook line $i\" >&2; done\nexit 1\n"
+    write_tree(template, {"hooks/pre-commit": hook})
+    os.chmod(template / "hooks" / "pre-commit", 0o755)
+    add_config(f"[init]\n\ttemplateDir = {template.as_posix()}\n")
+    root = make_project(git=False)
+
+    code, out, err = init(root)
+
+    assert code == 5 and commits(root) == 0
+    assert_import_kept(root, out)
+    assert "hook line 30" in err and "hook line 16" in err.splitlines()
+    assert "hook line 15" not in err.splitlines()
+
+
+def fail_git(sdd_init, monkeypatch, subcommand: str) -> None:
+    real_git = sdd_init.git
+
+    def failing(cwd, *args):
+        if subcommand in args:
+            return subprocess.CompletedProcess(["git", *args], 128, b"", b"fatal: it broke\n")
+        return real_git(cwd, *args)
+
+    monkeypatch.setattr(sdd_init, "git", failing)
+
+
+def test_a_failing_git_init_keeps_the_files(init, sdd_init, make_project, monkeypatch):
+    root = make_project(git=False)
+    with monkeypatch.context() as patch:
+        fail_git(sdd_init, patch, "init")
+        code, out, err = init(root)
+
+    assert code == 5
+    assert_import_kept(root, out)
+    assert git_lines(out) == [INIT_FAILED]
+    assert not (root / ".git").exists()
+    assert err.splitlines()[:2] == ["error: git init failed: it broke", "fatal: it broke"]
+    assert "run /sdd-init again" in err and commands(err) == []
+
+    assert init(root)[0] == 0
+    assert_initial_commit_is_complete(root)
+
+
+@pytest.mark.parametrize("step", ["git add", "writing the record"])
+def test_a_failure_before_the_commit_can_be_finished_by_hand(init, sdd_init, make_project, monkeypatch, step):
+    root = make_project(git=False)
+    with monkeypatch.context() as patch:
+        if step == "git add":
+            fail_git(sdd_init, patch, "add")
+        else:
+            real_write = sdd_init.write_record
+
+            def write(target, record):
+                if record.repository_created:
+                    raise OSError("disk full")
+                real_write(target, record)
+
+            patch.setattr(sdd_init, "write_record", write)
+        code, out, err = init(root)
+
+    assert code == 5
+    assert_import_kept(root, out)
+    assert git_lines(out) == [COMMIT_FAILED]
+    assert (root / ".git").is_dir() and commits(root) == 0
+    assert err.startswith(f"error: {step} failed: ")
+    assert WILL_NOT_COMMIT in err and "excluded" not in err
+    assert commands(err) == [
+        "git add .specify .claude/skills/speckit-*",
+        "git add --chmod=+x .specify/scripts/bash/*.sh",
+        COMMIT_COMMAND,
+    ]
+    run_commands(root, err)
+    assert_initial_commit_is_complete(root)
+
+
+def test_an_ignored_record_fails_the_commit(init, make_project):
+    root = make_project(git=False)
+    write_tree(root, {".gitignore": "sdd-init.json\n"})
+
+    code, out, err = init(root)
+
+    assert code == 5 and commits(root) == 0
+    assert_import_kept(root, out)
+    assert err.startswith(f"error: git add failed: {RECORD} is ignored by git")
+    assert json.loads((root / RECORD).read_bytes())["repository_created"] is True
+
+
+def test_a_modified_file_is_pointed_out_before_the_manual_git_add(init, sdd_init, make_project, monkeypatch):
+    root = make_project(git=False)
+    import_without_repository(init, sdd_init, monkeypatch, root)
+    (root / SKILL).write_bytes(b"changed\n")
+    fail_git(sdd_init, monkeypatch, "add")
+
+    code, out, err = init(root)
+
+    assert code == 5
+    assert out[0] == f"excluded  {SKILL} (modified since init, not committed)"
+    assert "check the files listed as excluded" in err
+
+
+def test_a_failed_import_creates_no_repository(init, sdd_init, make_project, monkeypatch):
+    root = make_project(git=False)
+
+    def failing_copy(source, target):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(sdd_init, "copy_new_file", failing_copy)
+
+    assert init(root)[0] == 1
+    assert not (root / ".git").exists()

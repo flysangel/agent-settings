@@ -369,8 +369,12 @@ def write_record(root: Path, record: Record) -> None:
     target = root / RECORD_PATH
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_name(target.name + ".tmp")
-    temporary.write_bytes(serialize_record(record))
-    os.replace(temporary, target)
+    try:
+        temporary.write_bytes(serialize_record(record))
+        os.replace(temporary, target)
+    except OSError:
+        temporary.unlink(missing_ok=True)  # it must not end up in a commit
+        raise
 
 
 def load_record(root: Path) -> Record | None:
@@ -771,7 +775,7 @@ def _already_outside_work_tree(root: Path, record: Record) -> int:
     for text in NEXT_STEPS:
         print(text)
     if repository.failure:
-        report_repository_failure(repository.failure, record.speckit_version)
+        report_repository_failure(root, repository, record.speckit_version)
         return EXIT_REPOSITORY_FAILED
     return EXIT_OK
 
@@ -858,7 +862,7 @@ def _apply_init(root: Path, record: Record | None, version: str, sources: dict, 
     for text in NEXT_STEPS:
         print(text)
     if repository and repository.failure:
-        report_repository_failure(repository.failure, version)
+        report_repository_failure(root, repository, version)
         return EXIT_REPOSITORY_FAILED
     return EXIT_OK
 
@@ -883,6 +887,7 @@ class Repository:
     created: bool = False  # the repository and its initial commit were made
     excluded: list[str] = field(default_factory=list)  # text of the excluded lines
     lines: list[str] = field(default_factory=list)  # the Git: lines
+    modified: bool = False  # some file was left out because it was changed
     failure: RepositoryFailed | None = None
 
 
@@ -896,7 +901,7 @@ def _must(step: str, done: subprocess.CompletedProcess | None) -> subprocess.Com
     if done.returncode != 0:
         output = (_text(done.stdout) + _text(done.stderr)).strip()
         first = output.splitlines()[0] if output else f"git exited with code {done.returncode}"
-        raise RepositoryFailed(step, _one_line(first), output)
+        raise RepositoryFailed(step, _one_line(re.sub(r"^(fatal|error): ", "", first)), output)
     return done
 
 
@@ -941,6 +946,7 @@ def _initial_commit(root: Path, record: Record, result: Repository) -> None:
         problem = exc
     except OSError as exc:
         problem = RepositoryFailed("git add", _one_line(str(exc)))
+    result.modified = bool(modified)
     for path in sorted(modified | (ignored - {RECORD_PATH})):
         why = "modified since init" if path in modified else "ignored by git"
         result.excluded.append(f"{path} ({why}, not committed)")
@@ -1001,8 +1007,38 @@ def new_repository(root: Path, record: Record, state: str, reason: str) -> Repos
     return result
 
 
-def report_repository_failure(failure: RepositoryFailed, version: str) -> None:
-    error(f"error: {failure.step} failed: {failure.reason}")
+def _has_identity(root: Path) -> bool:
+    for name in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"):
+        done = git(root, "-c", "user.useConfigOnly=true", "var", name)
+        if done is None or done.returncode != 0:
+            return False
+    return True
+
+
+def report_repository_failure(root: Path, repository: Repository, version: str) -> None:
+    """The stderr lines for exit code 5: what failed, what is kept and what to do next."""
+    failure = repository.failure
+    commit = f'  git commit -m "{commit_message(version)}"'
+    error(f"error: {failure.step} failed: {failure.reason}", "\n".join(failure.output.splitlines()[-15:]))
+    if failure.step == "git init":
+        error("Spec Kit's files are kept, and no repository was created. Fix the cause, then run /sdd-init again.")
+        return
+    if failure.step == "git commit":
+        error("Spec Kit's files and the new repository are kept, and the files are in the git index.")
+        if not _has_identity(root):
+            error("git has no identity: set user.name and user.email to your own values (git config).")
+        error("Fix the cause, then run:", commit)
+    else:
+        error("Spec Kit's files and the new repository are kept.")
+        if repository.modified:
+            error("Before git add, check the files listed as excluded: the first command below would include them.")
+        error(
+            "Fix the cause, then run:",
+            "  git add .specify .claude/skills/speckit-*",
+            "  git add --chmod=+x .specify/scripts/bash/*.sh",
+            commit,
+        )
+    error("Running /sdd-init again will not commit: the project is already in a repository.")
 
 
 # ------------------------------------------------------------------ remove
