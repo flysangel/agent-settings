@@ -158,8 +158,12 @@ def fake_official_files(version: str = FAKE_VERSION) -> dict[str, str]:
 
 
 def write_fake_official_output(dest: Path, version: str = FAKE_VERSION) -> None:
-    """Write the fake official output into dest, the way `specify init` would."""
-    write_tree(dest, fake_official_files(version))
+    """Write the fake official output into dest, the way `specify init` would: .sh files are executable."""
+    files = fake_official_files(version)
+    write_tree(dest, files)
+    for rel in files:
+        if rel.endswith(".sh"):
+            os.chmod(dest / rel, 0o755)
 
 
 def git_run(cwd: Path, *args: str) -> str:
@@ -177,6 +181,10 @@ def make_project(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    # sdd-init commits in a repository it creates itself, so the identity cannot live in the repository.
+    config = home / "gitconfig"
+    config.write_bytes(b"[user]\n\tname = test\n\temail = test@example.invalid\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
     counter = {"n": 0}
 
     def factory(git: bool = True, name: str | None = None) -> Path:

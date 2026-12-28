@@ -229,12 +229,15 @@ def runner(sdd_update, sdd_init, capsys, monkeypatch):
 
 
 @pytest.fixture
-def old_project(sdd_init, make_project, capsys):
+def old_project(sdd_init, make_project, capsys, monkeypatch):
     """Factory: a project with OLD_VERSION brought in by sdd-init (fake official tool)."""
 
     def factory(git: bool = True, commit: bool = True) -> Path:
         root = make_project(git=git)
-        assert init_with_version(sdd_init, root, OLD_VERSION) == 0
+        with monkeypatch.context() as patch:
+            if not git:  # keep the project outside git: sdd-init would create a repository there
+                patch.setattr(sdd_init, "repository_state", lambda root: ("unknown", "kept outside git"))
+            assert init_with_version(sdd_init, root, OLD_VERSION) == 0
         capsys.readouterr()
         if git and commit:
             commit_all(root, "spec kit old")
@@ -840,10 +843,9 @@ def test_new_sh_is_staged_as_executable_when_git_ignores_file_modes(runner, old_
     assert entries(root)[tasks]["staged_executable"] is True
 
 
-def test_sh_never_staged_by_sdd_init_is_staged_by_the_update(runner, sdd_init, make_project, capsys):
+def test_sh_never_staged_by_sdd_init_is_staged_by_the_update(runner, old_project, capsys):
     # Brought in outside git, then the project became a repository: sdd-init staged nothing.
-    root = make_project(git=False)
-    assert init_with_version(sdd_init, root, OLD_VERSION) == 0
+    root = old_project(git=False)
     capsys.readouterr()
     git_run(root, "init", "--quiet")
     git_run(root, "config", "user.name", "test")

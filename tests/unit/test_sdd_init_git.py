@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import git_run
+from conftest import FAKE_VERSION, fake_official_files, git_run, snapshot, write_fake_official_output, write_tree
 
 RECORD = ".specify/sdd-init.json"
 
@@ -171,3 +171,188 @@ def test_a_repository_owned_by_someone_else_is_unknown(sdd_init, make_project, m
         pytest.skip("this git does not honour GIT_TEST_ASSUME_DIFFERENT_OWNER")
 
     assert state(sdd_init, root) == "unknown"
+
+# ============================================= US1: init creates the repository
+
+OFFICIAL = sorted(fake_official_files())
+OFFICIAL_SH = [p for p in OFFICIAL if p.endswith(".sh")]
+CREATED = sorted(OFFICIAL + [".specify/.gitattributes"])
+OTHER_FILES = "Git: other files are not committed. Review and commit them yourself before running /sdd-drive."
+CONSTITUTION = ".specify/memory/constitution.md"
+SKILL = ".claude/skills/speckit-plan/SKILL.md"
+
+
+class Init:
+    """Runs main() in-process; the official tool and the version lookup are replaced."""
+
+    def __init__(self, module, capsys, monkeypatch):
+        self.module, self.capsys, self.monkeypatch = module, capsys, monkeypatch
+        self.official_versions: list[str] = []
+
+    def official(self, version: str, dest: Path) -> None:
+        self.official_versions.append(version)
+        write_fake_official_output(Path(dest), version)
+
+    def __call__(self, root: Path, command: str = "init") -> tuple[int, list[str], str]:
+        self.monkeypatch.chdir(root)
+        self.capsys.readouterr()
+        code = self.module.main([command], resolve_version=lambda: FAKE_VERSION, run_official=self.official)
+        captured = self.capsys.readouterr()
+        return code, captured.out.splitlines(), captured.err
+
+
+@pytest.fixture
+def init(sdd_init, capsys, monkeypatch):
+    return Init(sdd_init, capsys, monkeypatch)
+
+
+def committed(root: Path, ref: str = "HEAD") -> dict[str, str]:
+    """Mode of every file in the commit."""
+    rows = git_run(root, "ls-tree", "-r", ref).splitlines()
+    return {row.split("\t", 1)[1]: row.split(" ")[0] for row in rows}
+
+
+def commits(root: Path) -> int:
+    done = subprocess.run(["git", "rev-list", "--count", "--all"], cwd=root, capture_output=True)
+    return int(done.stdout) if done.returncode == 0 else 0
+
+
+def status(root: Path) -> str:
+    return git_run(root, "status", "--porcelain", "--untracked-files=all")
+
+
+def git_lines(out: list[str]) -> list[str]:
+    return [text for text in out if text.startswith("Git:")]
+
+
+def created_line(root: Path, files: int) -> str:
+    short = git_run(root, "rev-parse", "--short", "HEAD").strip()
+    return f"Git: created a repository and the initial commit {short} with {files} files."
+
+
+def test_an_empty_directory_gets_a_repository_and_one_commit(init, make_project):
+    root = make_project(git=False)
+
+    code, out, err = init(root)
+
+    assert code == 0 and err == ""
+    assert git_lines(out) == [created_line(root, len(CREATED) + 1)]
+    assert commits(root) == 1 and status(root) == ""
+    files = committed(root)
+    assert sorted(files) == sorted(CREATED + [RECORD])
+    assert {p for p, mode in files.items() if mode == "100755"} == set(OFFICIAL_SH)
+    assert git_run(root, "log", "--format=%B").strip() == f"chore: add Spec Kit {FAKE_VERSION} with sdd-init"
+    assert not [text for text in out if text.startswith(("staged", "excluded"))]
+    record = json.loads(git_run(root, "show", f"HEAD:{RECORD}"))
+    assert record["repository_created"] is True
+    assert {e["path"] for e in record["entries"] if e["staged_executable"]} == set(OFFICIAL_SH)
+
+
+def test_the_maintainers_files_are_left_out_of_the_commit(init, make_project):
+    root = make_project(git=False)
+    write_tree(root, {"notes.txt": "mine\n", CONSTITUTION: "my constitution\n"})
+
+    code, out, _ = init(root)
+
+    assert code == 0
+    assert git_lines(out) == [created_line(root, len(CREATED)), OTHER_FILES]
+    assert sorted(committed(root)) == sorted([p for p in CREATED if p != CONSTITUTION] + [RECORD])
+    assert status(root).splitlines() == [f"?? {CONSTITUTION}", "?? notes.txt"]
+    assert (root / "notes.txt").read_bytes() == b"mine\n"
+    assert (root / CONSTITUTION).read_bytes() == b"my constitution\n"
+
+
+@pytest.mark.parametrize("shown", ["no", "normal"])
+def test_the_reminder_does_not_depend_on_status_show_untracked_files(init, make_project, shown):
+    root = make_project(git=False)
+    write_tree(root, {"notes.txt": "mine\n"})
+    config = Path(os.environ["GIT_CONFIG_GLOBAL"])
+    config.write_bytes(config.read_bytes() + f"[status]\n\tshowUntrackedFiles = {shown}\n".encode())
+
+    assert OTHER_FILES in init(root)[1]
+
+
+def test_a_clone_gets_the_executable_scripts(init, make_project, tmp_path):
+    root = make_project(git=False)
+    init(root)
+
+    git_run(tmp_path, "clone", "--quiet", str(root), str(tmp_path / "clone"))
+
+    assert committed(tmp_path / "clone") == committed(root)
+    assert status(tmp_path / "clone") == ""
+
+
+def test_a_second_run_changes_nothing(init, make_project):
+    root = make_project(git=False)
+    init(root)
+    before = snapshot(root, with_mtime=True)
+
+    code, out, err = init(root)
+
+    assert code == 0 and err == ""
+    assert out == [f"Spec Kit {FAKE_VERSION} is already initialized. Nothing changed."]
+    after = snapshot(root, with_mtime=True)
+    # git itself may refresh its index while looking.
+    assert {k: v for k, v in after.items() if not k.startswith(".git/")} == {
+        k: v for k, v in before.items() if not k.startswith(".git/")
+    }
+    assert commits(root) == 1
+
+
+def test_files_changed_since_an_earlier_partial_run_are_excluded(init, sdd_init, make_project, monkeypatch):
+    root = make_project(git=False)
+    real_copy = sdd_init.copy_new_file
+
+    def failing_copy(source, target):
+        if Path(target).name == "plan-template.md":
+            raise OSError("disk full")
+        real_copy(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sdd_init, "copy_new_file", failing_copy)
+        assert init(root)[0] == 1
+    assert not (root / ".git").exists(), "a failed import creates no repository"
+    (root / SKILL).write_bytes(b"changed\n")
+
+    code, out, _ = init(root)
+
+    assert code == 0
+    assert [text for text in out if text.startswith("excluded")] == [
+        f"excluded  {SKILL} (modified since init, not committed)"
+    ]
+    assert SKILL not in committed(root)
+    assert OTHER_FILES in out
+
+
+def test_ignored_files_are_listed_and_not_forced_in(init, make_project):
+    root = make_project(git=False)
+    write_tree(root, {".gitignore": "speckit-plan/\n*.json\n!sdd-init.json\n"})
+
+    code, out, _ = init(root)
+
+    assert code == 0
+    options = ".specify/init-options.json"
+    assert [text for text in out if text.startswith("excluded")] == [
+        f"excluded  {SKILL} (ignored by git, not committed)",
+        f"excluded  {options} (ignored by git, not committed)",
+    ]
+    assert sorted(committed(root)) == sorted([p for p in CREATED if p not in (SKILL, options)] + [RECORD])
+    # The ignore rules hide them; only the .gitignore itself is left to commit.
+    assert status(root).splitlines() == ["?? .gitignore"]
+
+
+def test_the_maintainers_git_settings_are_used(init, make_project, tmp_path):
+    hooks = tmp_path / "hooks"
+    write_tree(hooks, {"post-commit": "#!/bin/sh\necho ran > hook-ran.txt\n"})
+    os.chmod(hooks / "post-commit", 0o755)
+    config = Path(os.environ["GIT_CONFIG_GLOBAL"])
+    settings = f"[init]\n\tdefaultBranch = trunk\n[core]\n\thooksPath = {hooks.as_posix()}\n"
+    config.write_bytes(config.read_bytes() + settings.encode("utf-8"))
+    root = make_project(git=False)
+
+    code, _, _ = init(root)
+
+    assert code == 0
+    assert git_run(root, "symbolic-ref", "--short", "HEAD").strip() == "trunk"
+    assert (root / "hook-ran.txt").is_file()
+    assert git_run(root, "log", "--format=%an <%ae>").strip() == "test <test@example.invalid>"
