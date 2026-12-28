@@ -31,7 +31,7 @@ EXIT_MISSING = 3
 
 SCHEMA = 1
 STATE_DIR = ".claude-settings"
-IGNORED_NAMES = {".gitkeep"}
+IGNORED_NAMES = {".gitkeep", "__pycache__"}  # files or folders, at any depth
 
 USAGE = "usage: deploy.py [--replace] | remove [--replace]"
 
@@ -61,8 +61,9 @@ def scan_source(source: Path) -> dict[str, bytes]:
         raise DeployError(f"deploy source not found: {source}")
     files: dict[str, bytes] = {}
     for path in sorted(source.rglob("*")):
-        if path.is_file() and path.name not in IGNORED_NAMES:
-            files[path.relative_to(source).as_posix()] = path.read_bytes()
+        rel = path.relative_to(source)
+        if path.is_file() and IGNORED_NAMES.isdisjoint(rel.parts):
+            files[rel.as_posix()] = path.read_bytes()
     return files
 
 

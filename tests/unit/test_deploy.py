@@ -60,6 +60,41 @@ def test_gitkeep_is_not_deployed(env):
     assert not (env.target / "skills" / ".gitkeep").exists()
 
 
+CACHE = "skills/demo/scripts/__pycache__/demo.cpython-312.pyc"
+
+
+def test_pycache_is_not_deployed(env):
+    write_tree(env.source, {CACHE: b"from the repo", "skills/demo/scripts/demo.py": "print()\n"})
+
+    code, _ = env.run()
+
+    assert code == 0
+    assert (env.target / "skills/demo/scripts/demo.py").is_file()
+    assert not (env.target / CACHE).parent.exists()
+    assert not any("__pycache__" in e["path"] for e in manifest(env)["entries"])
+
+
+def test_pycache_in_the_target_is_not_a_conflict(env):
+    write_tree(env.source, {CACHE: b"from the repo"})
+    write_tree(env.target, {CACHE: b"made by running the skill"})
+
+    code, out = env.run()
+
+    assert code == 0
+    assert env.lines(out, "conflict") == []
+    assert (env.target / CACHE).read_bytes() == b"made by running the skill"
+
+
+def test_source_below_a_folder_named_pycache_is_still_deployed(env, tmp_path):
+    env.source = tmp_path / "__pycache__" / "home"
+    write_tree(env.source, DEFAULT_SOURCE)
+
+    code, _ = env.run()
+
+    assert code == 0
+    assert (env.target / "CLAUDE.md").is_file()
+
+
 def test_unknown_argument_fails_without_writing(env):
     code, _ = env.run("--force")
 
