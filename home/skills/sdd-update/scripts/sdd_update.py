@@ -409,7 +409,9 @@ def apply_update(S, root: Path, record, version: str, plan: Plan, new_scripts: l
     for path in plan.remove + plan.forget + plan.orphans:
         final.pop(path, None)
 
-    result = S.Record("applying", record.speckit_version, list(applying.values()), sorted(new_dirs))
+    result = S.Record(
+        "applying", record.speckit_version, list(applying.values()), sorted(new_dirs), record.repository_created
+    )
     staged, removed_dirs = [], set()
     try:
         S.write_record(root, result)
@@ -436,7 +438,9 @@ def apply_update(S, root: Path, record, version: str, plan: Plan, new_scripts: l
             unstage_removed(S, root, [recorded[p] for p in plan.remove])
             to_stage = sorted(set(pending) | {p for p in plan.create if p.endswith(".sh")})
             staged = S.stage_executable(root, to_stage, final)
-        result = S.Record("complete", version, list(final.values()), sorted(new_dirs - removed_dirs))
+        result = S.Record(
+            "complete", version, list(final.values()), sorted(new_dirs - removed_dirs), record.repository_created
+        )
         S.write_record(root, result)
     except OSError as exc:
         S.error(f"error: writing into the project failed: {exc}", (

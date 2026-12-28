@@ -31,6 +31,7 @@ EXIT_OK = 0
 EXIT_FAILED = 1
 EXIT_MISSING_TOOLS = 3
 EXIT_UNAVAILABLE = 4
+EXIT_REPOSITORY_FAILED = 5
 
 USAGE = "usage: sdd_init.py {init|remove}"
 
@@ -51,6 +52,9 @@ GITATTRIBUTES_RULE = "scripts/bash/*.sh text eol=lf"
 COPIES_DIR = ".specify/sdd-update/"
 COPY_SUFFIX = ".new"
 ORIGINS = ("speckit", "sdd-init", "sdd-update")
+
+# With any of these set, "no repository found" says nothing about the directory itself.
+GIT_LOCATION_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR")
 
 NEXT_STEPS = (
     "Next: run /sdd-grill to be questioned until the constitution and specs are decided.",
@@ -198,6 +202,43 @@ def is_git_work_tree(root: Path) -> bool:
     return done is not None and done.returncode == 0 and _text(done.stdout).strip() == "true"
 
 
+def repository_state(root: Path) -> tuple[str, str]:
+    """("inside" | "none" | "unknown", reason); only "unknown" has a reason.
+
+    "none" allows creating a repository, so it takes two proofs: git says it
+    found none, and no directory from root upwards holds a .git entry.
+    """
+    try:
+        done = subprocess.run(
+            ["git", "rev-parse", "--git-dir"],
+            cwd=root,
+            env={**os.environ, "LC_ALL": "C"},  # the message below must not be translated
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+        )
+    except OSError:
+        return "unknown", "git could not be started"
+    if done.returncode == 0:
+        return "inside", ""
+    message = _text(done.stderr).strip()
+    if not message.startswith("fatal: not a git repository (or any"):
+        first = message.splitlines()[0] if message else f"git exited with code {done.returncode}"
+        return "unknown", _one_line(first)
+    named = [name for name in GIT_LOCATION_VARIABLES if name in os.environ]
+    if named:
+        return "unknown", f"the environment sets {', '.join(named)}"
+    start = Path(root).resolve()
+    for directory in (start, *start.parents):
+        try:
+            os.lstat(directory / ".git")
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return "unknown", "a directory above this project cannot be checked for .git"
+        return "unknown", "there is a .git here or above that git does not accept as a repository"
+    return "none", ""
+
+
 def _listed_paths(root: Path, *args: str) -> set[str]:
     done = git(root, *args)
     if done is None or done.returncode != 0:
@@ -247,6 +288,7 @@ class Record:
     speckit_version: str
     entries: list[Entry] = field(default_factory=list)
     created_dirs: list[str] = field(default_factory=list)
+    repository_created: bool = False
 
 
 def _clean_segments(path: object) -> list[str] | None:
@@ -318,6 +360,8 @@ def serialize_record(record: Record) -> bytes:
         ],
         "created_dirs": sorted(set(record.created_dirs)),
     }
+    if record.repository_created:  # only when true, so older records keep their bytes
+        data["repository_created"] = True
     return (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
 
 
@@ -325,8 +369,12 @@ def write_record(root: Path, record: Record) -> None:
     target = root / RECORD_PATH
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_name(target.name + ".tmp")
-    temporary.write_bytes(serialize_record(record))
-    os.replace(temporary, target)
+    try:
+        temporary.write_bytes(serialize_record(record))
+        os.replace(temporary, target)
+    except OSError:
+        temporary.unlink(missing_ok=True)  # it must not end up in a commit
+        raise
 
 
 def load_record(root: Path) -> Record | None:
@@ -358,6 +406,9 @@ def load_record(root: Path) -> Record | None:
     raw_dirs = data.get("created_dirs")
     if not isinstance(raw_entries, list) or not isinstance(raw_dirs, list):
         raise unreadable("entries or created_dirs is not a list")
+    repository_created = data.get("repository_created", False)
+    if not isinstance(repository_created, bool):
+        raise unreadable("its repository_created is neither true nor false")
 
     entries: list[Entry] = []
     for raw in raw_entries:
@@ -395,6 +446,7 @@ def load_record(root: Path) -> Record | None:
         speckit_version=version,
         entries=sorted(entries, key=lambda e: e.path),
         created_dirs=sorted(set(raw_dirs)),
+        repository_created=repository_created,
     )
 
 
@@ -608,7 +660,9 @@ def cmd_init(resolve_version, run_official) -> int:
     if record and record.status == "complete" and all(
         (root / e.path).is_file() for e in record.entries if e.origin != "sdd-update"
     ):
-        pending = unstaged_scripts(root, record.entries) if is_git_work_tree(root) else []
+        if not is_git_work_tree(root):
+            return _already_outside_work_tree(root, record)
+        pending = unstaged_scripts(root, record.entries)
         if not pending:
             print(f"Spec Kit {record.speckit_version} is already initialized. Nothing changed.")
             return EXIT_OK
@@ -701,6 +755,31 @@ def _stage_only(root: Path, record: Record, pending: list[str]) -> int:
     return EXIT_OK
 
 
+def _already_outside_work_tree(root: Path, record: Record) -> int:
+    """Everything is in place; only the repository may still be missing. No network, no official tool."""
+    state, reason = repository_state(root)
+    if state == "inside":
+        print(f"Spec Kit {record.speckit_version} is already initialized. Nothing changed.")
+        return EXIT_OK
+    repository = new_repository(root, record, state, reason)
+    if state == "unknown":
+        print(f"Spec Kit {record.speckit_version} is already initialized. Nothing changed.")
+        for text in repository.lines:
+            print(text)
+        return EXIT_OK
+    for text in repository.excluded:
+        emit("excluded", text)
+    print(f"Spec Kit {record.speckit_version} is already initialized. Nothing was created.")
+    for text in repository.lines:
+        print(text)
+    for text in NEXT_STEPS:
+        print(text)
+    if repository.failure:
+        report_repository_failure(root, repository, record.speckit_version)
+        return EXIT_REPOSITORY_FAILED
+    return EXIT_OK
+
+
 def _apply_init(root: Path, record: Record | None, version: str, sources: dict, origins: dict) -> int:
     in_git = is_git_work_tree(root)
     recorded = {e.path: e for e in record.entries} if record else {}
@@ -735,7 +814,8 @@ def _apply_init(root: Path, record: Record | None, version: str, sources: dict, 
     for path in create + [RECORD_PATH]:
         new_dirs.update(_missing_dirs(root, path))
 
-    result = Record("applying", version, list(entries.values()), sorted(new_dirs))
+    created_before = record.repository_created if record else False
+    result = Record("applying", version, list(entries.values()), sorted(new_dirs), repository_created=created_before)
 
     # ---- apply
     staged = []
@@ -758,6 +838,8 @@ def _apply_init(root: Path, record: Record | None, version: str, sources: dict, 
         )
         return EXIT_FAILED
 
+    repository = None if in_git else new_repository(root, result, *repository_state(root))
+
     # ---- report
     for path in create:
         emit("created", path)
@@ -765,22 +847,199 @@ def _apply_init(root: Path, record: Record | None, version: str, sources: dict, 
         emit("skipped", f"{path} (already exists, left untouched)")
     for path in staged:
         emit("staged", f"{path} (executable bit recorded in the git index)")
+    for text in repository.excluded if repository else []:
+        emit("excluded", text)
     if warn:
         emit(
             "warning",
             f"{GITATTRIBUTES_PATH} was not created by sdd-init; add this line to it: {GITATTRIBUTES_RULE}",
         )
     print(f"Spec Kit {version} initialized: {len(create)} created, {len(skip)} skipped.")
-    if not in_git:
-        print(
-            "Git: not a git repository, and none was created. Executable bits cannot be recorded "
-            "until the files are added with: git add --chmod=+x .specify/scripts/bash/*.sh"
-        )
+    if repository:
+        for text in repository.lines:
+            print(text)
     else:
         _report_staged(root, entries, staged)
     for text in NEXT_STEPS:
         print(text)
+    if repository and repository.failure:
+        report_repository_failure(root, repository, version)
+        return EXIT_REPOSITORY_FAILED
     return EXIT_OK
+
+
+# -------------------------------------------------------------- repository
+
+
+class RepositoryFailed(Exception):
+    """Spec Kit is in place, but creating the repository or the initial commit failed (exit code 5)."""
+
+    def __init__(self, step: str, reason: str, output: str = ""):
+        super().__init__(reason)
+        self.step = step
+        self.reason = reason
+        self.output = output
+
+
+@dataclass
+class Repository:
+    """What happened to the repository of a project that is not in a git work tree."""
+
+    created: bool = False  # the repository and its initial commit were made
+    excluded: list[str] = field(default_factory=list)  # text of the excluded lines
+    lines: list[str] = field(default_factory=list)  # the Git: lines
+    modified: bool = False  # some file was left out because it was changed
+    failure: RepositoryFailed | None = None
+
+
+def commit_message(version: str) -> str:
+    return f"chore: add Spec Kit {version} with sdd-init"
+
+
+def _must(step: str, done: subprocess.CompletedProcess | None) -> subprocess.CompletedProcess:
+    if done is None:
+        raise RepositoryFailed(step, "git could not be started")
+    if done.returncode != 0:
+        output = (_text(done.stdout) + _text(done.stderr)).strip()
+        first = output.splitlines()[0] if output else f"git exited with code {done.returncode}"
+        raise RepositoryFailed(step, _one_line(re.sub(r"^(fatal|error): ", "", first)), output)
+    return done
+
+
+def ignored_paths(root: Path, paths: list[str]) -> set[str]:
+    """The paths the maintainer's ignore rules exclude."""
+    try:
+        done = subprocess.run(
+            ["git", "check-ignore", "-z", "--stdin"],
+            cwd=root,
+            input="".join(f"{path}\0" for path in paths).encode("utf-8"),
+            capture_output=True,
+        )
+    except OSError:
+        done = None
+    if done is not None and done.returncode == 1:  # none of them is ignored
+        return set()
+    return set(_text(_must("git add", done).stdout).split("\0")) - {""}
+
+
+def _unmodified(root: Path, entry: Entry) -> bool:
+    target = root / entry.path
+    return target.is_file() and not target.is_symlink() and content_hash(target.read_bytes()) == entry.sha256
+
+
+def _initial_commit(root: Path, record: Record, result: Repository) -> None:
+    """Stage exactly what sdd-init created and nobody changed, then commit it."""
+    record.repository_created = True
+    own = [e for e in record.entries if e.origin != "sdd-update"]
+    modified, ignored, add, problem = set(), set(), [], None
+    try:
+        modified = {e.path for e in own if not _unmodified(root, e)}
+        candidates = [e for e in own if e.path not in modified]
+        ignored = ignored_paths(root, [e.path for e in candidates] + [RECORD_PATH])
+        add = [e for e in candidates if e.path not in ignored]
+        scripts = [e for e in add if e.path.endswith(".sh")]
+        if scripts and RECORD_PATH not in ignored:
+            paths = [e.path for e in scripts]
+            _must("git add", git(root, "--literal-pathspecs", "add", "--chmod=+x", "--", *paths))
+            for entry in scripts:
+                entry.staged_executable = True
+    except RepositoryFailed as exc:
+        problem = exc
+    except OSError as exc:
+        problem = RepositoryFailed("git add", _one_line(str(exc)))
+    result.modified = bool(modified)
+    for path in sorted(modified | (ignored - {RECORD_PATH})):
+        why = "modified since init" if path in modified else "ignored by git"
+        result.excluded.append(f"{path} ({why}, not committed)")
+
+    # Written even after a failure: the repository exists now, and remove has to know who made it.
+    try:
+        write_record(root, record)
+    except OSError as exc:
+        raise problem or RepositoryFailed("writing the record", _one_line(str(exc))) from exc
+    if problem:
+        raise problem
+    if RECORD_PATH in ignored:
+        raise RepositoryFailed("git add", f"{RECORD_PATH} is ignored by git")
+
+    others = [e.path for e in add if not e.path.endswith(".sh")] + [RECORD_PATH]
+    _must("git add", git(root, "--literal-pathspecs", "add", "--", *others))
+    # useConfigOnly: without a configured identity git must fail, not guess one from the host name.
+    _must("git commit", git(root, "-c", "user.useConfigOnly=true", "commit", "-m", commit_message(record.speckit_version)))
+
+
+def new_repository(root: Path, record: Record, state: str, reason: str) -> Repository:
+    """Create the repository and the initial commit, if the project is certainly in none."""
+    result = Repository()
+    if state == "inside":  # a repository without a work tree here, such as a bare one
+        result.lines.append(
+            "Git: not a git repository, and none was created. Executable bits cannot be recorded "
+            "until the files are added with: git add --chmod=+x .specify/scripts/bash/*.sh"
+        )
+        return result
+    if state == "unknown":
+        result.lines.append(
+            "Git: no repository was created, because it is unclear whether this project "
+            f"is already in one: {reason}."
+        )
+        return result
+    try:
+        _must("git init", git(root, "init"))
+    except RepositoryFailed as exc:
+        result.lines.append("Git: no repository was created: git init failed.")
+        result.failure = exc
+        return result
+    try:
+        _initial_commit(root, record, result)
+    except RepositoryFailed as exc:
+        result.lines.append("Git: created a repository, but the initial commit failed.")
+        result.failure = exc
+        return result
+    result.created = True
+    short = _text(git(root, "rev-parse", "--short", "HEAD").stdout).strip()
+    result.lines.append(
+        f"Git: created a repository and the initial commit {short} with {len(head_paths(root))} files."
+    )
+    status = git(root, "status", "--porcelain", "--untracked-files=normal")
+    if status is not None and status.stdout.strip():
+        result.lines.append(
+            "Git: other files are not committed. Review and commit them yourself before running /sdd-drive."
+        )
+    return result
+
+
+def _has_identity(root: Path) -> bool:
+    for name in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"):
+        done = git(root, "-c", "user.useConfigOnly=true", "var", name)
+        if done is None or done.returncode != 0:
+            return False
+    return True
+
+
+def report_repository_failure(root: Path, repository: Repository, version: str) -> None:
+    """The stderr lines for exit code 5: what failed, what is kept and what to do next."""
+    failure = repository.failure
+    commit = f'  git commit -m "{commit_message(version)}"'
+    error(f"error: {failure.step} failed: {failure.reason}", "\n".join(failure.output.splitlines()[-15:]))
+    if failure.step == "git init":
+        error("Spec Kit's files are kept, and no repository was created. Fix the cause, then run /sdd-init again.")
+        return
+    if failure.step == "git commit":
+        error("Spec Kit's files and the new repository are kept, and the files are in the git index.")
+        if not _has_identity(root):
+            error("git has no identity: set user.name and user.email to your own values (git config).")
+        error("Fix the cause, then run:", commit)
+    else:
+        error("Spec Kit's files and the new repository are kept.")
+        if repository.modified:
+            error("Before git add, check the files listed as excluded: the first command below would include them.")
+        error(
+            "Fix the cause, then run:",
+            "  git add .specify .claude/skills/speckit-*",
+            "  git add --chmod=+x .specify/scripts/bash/*.sh",
+            commit,
+        )
+    error("Running /sdd-init again will not commit: the project is already in a repository.")
 
 
 # ------------------------------------------------------------------ remove
@@ -814,17 +1073,21 @@ def cmd_remove() -> int:
             target.unlink()
             deleted.append(entry.path)
 
+        (root / RECORD_PATH).unlink()
+
         if in_git:
-            candidates = [e.path for e in record.entries if e.staged_executable and e.path in deleted]
+            if record.repository_created:  # a failed initial commit leaves everything in the index
+                candidates = deleted + [RECORD_PATH]
+            else:
+                candidates = [e.path for e in record.entries if e.staged_executable and e.path in deleted]
             if candidates:
                 in_index, in_head = index_paths(root), head_paths(root)
                 for path in candidates:
                     if path in in_index and path not in in_head:
-                        done = git(root, "rm", "--cached", "--quiet", "--", path)
+                        done = git(root, "--literal-pathspecs", "rm", "--cached", "--quiet", "--", path)
                         if done is not None and done.returncode == 0:
                             unstaged.append(path)
 
-        (root / RECORD_PATH).unlink()
         for directory in sorted(record.created_dirs, key=lambda d: (-d.count("/"), d)):
             try:
                 os.rmdir(root / directory)
@@ -844,6 +1107,9 @@ def cmd_remove() -> int:
     for path in unstaged:
         emit("unstaged", path)
     print(f"Spec Kit removed: {len(deleted)} deleted, {len(kept)} kept because they were modified.")
+    if record.repository_created and in_git:
+        tail = " The deletions are not committed." if deleted else ""
+        print(f"Git: the repository created by sdd-init and all its commits were kept.{tail}")
     return EXIT_OK
 
 

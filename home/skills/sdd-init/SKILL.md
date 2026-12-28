@@ -29,9 +29,9 @@ and do not change directory first.
 Report everything the script printed, without leaving out any path:
 
 - the Spec Kit version
-- every `created`, `skipped`, `staged` and `warning` line (for remove: every
-  `deleted`, `kept` and `unstaged` line)
-- the `Git:` line
+- every `created`, `skipped`, `staged`, `excluded` and `warning` line (for remove:
+  every `deleted`, `kept` and `unstaged` line)
+- all `Git:` lines, as there may be more than one (remove can print one too)
 - both next steps, not just one of them: `/sdd-grill`, or `/speckit-constitution`
   followed by `/speckit-specify`
 
@@ -41,6 +41,12 @@ If the exit code is not 0, report the reason and what the maintainer should do, 
 printed by the script, then stop. The same applies when the `uv` command does not
 exist: say that `uv` is missing and has to be installed, then stop.
 
+Exit code 5 means Spec Kit is in place, but creating the repository or the initial
+commit failed. Report as in section 3, plus the failed step, the reason and the next
+steps the script listed, then stop.
+
+- Do NOT repair it yourself: do NOT run `git init`, `git add` or `git commit`, do NOT
+  set a git identity, and do NOT skip hooks or commit signing.
 - Do NOT run the script again.
 - Do NOT install Spec Kit in any other way.
 - Do NOT create or edit files under `.specify/` or any `speckit-*` skill by hand.
@@ -48,3 +54,5 @@ exist: say that `uv` is missing and has to be installed, then stop.
 ## 5. Leave the rest alone
 
 Do NOT commit, do NOT push, and do NOT modify any file the script did not create.
+The only commit is the one the script makes itself. Any other uncommitted files of the
+maintainer are left to the maintainer.

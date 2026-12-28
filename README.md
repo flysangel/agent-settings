@@ -77,6 +77,26 @@ Windows PowerShell：
 | `/sdd-init` | 導入當下最新穩定版的 Spec Kit；既有檔案不會被覆蓋，重複執行不產生異動 |
 | `/sdd-init remove` | 移除 `/sdd-init` 建立且之後沒有被修改過的檔案；`specs/` 與你改過的檔案都會保留 |
 
+專案不在任何 git repository 內時，`/sdd-init` 會建立 repository，並產生一個只含導入檔案的初始 commit；
+你原有的檔案不會被提交，執行 `/sdd-drive` 前請自行提交。已在 repository 內時不建立也不 commit；
+無法確定是否在 repository 內時不建立，並說明原因。初始 commit 沿用你的 git 身分、預設分支、簽章與 hook，
+失敗時保留導入的檔案並列出下一步。`/sdd-init remove` 保留 repository 與所有 commit。
+
+### 與 Spec Kit 官方流程的對照
+
+| 階段 | Spec Kit 官方（含 git extension） | 本專案 |
+|---|---|---|
+| 導入 | `specify init` | `/sdd-init` |
+| 建立 repository | constitution 之前自動執行 `speckit.git.initialize` | 已由 `/sdd-init` 提供 |
+| constitution | `/speckit-constitution` | `/sdd-grill` 或 `/sdd-rebuild` 呼叫它 |
+| 功能分支 | specify 之前自動執行 `speckit.git.feature` | `/sdd-drive` 開始做每份 spec 時建立 |
+| spec | `/speckit-specify`，一次一份 | `/sdd-grill` 或 `/sdd-rebuild` 呼叫它，一次可多份 |
+| plan、tasks、implement、converge | 各自的 `/speckit-*` 指令 | `/sdd-drive` 由子 session 依序執行 |
+| 各階段的 commit | `speckit.git.commit`，預設關閉 | `/sdd-drive` 的子 session 進行 |
+
+本專案不安裝官方的 git extension：它在每次 specify 之前建立分支，與 `/sdd-grill` 一次產生多份 spec、
+`/sdd-drive` 自行建立分支的流程重疊。它的初始 commit 也會提交目錄內所有檔案，可能把機密一併提交。
+
 前置需求是 `uv`、`git`、`bash` 都在 `PATH` 上，並且可以連線到 PyPI。Windows 的 `bash` 是隨 Git for Windows 安裝的 Git Bash。
 在任一平台導入並提交的專案，在另一個平台 clone 後不需要重新導入。細節見
 [home/skills/sdd-init/README.md](home/skills/sdd-init/README.md)。

@@ -2,8 +2,9 @@
 
 Runs only in the CI jobs that set SDD_CROSS_PLATFORM (see .github/workflows/ci.yml):
 
-- SDD_CROSS_PLATFORM=produce  init a new repository, commit it, and write a git
-  bundle plus a sorted file list into SDD_CROSS_PLATFORM_OWN.
+- SDD_CROSS_PLATFORM=produce  run init in a folder that is not a repository, and
+  write a git bundle of its initial commit plus a sorted file list into
+  SDD_CROSS_PLATFORM_OWN.
 - SDD_CROSS_PLATFORM=verify   clone the bundle the *other* platform wrote
   (SDD_CROSS_PLATFORM_OTHER), run Spec Kit's scripts in it without any extra step,
   and compare its file list with this platform's (SDD_CROSS_PLATFORM_OWN).
@@ -61,7 +62,12 @@ def file_list(repo: Path, env: dict) -> str:
 def env(tmp_path):
     home = tmp_path / "fake-home"
     home.mkdir()
-    return real_run_env(home)
+    env = real_run_env(home)
+    # The temporary home has no git config, and init's own commit needs an identity.
+    for role in ("AUTHOR", "COMMITTER"):
+        env[f"GIT_{role}_NAME"] = "test"
+        env[f"GIT_{role}_EMAIL"] = "test@example.invalid"
+    return env
 
 
 @pytest.mark.skipif(MODE != "produce", reason=f"{MODE_VARIABLE} is not 'produce'")
@@ -70,14 +76,11 @@ def test_produce_bundle(tmp_path, env):
     out_dir.mkdir(parents=True, exist_ok=True)
     repo = tmp_path / "project"
     repo.mkdir()
-    git(repo, env, "init", "--quiet")
 
     done = run_sdd_init(repo, env, "init")
     assert done.returncode == 0, done.stderr
     assert "\\" not in done.stdout
 
-    git(repo, env, "add", "-A")
-    git(repo, env, "commit", "--quiet", "-m", "spec kit")
     git(repo, env, "bundle", "create", str(out_dir / BUNDLE), "--all")
     listing = file_list(repo, env)
     (out_dir / FILE_LIST).write_bytes(listing.encode("utf-8"))

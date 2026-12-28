@@ -144,6 +144,7 @@ def test_update_from_an_older_release_to_the_latest(old_project, env, tmp_path, 
     # The same files as a project brought in with the latest release directly.
     fresh = tmp_path / "fresh"
     fresh.mkdir()
+    git(fresh, env, "init", "--quiet")  # outside a repository sdd-init would commit, which needs an identity
     direct = run_sdd_init(fresh, env, "init")
     assert direct.returncode == 0, direct.stderr
     mine, theirs = spec_kit_files(root), spec_kit_files(fresh)

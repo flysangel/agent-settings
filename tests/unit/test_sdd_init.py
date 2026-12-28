@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -31,9 +32,11 @@ NEXT_LINES = [
     "Next: run /sdd-grill to be questioned until the constitution and specs are decided.",
     "Or use Spec Kit directly: run /speckit-constitution, then /speckit-specify.",
 ]
-GIT_NOT_A_REPO = (
-    "Git: not a git repository, and none was created. Executable bits cannot be recorded "
-    "until the files are added with: git add --chmod=+x .specify/scripts/bash/*.sh"
+GIT_UNKNOWN = (
+    "Git: no repository was created, because it is unclear whether this project is already in one: kept outside git."
+)
+GIT_OTHER_FILES = (
+    "Git: other files are not committed. Review and commit them yourself before running /sdd-drive."
 )
 WARNING_LINE = (
     "warning   .specify/.gitattributes was not created by sdd-init; "
@@ -138,6 +141,20 @@ class Runner:
 @pytest.fixture
 def runner(sdd_init, capsys, monkeypatch):
     return Runner(sdd_init, capsys, monkeypatch)
+
+
+def stay_outside_git(sdd_init, patch) -> None:
+    """Keep init from creating a repository, as when it cannot tell whether the project is in one."""
+    patch.setattr(sdd_init, "repository_state", lambda root: ("unknown", "kept outside git"))
+
+
+CREATED_GIT_LINE = re.compile(r"Git: created a repository and the initial commit [0-9a-f]{4,} with (\d+) files\.")
+
+
+def committed_files(git_line: str) -> int:
+    found = CREATED_GIT_LINE.fullmatch(git_line)
+    assert found, git_line
+    return int(found.group(1))
 
 
 def of(lines: list[str], action: str) -> list[str]:
@@ -373,13 +390,11 @@ def test_fresh_init_outside_git(runner, make_project):
         assert (root / rel).read_bytes() == content.encode("utf-8")
     assert of(out, "created") == [line("created", p) for p in ALL_CREATED]
     assert of(out, "skipped") == [] and of(out, "staged") == [] and of(out, "warning") == []
-    assert out[-4:] == [
-        f"Spec Kit {FAKE_VERSION} initialized: {len(ALL_CREATED)} created, 0 skipped.",
-        GIT_NOT_A_REPO,
-        *NEXT_LINES,
-    ]
+    assert out[-4] == f"Spec Kit {FAKE_VERSION} initialized: {len(ALL_CREATED)} created, 0 skipped."
+    assert committed_files(out[-3]) == len(ALL_CREATED) + 1
+    assert out[-2:] == NEXT_LINES
     assert len(out) == len(ALL_CREATED) + 4
-    assert not (root / ".git").exists()
+    assert commit_count(root) == 1 and status(root) == ""
 
     record = read_record(root)
     assert record["status"] == "complete"
@@ -389,7 +404,8 @@ def test_fresh_init_outside_git(runner, make_project):
     assert RECORD not in [e["path"] for e in record["entries"]]
     origins = {e["path"]: e["origin"] for e in record["entries"]}
     assert all(origins[p] == "speckit" for p in OFFICIAL)
-    assert all(e["staged_executable"] is False for e in record["entries"])
+    assert {e["path"] for e in record["entries"] if e["staged_executable"]} == set(OFFICIAL_SH)
+    assert record["repository_created"] is True
     assert record["created_dirs"] == [
         ".claude",
         ".claude/skills",
@@ -480,7 +496,8 @@ def test_existing_files_are_skipped_and_left_untouched(runner, make_project):
     created = [p for p in ALL_CREATED if p not in mine]
     assert of(out, "created") == [line("created", p) for p in created]
     assert entry_paths(root) == created
-    assert out[-4] == f"Spec Kit {FAKE_VERSION} initialized: {len(created)} created, 2 skipped."
+    assert out[-5] == f"Spec Kit {FAKE_VERSION} initialized: {len(created)} created, 2 skipped."
+    assert out[-3] == GIT_OTHER_FILES
     for p in created:
         assert (root / p).exists()
 
@@ -495,7 +512,7 @@ def test_everything_already_present_without_a_record_is_all_skipped(runner, make
     assert of(out, "skipped") == [line("skipped", f"{p} (already exists, left untouched)") for p in OFFICIAL]
     assert of(out, "created") == [line("created", GITATTRIBUTES)]
     assert entry_paths(root) == [GITATTRIBUTES]
-    assert out[-4] == f"Spec Kit {FAKE_VERSION} initialized: 1 created, {len(OFFICIAL)} skipped."
+    assert out[-5] == f"Spec Kit {FAKE_VERSION} initialized: 1 created, {len(OFFICIAL)} skipped."
     for p in OFFICIAL:
         assert (root / p).read_bytes() == b"THEIRS\n"
 
@@ -769,7 +786,8 @@ def test_existing_gitattributes_is_left_alone_and_checked(runner, make_project, 
     assert line("skipped", f"{GITATTRIBUTES} (already exists, left untouched)") in out
     assert GITATTRIBUTES not in entry_paths(root)
     assert of(out, "warning") == ([WARNING_LINE] if warns else [])
-    assert out[-4] == f"Spec Kit {FAKE_VERSION} initialized: {len(OFFICIAL)} created, 1 skipped."
+    summary = f"Spec Kit {FAKE_VERSION} initialized: {len(OFFICIAL)} created, 1 skipped."
+    assert out[-4 if git else -5] == summary
     assert read_record(root)["status"] == "complete"
 
 
@@ -836,13 +854,15 @@ def test_repair_of_a_committed_project_stages_nothing_and_counts_one_uncommitted
     assert status(root).splitlines() == [f"?? {gone}"]
 
 
-def test_outside_git_nothing_is_staged(runner, make_project):
+def test_outside_git_nothing_is_staged(runner, sdd_init, make_project, monkeypatch):
     root = make_project(git=False)
+    stay_outside_git(sdd_init, monkeypatch)
 
     code, out, _ = runner.run(root, "init")
 
     assert of(out, "staged") == []
-    assert out[-3] == GIT_NOT_A_REPO
+    assert out[-3] == GIT_UNKNOWN
+    assert not (root / ".git").exists()
     assert all(e["staged_executable"] is False for e in read_record(root)["entries"])
 
 
@@ -871,10 +891,13 @@ def test_crlf_conversion_is_not_a_change(runner, make_project):
 def test_output_and_record_do_not_depend_on_the_directory(runner, make_project, git):
     first = make_project(git=git, name="one")
     second = make_project(git=git, name="a-very-different-name")
+    write_tree(first, {"unrelated.txt": "x"})
     write_tree(second, {"unrelated.txt": "x"})
 
     code_a, out_a, _ = runner.run(first, "init")
     code_b, out_b, _ = runner.run(second, "init")
+    # The commit identifier depends on the time of the commit.
+    out_a, out_b = ([re.sub(r"(initial commit) [0-9a-f]+", r"\1 <hash>", text) for text in out] for out in (out_a, out_b))
 
     assert code_a == code_b == 0
     assert out_a == out_b
@@ -927,7 +950,7 @@ def test_remove_right_after_init_outside_git(runner, make_project):
     assert of(out, "unstaged") == []
     assert of(out, "deleted") == [line("deleted", p) for p in ALL_CREATED]
     assert snap(root, with_mtime=True) == before
-    assert not (root / ".git").exists()
+    assert commit_count(root) == 1
 
 
 def test_remove_keeps_modified_files_and_everything_it_did_not_create(runner, make_project):
@@ -952,7 +975,8 @@ def test_remove_keeps_modified_files_and_everything_it_did_not_create(runner, ma
     deleted = [p for p in ALL_CREATED if p not in (skipped, gone, ".specify/memory/constitution.md")]
     assert of(out, "deleted") == [line("deleted", p) for p in deleted]
     assert gone not in "\n".join(out) and err == ""
-    assert out[-1] == f"Spec Kit removed: {len(deleted)} deleted, 1 kept because they were modified."
+    assert out[-2] == f"Spec Kit removed: {len(deleted)} deleted, 1 kept because they were modified."
+    assert out[-1].startswith("Git: the repository created by sdd-init")
     assert not crlf.exists()
     assert (root / skipped).read_bytes() == b"MINE"
     assert (root / "specs/001-demo/spec.md").read_bytes() == b"my spec\n"
@@ -1586,6 +1610,7 @@ def test_repair_outside_git_after_a_failed_copy_stages_nothing(runner, sdd_init,
             raise OSError("disk full")
         real_copy(src, dst)
 
+    stay_outside_git(sdd_init, monkeypatch)
     monkeypatch.setattr(sdd_init, "copy_new_file", failing_copy)
     assert runner.run(root, "init")[0] == 1
     monkeypatch.setattr(sdd_init, "copy_new_file", real_copy)
@@ -1594,15 +1619,17 @@ def test_repair_outside_git_after_a_failed_copy_stages_nothing(runner, sdd_init,
 
     assert code == 0
     assert of(out, "staged") == []
-    assert out[-3] == GIT_NOT_A_REPO
+    assert out[-3] == GIT_UNKNOWN
     assert not any(flags(root).values())
     assert not (root / ".git").exists()
 
 
-def test_project_that_became_a_repository_after_init_gets_its_sh_staged(runner, make_project):
+def test_project_that_became_a_repository_after_init_gets_its_sh_staged(runner, sdd_init, make_project, monkeypatch):
     root = make_project(git=False)
-    runner.run(root, "init")
-    assert runner.run(root, "init")[1] == [ALREADY]
+    with monkeypatch.context() as patch:
+        stay_outside_git(sdd_init, patch)
+        runner.run(root, "init")
+        assert runner.run(root, "init")[1] == [ALREADY, GIT_UNKNOWN]
     git_run(root, "init", "--quiet")
     like_windows(root)
     before = snap(root, with_mtime=True)

@@ -229,12 +229,15 @@ def runner(sdd_update, sdd_init, capsys, monkeypatch):
 
 
 @pytest.fixture
-def old_project(sdd_init, make_project, capsys):
+def old_project(sdd_init, make_project, capsys, monkeypatch):
     """Factory: a project with OLD_VERSION brought in by sdd-init (fake official tool)."""
 
     def factory(git: bool = True, commit: bool = True) -> Path:
         root = make_project(git=git)
-        assert init_with_version(sdd_init, root, OLD_VERSION) == 0
+        with monkeypatch.context() as patch:
+            if not git:  # keep the project outside git: sdd-init would create a repository there
+                patch.setattr(sdd_init, "repository_state", lambda root: ("unknown", "kept outside git"))
+            assert init_with_version(sdd_init, root, OLD_VERSION) == 0
         capsys.readouterr()
         if git and commit:
             commit_all(root, "spec kit old")
@@ -474,6 +477,28 @@ def test_fresh_update_output_paths_use_forward_slashes_and_are_sorted(runner, ol
 
 
 # ================================================ US1: the record (T013)
+
+
+def test_update_keeps_repository_created(runner, sdd_init, old_project, sdd_update, monkeypatch):
+    root = old_project()
+    record = sdd_init.load_record(root)
+    record.repository_created = True
+    sdd_init.write_record(root, record)
+    commit_all(root, "flag")
+    written: list[tuple[str, bool]] = []
+    real_write = sdd_init.write_record
+
+    def spy(target, value):
+        written.append((value.status, value.repository_created))
+        real_write(target, value)
+
+    monkeypatch.setattr(sdd_init, "write_record", spy)
+
+    code, _, err = runner.run(root)
+
+    assert code == 0, err
+    assert written == [("applying", True), ("complete", True)]
+    assert read_record(root)["repository_created"] is True
 
 
 def test_record_after_an_update(runner, sdd_init, old_project):
@@ -818,10 +843,9 @@ def test_new_sh_is_staged_as_executable_when_git_ignores_file_modes(runner, old_
     assert entries(root)[tasks]["staged_executable"] is True
 
 
-def test_sh_never_staged_by_sdd_init_is_staged_by_the_update(runner, sdd_init, make_project, capsys):
+def test_sh_never_staged_by_sdd_init_is_staged_by_the_update(runner, old_project, capsys):
     # Brought in outside git, then the project became a repository: sdd-init staged nothing.
-    root = make_project(git=False)
-    assert init_with_version(sdd_init, root, OLD_VERSION) == 0
+    root = old_project(git=False)
     capsys.readouterr()
     git_run(root, "init", "--quiet")
     git_run(root, "config", "user.name", "test")
