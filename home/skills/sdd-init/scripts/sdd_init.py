@@ -247,6 +247,7 @@ class Record:
     speckit_version: str
     entries: list[Entry] = field(default_factory=list)
     created_dirs: list[str] = field(default_factory=list)
+    repository_created: bool = False
 
 
 def _clean_segments(path: object) -> list[str] | None:
@@ -318,6 +319,8 @@ def serialize_record(record: Record) -> bytes:
         ],
         "created_dirs": sorted(set(record.created_dirs)),
     }
+    if record.repository_created:  # only when true, so older records keep their bytes
+        data["repository_created"] = True
     return (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
 
 
@@ -358,6 +361,9 @@ def load_record(root: Path) -> Record | None:
     raw_dirs = data.get("created_dirs")
     if not isinstance(raw_entries, list) or not isinstance(raw_dirs, list):
         raise unreadable("entries or created_dirs is not a list")
+    repository_created = data.get("repository_created", False)
+    if not isinstance(repository_created, bool):
+        raise unreadable("its repository_created is neither true nor false")
 
     entries: list[Entry] = []
     for raw in raw_entries:
@@ -395,6 +401,7 @@ def load_record(root: Path) -> Record | None:
         speckit_version=version,
         entries=sorted(entries, key=lambda e: e.path),
         created_dirs=sorted(set(raw_dirs)),
+        repository_created=repository_created,
     )
 
 

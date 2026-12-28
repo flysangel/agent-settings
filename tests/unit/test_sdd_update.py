@@ -476,6 +476,28 @@ def test_fresh_update_output_paths_use_forward_slashes_and_are_sorted(runner, ol
 # ================================================ US1: the record (T013)
 
 
+def test_update_keeps_repository_created(runner, sdd_init, old_project, sdd_update, monkeypatch):
+    root = old_project()
+    record = sdd_init.load_record(root)
+    record.repository_created = True
+    sdd_init.write_record(root, record)
+    commit_all(root, "flag")
+    written: list[tuple[str, bool]] = []
+    real_write = sdd_init.write_record
+
+    def spy(target, value):
+        written.append((value.status, value.repository_created))
+        real_write(target, value)
+
+    monkeypatch.setattr(sdd_init, "write_record", spy)
+
+    code, _, err = runner.run(root)
+
+    assert code == 0, err
+    assert written == [("applying", True), ("complete", True)]
+    assert read_record(root)["repository_created"] is True
+
+
 def test_record_after_an_update(runner, sdd_init, old_project):
     root = old_project()
     before = entries(root)
