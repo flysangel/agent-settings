@@ -40,8 +40,35 @@
   | `.specify/sdd-init.json` | 導入紀錄：版本、建立了哪些檔案與當時的內容雜湊，供移除與更新判斷 |
   | `.specify/.gitattributes` | 一行規則，讓 `.specify/scripts/bash/*.sh` 在 Windows 也維持 LF 換行 |
 
-- 專案是 git repository 時，會把新建的 `.sh` 以 `git add --chmod=+x` 加入暫存區，
-  讓執行權限記進 index；**不會 commit**，其餘檔案也不會被加入。不是 repository 時不會建立 repository。
+- 版本控制的處理依專案是否已在 git repository 內而定，見下一節。
+
+## git repository 與初始 commit
+
+| 專案的狀態 | 行為 |
+|---|---|
+| 不在任何 repository 內 | 建立 repository 與一個初始 commit |
+| 已在 repository 內（含子目錄、worktree、尚無 commit） | 不建立、**不 commit**；只把新建的 `.sh` 以 `git add --chmod=+x` 加入暫存區，讓執行權限記進 index |
+| 無法確定（例如 git 因擁有者不符而拒絕讀取） | 不建立 repository，並說明原因 |
+
+- 初始 commit 只含導入的檔案與導入紀錄，訊息是 `chore: add Spec Kit <版本> with sdd-init`。
+  其他檔案不會被提交，需由你自行提交（執行 `/sdd-drive` 之前）。
+  導入後被修改過、或被 git ignore 規則排除的導入檔案也不會放入，會以 `excluded` 逐一列出。
+- 先前已導入、但仍不在 repository 內的專案，再次執行 `/sdd-init` 會補上 repository 與初始 commit。
+- 使用你既有的 git 身分、預設分支、簽章與 hook，不修改也不略過；沒有設定身分時 commit 會失敗。
+  不設定遠端，也不 push。
+
+### 失敗時
+
+結束碼 5 表示導入已完成，但建立 repository 或初始 commit 失敗。導入的檔案一律保留，不會自動重試。
+
+| 失敗的步驟 | 保留了什麼 | 下一步 |
+|---|---|---|
+| `git init` | 導入的檔案；沒有建立 repository | 排除原因後再次執行 `/sdd-init` |
+| `git add` 或寫入導入紀錄 | 導入的檔案與 repository | 排除原因後，依指令列出的 `git add`、`git add --chmod=+x`、`git commit` 自行執行 |
+| `git commit` | 導入的檔案與 repository，檔案已在暫存區 | 排除原因後執行列出的 `git commit` |
+
+repository 一旦建立，再次執行 `/sdd-init` 不會 commit。
+有 `excluded` 的被修改檔案時，執行列出的 `git add` 之前請先檢查它們。
 
 ## 不會碰的東西
 
@@ -49,3 +76,5 @@
 - 既有的同名檔案，包含以其他方式導入的 Spec Kit 檔案。
 - 移除時，被你修改過的檔案（例如寫好的 `.specify/memory/constitution.md`）會保留並列出。
 - 沒有導入紀錄，或紀錄無法辨識時，移除不會刪除任何檔案。
+- 移除時，repository 與所有 commit 都保留（包含 `/sdd-init` 建立的 repository）；
+  檔案的刪除不會自動提交，需由你提交。

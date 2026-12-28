@@ -75,8 +75,8 @@ description: "013 sdd-init 補上 git repository 的建立：任務清單"
 
 **Purpose**: 文件（FR-014）。
 
-- [ ] T010 [P] 依 `contracts/skill.md` 修改 `home/skills/sdd-init/SKILL.md`（英文）與 `home/skills/sdd-init/README.md`（繁體中文），並在 `tests/unit/test_sdd_init_skill.py` 加入對應的內容檢查
-- [ ] T011 [P] 依 `contracts/skill.md`「README.md」修改 `README.md`：「在專案導入 Spec Kit」一節說明新行為、新增涵蓋 spec 七個階段的流程對照表，並說明不安裝官方 git extension 的原因
+- [X] T010 [P] 依 `contracts/skill.md` 修改 `home/skills/sdd-init/SKILL.md`（英文）與 `home/skills/sdd-init/README.md`（繁體中文），並在 `tests/unit/test_sdd_init_skill.py` 加入對應的內容檢查
+- [X] T011 [P] 依 `contracts/skill.md`「README.md」修改 `README.md`：「在專案導入 Spec Kit」一節說明新行為、新增涵蓋 spec 七個階段的流程對照表，並說明不安裝官方 git extension 的原因
 
 ---
 

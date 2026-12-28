@@ -89,6 +89,48 @@ def test_skill_body_forbids_retrying_and_other_installs():
     assert "`uv` command does not" in body
 
 
+def test_skill_body_reports_excluded_and_git_lines():
+    _, body = split_frontmatter(text(SKILL_MD))
+
+    for needle in ("`excluded`", "all `Git:` lines", "remove can print one too"):
+        assert needle in body, needle
+
+
+def test_skill_body_covers_repository_failure_and_the_only_commit():
+    _, body = split_frontmatter(text(SKILL_MD))
+    flat = " ".join(body.split())
+
+    for needle in (
+        "Exit code 5",
+        "Spec Kit is in place",
+        "the failed step, the reason and the next steps",
+        "do NOT run `git init`, `git add` or `git commit`",
+        "do NOT set a git identity",
+        "do NOT skip hooks or commit signing",
+        "The only commit is the one the script makes",
+        "left to the maintainer",
+    ):
+        assert needle in flat, needle
+
+
+def test_readme_explains_the_repository_behaviour():
+    content = text(README_MD)
+
+    for needle in (
+        "初始 commit",
+        "其他檔案不會被提交",
+        "不建立、**不 commit**",
+        "不建立 repository，並說明原因",
+        "git 身分、預設分支、簽章與 hook",
+        "沒有設定身分時 commit 會失敗",
+        "結束碼 5",
+        "下一步",
+        "repository 與所有 commit 都保留",
+    ):
+        assert needle in content, needle
+    assert "不是 repository 時不會建立 repository" not in content
+
+
 def test_skill_is_english_without_absolute_paths_or_emails():
     content = text(SKILL_MD)
 
