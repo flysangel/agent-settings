@@ -1072,17 +1072,21 @@ def cmd_remove() -> int:
             target.unlink()
             deleted.append(entry.path)
 
+        (root / RECORD_PATH).unlink()
+
         if in_git:
-            candidates = [e.path for e in record.entries if e.staged_executable and e.path in deleted]
+            if record.repository_created:  # a failed initial commit leaves everything in the index
+                candidates = deleted + [RECORD_PATH]
+            else:
+                candidates = [e.path for e in record.entries if e.staged_executable and e.path in deleted]
             if candidates:
                 in_index, in_head = index_paths(root), head_paths(root)
                 for path in candidates:
                     if path in in_index and path not in in_head:
-                        done = git(root, "rm", "--cached", "--quiet", "--", path)
+                        done = git(root, "--literal-pathspecs", "rm", "--cached", "--quiet", "--", path)
                         if done is not None and done.returncode == 0:
                             unstaged.append(path)
 
-        (root / RECORD_PATH).unlink()
         for directory in sorted(record.created_dirs, key=lambda d: (-d.count("/"), d)):
             try:
                 os.rmdir(root / directory)
@@ -1102,6 +1106,9 @@ def cmd_remove() -> int:
     for path in unstaged:
         emit("unstaged", path)
     print(f"Spec Kit removed: {len(deleted)} deleted, {len(kept)} kept because they were modified.")
+    if record.repository_created and in_git:
+        tail = " The deletions are not committed." if deleted else ""
+        print(f"Git: the repository created by sdd-init and all its commits were kept.{tail}")
     return EXIT_OK
 
 

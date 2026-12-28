@@ -65,7 +65,7 @@ description: "013 sdd-init 補上 git repository 的建立：任務清單"
 
 **Independent Test**: `quickstart.md` 情境 6。
 
-- [ ] T009 [US3] 依 `research.md` R9 與 `contracts/cli.md`「remove 的輸出」修改 `home/skills/sdd-init/scripts/sdd_init.py` 的 `cmd_remove`：`data-model.md` `Record.repository_created` 為 true 時，取消加入 index 的範圍擴大到這次刪除的檔案與紀錄，並輸出 `Git:` 一行；在 `tests/unit/test_sdd_init_git.py` 測試有維護者 commit 時移除後 commit 全部保留、初始 commit 失敗後移除不在 index 留下項目、沒有刪除任何檔案時的訊息
+- [X] T009 [US3] 依 `research.md` R9 與 `contracts/cli.md`「remove 的輸出」修改 `home/skills/sdd-init/scripts/sdd_init.py` 的 `cmd_remove`：`data-model.md` `Record.repository_created` 為 true 時，取消加入 index 的範圍擴大到這次刪除的檔案與紀錄，並輸出 `Git:` 一行；在 `tests/unit/test_sdd_init_git.py` 測試有維護者 commit 時移除後 commit 全部保留、初始 commit 失敗後移除不在 index 留下項目、沒有刪除任何檔案時的訊息
 
 **Checkpoint**: 三個 user story 都成立。
 

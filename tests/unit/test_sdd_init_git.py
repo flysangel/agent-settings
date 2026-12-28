@@ -706,3 +706,53 @@ def test_init_that_cannot_be_judged_reports_why_and_creates_nothing(init, make_p
         assert (root / ".git").read_bytes() == b"x"
     else:
         assert commits(root) == 0 and git_run(root, "ls-files") == ""
+
+
+# ============================================ US3: remove keeps the repository
+
+KEPT = "Git: the repository created by sdd-init and all its commits were kept."
+
+
+def test_remove_keeps_the_repository_and_every_commit(init, make_project):
+    root = make_project(git=False)
+    init(root)
+    write_tree(root, {"mine.txt": "x\n"})
+    git_run(root, "add", "mine.txt")
+    git_run(root, "commit", "--quiet", "-m", "mine")
+    history = git_run(root, "log", "--all", "--format=%H")
+
+    code, out, err = init(root, "remove")
+
+    assert code == 0 and err == ""
+    assert git_lines(out) == [f"{KEPT} The deletions are not committed."]
+    assert out[-1] == git_lines(out)[0]
+    assert not [text for text in out if text.startswith("unstaged")]
+    assert git_run(root, "log", "--all", "--format=%H") == history
+    assert not (root / ".specify").exists() and (root / "mine.txt").is_file()
+    assert sorted(status(root).splitlines()) == sorted(f" D {p}" for p in CREATED + [RECORD])
+
+
+def test_remove_after_a_failed_initial_commit_leaves_nothing_in_the_index(init, make_project, monkeypatch, tmp_path):
+    root = make_project(git=False)
+    without_identity(monkeypatch, tmp_path)
+    assert init(root)[0] == 5
+
+    code, out, _ = init(root, "remove")
+
+    assert code == 0
+    assert [text for text in out if text.startswith("unstaged")] == [f"unstaged  {p}" for p in CREATED + [RECORD]]
+    assert git_run(root, "ls-files") == "" and status(root) == ""
+    assert (root / ".git").is_dir()
+
+
+def test_remove_that_deletes_nothing_does_not_mention_deletions(init, make_project):
+    root = make_project(git=False)
+    init(root)
+    for path in CREATED:
+        (root / path).write_bytes(b"changed\n")
+
+    code, out, _ = init(root, "remove")
+
+    assert code == 0
+    assert git_lines(out) == [KEPT]
+    assert commits(root) == 1

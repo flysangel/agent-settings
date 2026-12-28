@@ -975,7 +975,8 @@ def test_remove_keeps_modified_files_and_everything_it_did_not_create(runner, ma
     deleted = [p for p in ALL_CREATED if p not in (skipped, gone, ".specify/memory/constitution.md")]
     assert of(out, "deleted") == [line("deleted", p) for p in deleted]
     assert gone not in "\n".join(out) and err == ""
-    assert out[-1] == f"Spec Kit removed: {len(deleted)} deleted, 1 kept because they were modified."
+    assert out[-2] == f"Spec Kit removed: {len(deleted)} deleted, 1 kept because they were modified."
+    assert out[-1].startswith("Git: the repository created by sdd-init")
     assert not crlf.exists()
     assert (root / skipped).read_bytes() == b"MINE"
     assert (root / "specs/001-demo/spec.md").read_bytes() == b"my spec\n"
