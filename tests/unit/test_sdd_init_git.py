@@ -608,3 +608,101 @@ def test_a_failed_import_creates_no_repository(init, sdd_init, make_project, mon
 
     assert init(root)[0] == 1
     assert not (root / ".git").exists()
+
+
+# ================================================ US2: an existing repository
+
+BARE_MESSAGE = (
+    "Git: not a git repository, and none was created. Executable bits cannot be recorded "
+    "until the files are added with: git add --chmod=+x .specify/scripts/bash/*.sh"
+)
+
+
+def git_state(repository: Path) -> tuple[int, str, str, bytes]:
+    """Commit count, branches, HEAD and configuration."""
+    git_dir = Path(git_run(repository, "rev-parse", "--absolute-git-dir").strip())
+    common = git_dir if (git_dir / "config").is_file() else git_dir.parent.parent
+    return (
+        commits(repository),
+        git_run(repository, "for-each-ref"),
+        (git_dir / "HEAD").read_text(),
+        (common / "config").read_bytes(),
+    )
+
+
+@pytest.mark.parametrize("where", ["root", "no commit", "subdirectory", "worktree"])
+def test_init_inside_a_repository_creates_nothing_and_commits_nothing(init, make_project, tmp_path, where):
+    repository = make_project(git=True)
+    if where != "no commit":
+        empty_commit(repository)
+    start = repository
+    if where == "subdirectory":
+        start = repository / "sub"
+        start.mkdir()
+    elif where == "worktree":
+        start = tmp_path / "tree"
+        git_run(repository, "worktree", "add", "--quiet", str(start))
+    project = start if where == "worktree" else repository
+    before = git_state(project)
+
+    code, out, err = init(start)
+
+    assert code == 0 and err == ""
+    assert git_lines(out) == [
+        f"Git: {len(OFFICIAL_SH)} files were added to the index and nothing was committed. "
+        f"{len(CREATED)} paths are uncommitted."
+    ]
+    assert not [text for text in out if text.startswith("excluded")]
+    assert git_state(project) == before
+    assert not (start / "sub" / ".git").exists()
+    if where == "subdirectory":
+        assert not (start / ".git").exists() and (repository / RECORD).is_file()
+    record = json.loads((project / RECORD).read_bytes())
+    assert "repository_created" not in record
+
+    assert init(start)[1] == [f"Spec Kit {FAKE_VERSION} is already initialized. Nothing changed."]
+    assert git_state(project) == before
+
+
+def test_init_in_a_bare_repository_creates_nothing(init, make_project):
+    root = make_project(git=False)
+    git_run(root, "init", "--quiet", "--bare")
+    before = git_state(root)
+
+    code, out, err = init(root)
+
+    assert code == 0 and err == ""
+    assert git_lines(out) == [BARE_MESSAGE]
+    assert git_state(root) == before and not (root / ".git").exists()
+
+    assert init(root)[1] == [f"Spec Kit {FAKE_VERSION} is already initialized. Nothing changed."]
+    assert git_state(root) == before
+
+
+@pytest.mark.parametrize("cause", ["damaged .git file", "different owner"])
+def test_init_that_cannot_be_judged_reports_why_and_creates_nothing(init, make_project, monkeypatch, cause):
+    if cause == "damaged .git file":
+        root = make_project(git=False)
+        (root / ".git").write_bytes(b"x")
+    else:
+        root = make_project(git=True)
+        with monkeypatch.context() as patch:
+            patch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+            if subprocess.run(["git", "rev-parse", "--git-dir"], cwd=root, capture_output=True).returncode == 0:
+                pytest.skip("this git does not honour GIT_TEST_ASSUME_DIFFERENT_OWNER")
+        monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+
+    code, out, err = init(root)
+
+    assert code == 0 and err == ""
+    lines = git_lines(out)
+    assert len(lines) == 1 and lines[0].startswith(
+        "Git: no repository was created, because it is unclear whether this project is already in one: "
+    )
+    assert out[-2].startswith("Next: ")
+    assert (root / RECORD).is_file()
+    monkeypatch.delenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", raising=False)
+    if cause == "damaged .git file":
+        assert (root / ".git").read_bytes() == b"x"
+    else:
+        assert commits(root) == 0 and git_run(root, "ls-files") == ""

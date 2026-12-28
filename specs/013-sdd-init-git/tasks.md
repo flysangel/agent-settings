@@ -53,7 +53,7 @@ description: "013 sdd-init 補上 git repository 的建立：任務清單"
 
 **Independent Test**: `quickstart.md` 情境 3、4。
 
-- [ ] T008 [US2] 在 `tests/unit/test_sdd_init_git.py` 以整個 `init` 指令測試本故事的三個驗收情境：根目錄、子目錄、worktree、尚無 commit 的 repository 與 bare repository 的 commit、分支、`.git` 都不增加且輸出與 003 相同；`unknown` 時結束碼 0、回報原因、不建立。若測試失敗，修正 `home/skills/sdd-init/scripts/sdd_init.py`
+- [X] T008 [US2] 在 `tests/unit/test_sdd_init_git.py` 以整個 `init` 指令測試本故事的三個驗收情境：根目錄、子目錄、worktree、尚無 commit 的 repository 與 bare repository 的 commit、分支、`.git` 都不增加且輸出與 003 相同；`unknown` 時結束碼 0、回報原因、不建立。若測試失敗，修正 `home/skills/sdd-init/scripts/sdd_init.py`
 
 **Checkpoint**: US1 與 US2 都成立。
 
