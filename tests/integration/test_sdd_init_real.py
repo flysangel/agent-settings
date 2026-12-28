@@ -7,6 +7,7 @@ skip; offline, run `pytest -m "not network"`. All work happens under tmp_path.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import time
@@ -117,6 +118,64 @@ def test_init_brings_in_the_latest_stable_release(project, env):
     assert again.stdout.splitlines() == [f"Spec Kit {expected} is already initialized. Nothing changed."]
     assert snap(project, with_mtime=True) == before
     assert status(project) == before_status
+
+
+def test_init_in_an_empty_directory_makes_the_initial_commit(tmp_path, env):
+    # The identity comes from the environment only; no configuration of the machine is read.
+    env = {
+        **env,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "XDG_CONFIG_HOME": str(tmp_path / "no-config"),
+        "GIT_AUTHOR_NAME": "test",
+        "GIT_AUTHOR_EMAIL": "test@example.invalid",
+        "GIT_COMMITTER_NAME": "test",
+        "GIT_COMMITTER_EMAIL": "test@example.invalid",
+    }
+    root = tmp_path / "empty"
+    root.mkdir()
+
+    done = run_sdd_init(root, env, "init")
+
+    assert done.returncode == 0, done.stderr
+    out = done.stdout.splitlines()
+    record = json.loads((root / RECORD).read_bytes().decode("utf-8"))
+    version = record["speckit_version"]
+    assert record["status"] == "complete"
+    assert record["repository_created"] is True
+    recorded = sorted([e["path"] for e in record["entries"]] + [RECORD])
+    created = [l.split()[1] for l in out if l.startswith("created ")]
+    assert sorted(created + [RECORD]) == recorded
+    assert not [l for l in out if l.startswith(("staged ", "excluded ", "skipped ", "warning "))]
+
+    short = git(root, env, "rev-parse", "--short", "HEAD").strip()
+    assert out[-4:] == [
+        f"Spec Kit {version} initialized: {len(created)} created, 0 skipped.",
+        f"Git: created a repository and the initial commit {short} with {len(recorded)} files.",
+        "Next: run /sdd-grill to be questioned until the constitution and specs are decided.",
+        "Or use Spec Kit directly: run /speckit-constitution, then /speckit-specify.",
+    ]
+    assert git(root, env, "rev-list", "--all", "--count").strip() == "1"
+    assert git(root, env, "log", "-1", "--format=%s").strip() == f"chore: add Spec Kit {version} with sdd-init"
+    assert git(root, env, "status", "--porcelain", "--untracked-files=all") == ""
+
+    rows = git(root, env, "ls-tree", "-r", "HEAD").splitlines()
+    modes = {row.split("\t")[1]: row.split(" ")[0] for row in rows}
+    assert sorted(modes) == recorded
+    scripts = [path for path in modes if path.endswith(".sh")]
+    assert scripts, "no .sh scripts were committed"
+    assert {path: modes[path] for path in scripts} == {path: "100755" for path in scripts}
+
+    before = snap(root, with_mtime=True)
+    head = git(root, env, "rev-parse", "HEAD")
+
+    again = run_sdd_init(root, env, "init")
+
+    assert again.returncode == 0, again.stderr
+    assert again.stdout.splitlines() == [f"Spec Kit {version} is already initialized. Nothing changed."]
+    assert snap(root, with_mtime=True) == before
+    assert git(root, env, "rev-parse", "HEAD") == head
+    assert git(root, env, "status", "--porcelain", "--untracked-files=all") == ""
 
 
 def test_spec_kit_scripts_run_in_a_clone_made_with_autocrlf(project, env, tmp_path):
