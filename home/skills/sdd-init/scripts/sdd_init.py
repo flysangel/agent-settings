@@ -656,7 +656,9 @@ def cmd_init(resolve_version, run_official) -> int:
     if record and record.status == "complete" and all(
         (root / e.path).is_file() for e in record.entries if e.origin != "sdd-update"
     ):
-        pending = unstaged_scripts(root, record.entries) if is_git_work_tree(root) else []
+        if not is_git_work_tree(root):
+            return _already_outside_work_tree(root, record)
+        pending = unstaged_scripts(root, record.entries)
         if not pending:
             print(f"Spec Kit {record.speckit_version} is already initialized. Nothing changed.")
             return EXIT_OK
@@ -749,6 +751,31 @@ def _stage_only(root: Path, record: Record, pending: list[str]) -> int:
     return EXIT_OK
 
 
+def _already_outside_work_tree(root: Path, record: Record) -> int:
+    """Everything is in place; only the repository may still be missing. No network, no official tool."""
+    state, reason = repository_state(root)
+    if state == "inside":
+        print(f"Spec Kit {record.speckit_version} is already initialized. Nothing changed.")
+        return EXIT_OK
+    repository = new_repository(root, record, state, reason)
+    if state == "unknown":
+        print(f"Spec Kit {record.speckit_version} is already initialized. Nothing changed.")
+        for text in repository.lines:
+            print(text)
+        return EXIT_OK
+    for text in repository.excluded:
+        emit("excluded", text)
+    print(f"Spec Kit {record.speckit_version} is already initialized. Nothing was created.")
+    for text in repository.lines:
+        print(text)
+    for text in NEXT_STEPS:
+        print(text)
+    if repository.failure:
+        report_repository_failure(repository.failure, record.speckit_version)
+        return EXIT_REPOSITORY_FAILED
+    return EXIT_OK
+
+
 def _apply_init(root: Path, record: Record | None, version: str, sources: dict, origins: dict) -> int:
     in_git = is_git_work_tree(root)
     recorded = {e.path: e for e in record.entries} if record else {}
@@ -806,7 +833,7 @@ def _apply_init(root: Path, record: Record | None, version: str, sources: dict, 
         )
         return EXIT_FAILED
 
-    repository = None if in_git else new_repository(root, result)
+    repository = None if in_git else new_repository(root, result, *repository_state(root))
 
     # ---- report
     for path in create:
@@ -934,10 +961,9 @@ def _initial_commit(root: Path, record: Record, result: Repository) -> None:
     _must("git commit", git(root, "-c", "user.useConfigOnly=true", "commit", "-m", commit_message(record.speckit_version)))
 
 
-def new_repository(root: Path, record: Record) -> Repository:
+def new_repository(root: Path, record: Record, state: str, reason: str) -> Repository:
     """Create the repository and the initial commit, if the project is certainly in none."""
     result = Repository()
-    state, reason = repository_state(root)
     if state == "inside":  # a repository without a work tree here, such as a bare one
         result.lines.append(
             "Git: not a git repository, and none was created. Executable bits cannot be recorded "

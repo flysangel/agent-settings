@@ -356,3 +356,55 @@ def test_the_maintainers_git_settings_are_used(init, make_project, tmp_path):
     assert git_run(root, "symbolic-ref", "--short", "HEAD").strip() == "trunk"
     assert (root / "hook-ran.txt").is_file()
     assert git_run(root, "log", "--format=%an <%ae>").strip() == "test <test@example.invalid>"
+
+
+# ============================= US1: imported earlier, still in no repository
+
+
+def import_without_repository(init, sdd_init, monkeypatch, root: Path) -> None:
+    with monkeypatch.context() as patch:
+        patch.setattr(sdd_init, "repository_state", lambda _root: ("unknown", "kept outside git"))
+        assert init(root)[0] == 0
+    assert not (root / ".git").exists()
+    init.official_versions.clear()
+
+
+def test_an_earlier_import_gets_its_repository_without_going_online(init, sdd_init, make_project, monkeypatch):
+    root = make_project(git=False)
+    import_without_repository(init, sdd_init, monkeypatch, root)
+    (root / SKILL).write_bytes(b"changed\n")
+
+    code, out, err = init(root)
+
+    assert code == 0 and err == ""
+    assert out[:4] == [
+        f"excluded  {SKILL} (modified since init, not committed)",
+        f"Spec Kit {FAKE_VERSION} is already initialized. Nothing was created.",
+        created_line(root, len(CREATED)),
+        OTHER_FILES,
+    ]
+    assert out[4].startswith("Next: ") and len(out) == 6
+    assert init.official_versions == []
+    assert commits(root) == 1 and SKILL not in committed(root)
+
+    before = (root / RECORD).read_bytes()
+    assert init(root)[1] == [f"Spec Kit {FAKE_VERSION} is already initialized. Nothing changed."]
+    assert commits(root) == 1 and (root / RECORD).read_bytes() == before
+
+
+def test_an_earlier_import_that_cannot_be_judged_only_says_why(init, sdd_init, make_project, monkeypatch):
+    root = make_project(git=False)
+    import_without_repository(init, sdd_init, monkeypatch, root)
+    (root / ".git").write_bytes(b"x")
+    before = snapshot(root, with_mtime=True)
+
+    code, out, err = init(root)
+
+    assert code == 0 and err == ""
+    assert out[0] == f"Spec Kit {FAKE_VERSION} is already initialized. Nothing changed."
+    assert out[1].startswith(
+        "Git: no repository was created, because it is unclear whether this project is already in one: "
+    )
+    assert len(out) == 2
+    assert snapshot(root, with_mtime=True) == before
+    assert init.official_versions == []

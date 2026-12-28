@@ -1628,7 +1628,7 @@ def test_project_that_became_a_repository_after_init_gets_its_sh_staged(runner, 
     with monkeypatch.context() as patch:
         stay_outside_git(sdd_init, patch)
         runner.run(root, "init")
-        assert runner.run(root, "init")[1] == [ALREADY]
+        assert runner.run(root, "init")[1] == [ALREADY, GIT_UNKNOWN]
     git_run(root, "init", "--quiet")
     like_windows(root)
     before = snap(root, with_mtime=True)
