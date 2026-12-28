@@ -109,3 +109,9 @@ US2 與 US3 各只有一個任務，沒有可同時進行的部分。
 - push 後確認 CI 的 `test` 與 `cross-platform` job 在 Linux 與 Windows 都通過（FR-015）。
 - `research.md` R10 待 CI 確認：`GIT_TEST_ASSUME_DIFFERENT_OWNER` 在 Windows 是否有效；無效時改以損壞的 `.git` 檔案涵蓋 `unknown`。
 - 部署後在 Claude Code 的空目錄輸入 `/sdd-init`，確認 Claude 只執行一次腳本、不自行執行 git 指令（`quickstart.md`「在 Claude Code 內」）。
+
+---
+
+## Phase 7: Convergence
+
+- [ ] T012 在 `home/skills/sdd-init/scripts/sdd_init.py` 的 `_apply_init` 重建 `Record` 時帶過既有紀錄的 `repository_created`（目前補齊缺檔會把它改回 false，之後 `remove` 不再說明 repository 被保留，初始 commit 失敗後留在 index 的檔案也不會全部取消）；在 `tests/unit/test_sdd_init_git.py` 測試：由 `/sdd-init` 建立 repository 後刪除一個導入的檔案、再次執行 `init` 補齊，欄位仍為 true，且 `remove` 輸出 `contracts/cli.md`「remove 的輸出」的 `Git:` 一行 per FR-011、`data-model.md` `Record.repository_created` (partial)
