@@ -1110,6 +1110,7 @@ def verify_generated(root: Path, progress: dict) -> dict:
                 "dir": entry["spec_dir"],
                 "depends_on": [dirs.get(dep) or dep for dep in entry["depends_on"]],
                 "plan_input": plan_items(technical or [], entry["id"]),
+                "quality": None if entry["spec_dir"] is None else quality_of(root, entry["spec_dir"]),
             }
             for entry in features
         ],

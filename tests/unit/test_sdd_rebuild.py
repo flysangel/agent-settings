@@ -823,6 +823,19 @@ def test_verify_ignores_a_sync_report_when_there_is_no_constitution_to_generate(
     assert "sync-report" not in checks and "constitution-changed" not in checks
 
 
+def test_verify_reports_the_quality_checklist_of_each_new_spec(sdd_rebuild, pair):
+    old, new = pair
+    _, dirs = full_run(sdd_rebuild, old, new)
+    write_tree(new, {
+        f"{dirs['001-alpha']}/checklists/requirements.md": "- [x] Testable\n- [X] Measurable\n",
+        f"{dirs['002-beta']}/checklists/requirements.md": "- [x] Testable\n- [ ] Measurable\n- [ ] Scoped\n",
+    })
+    verified = run_rebuild(sdd_rebuild, new, "verify")
+    assert verified.code == 0 and verified.out["ok"] is True
+    assert [s["quality"] for s in verified.out["specs"]] == [
+        {"total": 2, "open": []}, {"total": 3, "open": ["Measurable", "Scoped"]}, None]
+
+
 def test_focus_refuses_irregular_feature_json(sdd_rebuild, tmp_path):
     old = make_rebuild_old(tmp_path, specs=SPECS)
     new = make_rebuild_new(tmp_path)
@@ -1219,6 +1232,17 @@ def test_verify_gives_no_plan_input_to_an_existing_spec(sdd_rebuild, tmp_path):
     out = run_rebuild(sdd_rebuild, new, "verify").out
     assert [s["plan_input"] for s in out["specs"]] == [[], ALPHA_ITEMS[:1], []]
     assert "plan-input" not in {f["check"] for f in out["failures"]}
+
+
+def test_verify_gives_no_quality_to_an_existing_spec(sdd_rebuild, tmp_path):
+    old = make_rebuild_old(tmp_path, specs=SPECS)
+    new = make_rebuild_new(tmp_path, specs={"010-existing": "# e\n"})
+    write_tree(new, {"specs/010-existing/checklists/requirements.md": "- [ ] Its own\n"})
+    progress = keep_all_progress(old, ALL)
+    progress["target"]["features"][0]["existing_spec"] = "specs/010-existing"
+    assert save(sdd_rebuild, new, confirmed(progress)).code == 0
+    out = run_rebuild(sdd_rebuild, new, "verify").out
+    assert out["specs"][0]["dir"] == "specs/010-existing" and out["specs"][0]["quality"] is None
 
 
 def test_progress_dump_is_utf8_with_lf(sdd_rebuild, pair):

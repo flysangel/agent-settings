@@ -1945,7 +1945,9 @@ def verify_documents(root: Path, progress: dict) -> dict:
         "constitution": result["constitution"],
         "specs": [{"feature": f["id"], "dir": dirs[f["id"]], "depends_on": [dirs.get(d) or d for d in f["depends_on"]],
                    "existing": f["existing_spec"] is not None,
-                   "plan_input": plan_items(progress, f["id"]) if f["existing_spec"] is None else []} for f in features],
+                   "plan_input": plan_items(progress, f["id"]) if f["existing_spec"] is None else [],
+                   "quality": G().quality_of(root, f["spec_dir"])
+                   if f["existing_spec"] is None and f["spec_dir"] is not None else None} for f in features],
         "unexpected": [d for d in result["unexpected"] if d not in existing.values()],
     }
 

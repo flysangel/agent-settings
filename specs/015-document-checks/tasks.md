@@ -69,8 +69,8 @@ description: "Task list for 015-document-checks"
 
 **Independent Test**: quickstart.md 情境 3；自動測試為 `verify` 的 `specs[].quality` 與 SKILL.md 內容檢查
 
-- [ ] T009 [P] [US3] 在 `home/skills/sdd-grill/scripts/sdd_grill.py` 的 `verify_generated` 讓 `specs[]` 加上 `quality`（用 `quality_of`；data-model.md 第 5 節 `quality.total`、`quality.open`；不影響 `ok`），並在 `tests/unit/test_sdd_grill.py` 測試全部通過、有未通過項目、檔案不存在為 null
-- [ ] T010 [P] [US3] 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 的 `verify_documents` 讓 `specs[]` 加上 `quality`（用 T001 的 `G().quality_of`；對應既有 spec 的項目為 null；data-model.md 第 5 節 `quality.total`、`quality.open`），並在 `tests/unit/test_sdd_rebuild.py` 測試
+- [X] T009 [P] [US3] 在 `home/skills/sdd-grill/scripts/sdd_grill.py` 的 `verify_generated` 讓 `specs[]` 加上 `quality`（用 `quality_of`；data-model.md 第 5 節 `quality.total`、`quality.open`；不影響 `ok`），並在 `tests/unit/test_sdd_grill.py` 測試全部通過、有未通過項目、檔案不存在為 null
+- [X] T010 [P] [US3] 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 的 `verify_documents` 讓 `specs[]` 加上 `quality`（用 T001 的 `G().quality_of`；對應既有 spec 的項目為 null；data-model.md 第 5 節 `quality.total`、`quality.open`），並在 `tests/unit/test_sdd_rebuild.py` 測試
 - [ ] T011 [P] [US3] 修改 `home/skills/sdd-grill/SKILL.md`（contracts/skill.md「品質檢查」1–4；research.md R11、R12，含中斷後接續的例外）與 `home/skills/sdd-grill/README.md`（繁體中文：修改 spec 後重新檢查品質），並在 `tests/unit/test_sdd_grill_skill.py` 增加內容檢查
 - [ ] T012 [P] [US3] 修改 `home/skills/sdd-rebuild/SKILL.md`（contracts/skill.md「品質檢查」1、3–5；完成後才存 `reviewed`，手動修改規則加上切換品質檢查標記）與 `home/skills/sdd-rebuild/README.md`（繁體中文），並在 `tests/unit/test_sdd_rebuild_skill.py` 增加內容檢查
 
