@@ -33,7 +33,8 @@ sdd-rebuild `target.governance` 中 `from` 為空的項目：
 constitution 檔案中的一段 HTML 註解，符合任一條件：
 
 - 含有 `Sync Impact Report`（不分大小寫）；
-- 位於第一個非註解、非空白內容之前，且含有 `→` 或 `->` 後接版本號（`1.2.0`，可帶 `v`）。
+- 位於第一個非註解、非空白內容之前，且含有 `→` 或 `->` 後接版本號（`1.2.0`，可帶 `v`），
+  且該版本號出現在 constitution 的版本行（註解以外，最後一個含版本號的行）；constitution 沒有任何版本號時，不比對版本。
 
 狀態：產生 → 已呈現 → 已移除。只有已移除的 constitution 可以 commit。
 

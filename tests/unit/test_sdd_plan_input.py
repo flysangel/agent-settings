@@ -55,6 +55,14 @@ def test_accepted_forms(sdd_grill):
         [{"constraint": True, "text": "first goes on and on"}, {"constraint": False, "text": "second"}], None)
 
 
+def test_comments_and_continuation_lines_that_hide_nothing(sdd_grill):
+    text = (
+        "<!-- a --> <!-- b -->  \n<!-- two\nlines --> <!-- c -->\n<!-- - [constraint] commented out -->\n"
+        "- [constraint] first\n  - goes on\n  [constraint] and on\n"
+    )
+    assert parse(sdd_grill, text) == ([{"constraint": True, "text": "first - goes on [constraint] and on"}], None)
+
+
 @pytest.mark.parametrize("text", ["", "\n \n", "# Plan input\n", "<!-- nothing -->\n"])
 def test_no_items_is_not_a_problem(sdd_grill, text):
     assert parse(sdd_grill, text) == ([], None)
@@ -69,6 +77,15 @@ def test_no_items_is_not_a_problem(sdd_grill, text):
     ("- [constraint] ok\n\n  not right below\n", 3),
     ("- [constraint] ok\n one space\n", 2),
     ("# t\n<!-- never\nclosed\n", 2),
+    ("- [constraint] ok\n  - [constraint] nested\n", 2),
+    ("- [constraint] ok\n  goes on\n    * [Not-A-Constraint] nested\n", 3),
+    ("- [constraint] ok\n  - [constraint]\n", 2),
+    ("- [constraint] ok\n\t- [constraint] nested\n", 2),
+    ("<!-- note --> - [constraint] hidden\n", 1),
+    ("<!-- two\nlines --> - [not-a-constraint] hidden\n", 2),
+    ("<!-- a --><!-- b --> - [constraint] hidden\n", 1),
+    ("<!-- a --> <!-- b\n--> text\n", 2),
+    ("<!-- a --> <!-- never\nclosed\n", 1),
 ])
 def test_line_problem(sdd_grill, text, line):
     assert parse(sdd_grill, text) == ([], {"code": "line", "line": line})

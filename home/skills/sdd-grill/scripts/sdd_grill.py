@@ -212,6 +212,7 @@ the plan, "- [not-a-constraint] ..." is only for its reference. Never write secr
 
 """
 PLAN_ITEM = re.compile(r"[-*][ \t]+\[(not-a-)?constraint\][ \t]+(.*)", re.IGNORECASE | re.ASCII)
+PLAN_LABEL = re.compile(r"[-*][ \t]+\[(not-a-)?constraint\]", re.IGNORECASE | re.ASCII)
 PLAN_PROBLEMS = {
     "not-regular": "is not a regular file",
     "encoding": "is not UTF-8",
@@ -244,6 +245,16 @@ def render_plan_input(items: list[dict]) -> str:
     return PLAN_INPUT_HEADER + "".join(f"- [{plan_label(i)}] {i['text']}\n" for i in ordered_plan_items(items))
 
 
+def after_comments(line: str) -> str | None:
+    """What follows the comments a line starts with, without surrounding spaces; None when one stays open."""
+    while line.startswith("<!--"):
+        _, closed, line = line.partition("-->")
+        if not closed:
+            return None
+        line = line.strip()
+    return line
+
+
 def parse_plan_input(data: bytes) -> tuple[list[dict], dict | None]:
     """(items, None), or ([], problem). A secret anywhere, comments included, comes before a line that is no item."""
     try:
@@ -258,19 +269,24 @@ def parse_plan_input(data: bytes) -> tuple[list[dict], dict | None]:
     comment: int | None = None
     current: dict | None = None  # the item a line right below may continue
     for number, line in enumerate(lines, 1):
-        if comment is not None:
-            if "-->" in line:
-                comment = None
+        if comment is not None or line.startswith("<!--"):
+            current = None
+            if comment is not None:
+                if "-->" not in line:
+                    continue
+                line = line.partition("-->")[2].strip()
+            rest = after_comments(line)
+            comment = number if rest is None else None
+            # Skipping what follows a comment on its line would lose an item without a word.
+            if rest and bad is None:
+                bad = number
             continue
-        if current is not None and line.startswith("  ") and line.strip():
+        # An indented line with a label of its own is a misplaced item, not more text of the item above.
+        if current is not None and line.startswith("  ") and line.strip() and not PLAN_LABEL.match(line.strip()):
             current["text"] += " " + line.strip()
             continue
         current = None
         if not line.strip() or line.startswith("#"):
-            continue
-        if line.startswith("<!--"):
-            if "-->" not in line:
-                comment = number
             continue
         match = PLAN_ITEM.fullmatch(line)
         if match and match.group(2).strip():
@@ -357,7 +373,8 @@ HTML_COMMENT = re.compile(r"<!--(.*?)(?:-->|\Z)", re.DOTALL)
 LEADING_COMMENT = re.compile(r"\s*<!--(.*?)(?:-->|\Z)", re.DOTALL)
 SYNC_REPORT_TITLE = re.compile(r"sync impact report", re.IGNORECASE)
 # The version change every report has ("1.1.0 → 1.2.0"); it is still there when the title was translated.
-VERSION_CHANGE = re.compile(r"(?:→|->)\s*v?\d+\.\d+\.\d+", re.IGNORECASE)
+VERSION_CHANGE = re.compile(r"(?:→|->)\s*v?(\d+\.\d+\.\d+)", re.IGNORECASE)
+VERSION_NUMBER = re.compile(r"\d+\.\d+\.\d+")
 
 
 def checklist_items(text: str) -> list[tuple[bool, str]]:
@@ -366,14 +383,28 @@ def checklist_items(text: str) -> list[tuple[bool, str]]:
     return [(match.group(1) != " ", match.group(2).strip()) for match in matches if match]
 
 
+def constitution_versions(text: str) -> list[str]:
+    """The versions on the last line outside comments that has any: the version line, whatever its language."""
+    for line in reversed(LINE_BREAK.split(HTML_COMMENT.sub("", text))):
+        if found := VERSION_NUMBER.findall(line):
+            return found
+    return []
+
+
 def has_sync_report(text: str) -> bool:
-    """A constitution still holds the Sync Impact Report that speckit-constitution puts in a comment."""
+    """A constitution still holds the Sync Impact Report that speckit-constitution puts in a comment.
+
+    Without its title, a comment at the top is the report when it changes the version to the one of the constitution
+    (speckit-constitution makes both match), or to any version when the constitution states none.
+    """
     if any(SYNC_REPORT_TITLE.search(body) for body in HTML_COMMENT.findall(text)):
         return True
     text = text.removeprefix("\ufeff")
+    versions = constitution_versions(text)
     position = 0
     while match := LEADING_COMMENT.match(text, position):
-        if VERSION_CHANGE.search(match.group(1)):
+        changes = VERSION_CHANGE.findall(match.group(1))
+        if any(not versions or version in versions for version in changes):
             return True
         position = match.end()
     return False
@@ -848,6 +879,7 @@ def command_plan_input(io: "Io") -> int:
     if progress is None:
         return io.fail(NOTHING_TO_WRITE)
     baseline = progress["baseline"] or {"specs": {}}
+    folders = [entry["spec_dir"] for entry in progress["features"]]
     expected: list[tuple[str, list[dict]]] = []
     for entry in progress["features"]:
         items = plan_items(progress["technical"], entry["id"])
@@ -857,7 +889,7 @@ def command_plan_input(io: "Io") -> int:
         if spec_dir is None or not (root / spec_dir / "spec.md").is_file():
             return io.fail(NO_SPEC_YET.format(entry["id"]))
         # The folder of a spec this batch did not generate, or that two features record, is never written to.
-        if f"{spec_dir}/spec.md" in baseline["specs"] or spec_dir in (known for known, _ in expected):
+        if f"{spec_dir}/spec.md" in baseline["specs"] or folders.count(spec_dir) > 1:
             return io.fail(NOT_OWN_SPEC.format(entry["id"], spec_dir))
         expected.append((spec_dir, items))
     result = write_plan_inputs(root, expected)
