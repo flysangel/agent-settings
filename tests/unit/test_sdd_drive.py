@@ -1260,7 +1260,7 @@ def test_next_run_fields_and_hints(m, tmp_path):
                                                             "failure": {"kind": "other", "step": "a", "reason": "b"}})]))
     nxt = status(m, root)["next"]
     assert list(nxt) == ["action", "spec", "phase", "branch", "session_id", "model", "failures", "last_outcome",
-                         "limit", "auto_resume", "test_command", "covers", "hints"]
+                         "limit", "auto_resume", "test_command", "covers", "hints", "checklists"]
     assert (nxt["action"], nxt["spec"], nxt["phase"], nxt["branch"]) == ("run", "001-alpha", "tasks", "001-alpha")
     assert nxt["failures"] == {"tasks": 1}
     plan_bytes = (root / "specs/001-alpha/plan.md").stat().st_size

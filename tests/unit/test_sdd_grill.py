@@ -960,12 +960,38 @@ def test_verify_passes_and_lists_the_specs(sdd_grill, grill_project):
         "failures": [],
         "constitution": "written",
         "specs": [
-            {"feature": "a", "dir": "specs/001-a", "depends_on": [], "plan_input": []},
-            {"feature": "b", "dir": "specs/002-b", "depends_on": ["specs/001-a"], "plan_input": []},
-            {"feature": "c", "dir": "specs/003-c", "depends_on": ["specs/001-a", "specs/002-b"], "plan_input": []},
+            {"feature": "a", "dir": "specs/001-a", "depends_on": [], "plan_input": [], "quality": None},
+            {"feature": "b", "dir": "specs/002-b", "depends_on": ["specs/001-a"], "plan_input": [], "quality": None},
+            {"feature": "c", "dir": "specs/003-c", "depends_on": ["specs/001-a", "specs/002-b"], "plan_input": [],
+             "quality": None},
         ],
         "unexpected": [],
     }
+
+
+def test_verify_reports_the_quality_of_each_spec_without_failing(sdd_grill, grill_project):
+    root = grill_project()
+    generated(
+        sdd_grill,
+        root,
+        [feature("a"), feature("b"), feature("c")],
+        {"a": "specs/001-a", "b": "specs/002-b", "c": "specs/003-c"},
+        constitution=WRITTEN_CONSTITUTION,
+    )
+    write_tree(root, {
+        "specs/001-a/checklists/requirements.md": "# Quality\n\n- [x] one\n- [X] two\n",
+        "specs/002-b/checklists/requirements.md": "- [ ] first\n- [x] done\n- [ ] second\n",
+    })
+
+    result = run_grill(sdd_grill, root, "verify")
+
+    assert result.code == 0 and result.out["ok"] is True
+    assert [spec["quality"] for spec in result.out["specs"]] == [
+        {"total": 2, "open": []},
+        {"total": 3, "open": ["first", "second"]},
+        None,
+    ]
+    assert list(result.out["specs"][0])[-1] == "quality"
 
 
 def test_verify_keeps_ids_of_features_without_spec_dir(sdd_grill, grill_project):
@@ -976,7 +1002,8 @@ def test_verify_keeps_ids_of_features_without_spec_dir(sdd_grill, grill_project)
 
     assert result.code == 1
     assert result.out["error"] == MISMATCH
-    assert result.out["specs"][1] == {"feature": "b", "dir": None, "depends_on": ["a"], "plan_input": []}
+    assert result.out["specs"][1] == {
+        "feature": "b", "dir": None, "depends_on": ["a"], "plan_input": [], "quality": None}
     assert failures(result) == ["spec-missing", "spec-missing"]
     assert "a" in result.out["failures"][0]["detail"]
 
@@ -1032,6 +1059,46 @@ def test_verify_constitution_amend(sdd_grill, grill_project):
 
     write_tree(root, {".specify/memory/constitution.md": WRITTEN_CONSTITUTION + "- Amended.\n"})
     assert run_grill(sdd_grill, root, "verify").out["ok"] is True
+
+
+SYNC_REPORT = "<!--\nSync Impact Report\nVersion change: 1.0.0 → 1.1.0\n-->\n\n"
+
+
+@pytest.mark.parametrize("action", ["create", "amend"])
+def test_verify_finds_a_sync_report_until_it_is_removed(sdd_grill, grill_project, action):
+    root = grill_project(constitution=WRITTEN_CONSTITUTION if action == "amend" else CONSTITUTION_TEMPLATE)
+    changed = WRITTEN_CONSTITUTION + "- Amended.\n"
+    generated(sdd_grill, root, [feature("a")], {"a": "specs/001-a"}, action=action, constitution=SYNC_REPORT + changed)
+    pointer = b'{"feature_directory": "specs/009-other"}'
+    write_tree(root, {".specify/feature.json": pointer})
+
+    result = run_grill(sdd_grill, root, "verify")
+
+    assert result.code == 1 and failures(result) == ["sync-report"]
+    detail = result.out["failures"][0]["detail"]
+    assert ".specify/memory/constitution.md" in detail and "1.1.0" not in detail
+    focus = run_grill(sdd_grill, root, "focus")
+    assert focus.code == 1 and failures(focus) == ["sync-report"]
+    assert (root / ".specify/feature.json").read_bytes() == pointer
+
+    write_tree(root, {".specify/memory/constitution.md": changed})
+    assert run_grill(sdd_grill, root, "verify").out["ok"] is True
+
+
+def test_verify_does_not_look_for_a_sync_report_in_a_kept_constitution(sdd_grill, grill_project):
+    root = grill_project(constitution=SYNC_REPORT + WRITTEN_CONSTITUTION)
+    generated(sdd_grill, root, [feature("a")], {"a": "specs/001-a"}, action="keep")
+
+    assert run_grill(sdd_grill, root, "verify").out["ok"] is True
+
+
+@pytest.mark.parametrize("action, content", [
+    ("create", SYNC_REPORT + CONSTITUTION_TEMPLATE), ("amend", SYNC_REPORT + WRITTEN_CONSTITUTION)])
+def test_verify_reports_only_that_the_constitution_was_not_written(sdd_grill, grill_project, action, content):
+    root = grill_project(constitution=content)
+    generated(sdd_grill, root, [feature("a")], {"a": "specs/001-a"}, action=action)
+
+    assert failures(run_grill(sdd_grill, root, "verify")) == ["constitution-not-written"]
 
 
 def test_verify_spec_dir_without_spec_md(sdd_grill, grill_project):
@@ -1574,8 +1641,10 @@ def test_new_specs_after_existing_ones_pass(sdd_grill, grill_project):
 
     assert result.code == 0, result.out
     assert result.out["specs"] == [
-        {"feature": "update", "dir": "specs/004-update", "depends_on": ["specs/003-sdd-init"], "plan_input": []},
-        {"feature": "grill", "dir": "specs/005-grill", "depends_on": ["specs/004-update", "specs/001-deploy"], "plan_input": []},
+        {"feature": "update", "dir": "specs/004-update", "depends_on": ["specs/003-sdd-init"], "plan_input": [],
+         "quality": None},
+        {"feature": "grill", "dir": "specs/005-grill", "depends_on": ["specs/004-update", "specs/001-deploy"],
+         "plan_input": [], "quality": None},
     ]
     assert result.out["unexpected"] == []
 

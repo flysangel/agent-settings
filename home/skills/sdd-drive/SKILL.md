@@ -16,8 +16,8 @@ Run every command from the project root (the current directory) as:
 uv run "${CLAUDE_SKILL_DIR}/scripts/sdd_drive.py" <command>
 ```
 
-Commands: `status`, `run --spec <dir> --phase <phase> --model <model> --reason "<reason>" [--resume] [--fresh]`,
-`watch`, `test --spec <dir>`, `finalize`, `cancel`, `keep-plan --spec <dir>`, `clear`. Each prints one JSON object;
+Commands: `status`, `run --spec <dir> --phase <phase> --model <model> --reason "<reason>" [--resume] [--fresh]
+[--ignore-checklists]`, `watch`, `test --spec <dir>`, `finalize`, `cancel`, `keep-plan --spec <dir>`, `clear`. Each prints one JSON object;
 decide only from its fields.
 The script also has `batch-start` and `batch-end`. They are only for the implement child session, which uses them to
 work on parallel tasks with several subagents at once; you MUST NOT run them.
@@ -70,6 +70,14 @@ work on parallel tasks with several subagents at once; you MUST NOT run them.
     spec. Whether an existing plan is redone or kept is the maintainer's decision: never run `keep-plan` unless they
     explicitly said to keep the plan of that spec, never delete `plan.md` or `tasks.md`, and never edit
     `plan-input.md`.
+15. **Checklists.** The files in `specs/<dir>/checklists/` are for the maintainer to review: never edit them or check
+    off an item, and never decide yourself to continue while items are unchecked. Use `--ignore-checklists` only when
+    the maintainer, after seeing the list you reported for that spec, explicitly said to continue anyway. Before you
+    use it, run `status`: when `next.checklists` is not the list you reported, report the new list and stop again. The
+    decision holds for the implement phase of that one spec in this one `/sdd-drive`, also when the phase is started
+    again with a fresh session because of `resume_failed`. It never holds for another spec, and once the maintainer
+    types `/sdd-drive` again it is void: stop again while items are unchecked. The driver's automatic resume after a
+    usage limit is part of the same run and needs no flag.
 
 ## Stage 1: Start (`status`)
 
@@ -91,6 +99,7 @@ Order: run `status`, handle it with the table below, announce, then go to Stage 
 | `next.action: finalize` | Go to Stage 2. |
 | `dirty` is not empty and `leftovers: false` | List the paths. Explain that child sessions commit, so the maintainer must commit or handle these changes first. Do not discard anything, do not start a child session. Stop. |
 | `next.action: plan-input` | Say this is not a failure: technical items were changed or added after the plan was made, or it is not known whether the plan used them. For every entry of `plan_inputs`, name the spec. When `problem` is null, list every `unapplied` item, constraints (`constraint: true`) apart from the others, and give the two choices. Redo the plan: the maintainer deletes that spec's `plan.md`, and `tasks.md` if it exists (otherwise the tasks of the old design would be used), commits, then types `/sdd-drive` again. Keep the plan as it is, also right when it already considers these items: they tell you so, and you go to Stage 7. When `problem` is not null, name `specs/<spec>/plan-input.md`, `problem.line` (if any) and the cause from `problem.code`: `not-regular` (not a regular file), `encoding` (not UTF-8), `line` (a line that is not a valid item), `secret` (looks like a secret). Never show the content; the maintainer fixes the file, commits, then types `/sdd-drive` again. Stop. |
+| `next.checklists` is a list with entries (null and `[]` do not count) | Say this is not a failure, nothing was started and no failure was counted: the next step is implement, but the maintainer has not finished reviewing the checklists of this spec. For every entry, list `path` and the number of unchecked items (`open` of `total`); when `open` is null, say the file cannot be read, so it counts as not finished. Give the two choices. Finish the review: the maintainer checks off the items, commits, then types `/sdd-drive` again. Continue anyway: they tell you so explicitly, and you go to Stage 3 with `--ignore-checklists` (rule 15); say this holds only this once. Do not start a child session. Stop. |
 | `next.action: none` | Report that every spec is done and nothing is pending. Do not start a child session. Stop. |
 | `git: false` | Say this is not a git repository: changes cannot be judged from version history and child sessions will not commit. Continue. |
 | `next.action` is `run`, `resume` or `test` | Announce: which specs will be handled (the ones whose `state` is not `done`, in number order), the spec and phase to start from, which specs are already done, which are the existing baseline (`baseline: true`: only tested, no convergence check), and each spec's failure counts. Then go to Stage 3 (`run`, `resume`) or Stage 4 (`test`). |
@@ -113,10 +122,14 @@ when the run was interrupted. When it is `plan`, report its plan input (see "Rep
 
 Order: run `status` (rule 2); decide the model and the reason (rule 8); run in the background
 `run --spec <next.spec> --phase <next.phase> --model <model> --reason "<reason>"` (when `next.action` is `resume`, add
-`--resume` and use `next.model`); wait for the notification; read the output. For every entry of `attempts`, report
+`--resume` and use `next.model`; when rule 15 allows it, add `--ignore-checklists`); wait for the notification; read the output. For every entry of `attempts`, report
 in one or two lines: the spec, the phase, the `outcome`, whether it was an automatic resume (`auto`), the requested
 model and `model_used`, and the reason. Then follow the table, judging by the last attempt and `status`.
 The output of `watch` (Stage 3B) has the same form and is handled with this table too.
+
+Before every `run`, also look at `next.checklists` of that `status`, because a spec may reach implement only after its
+tasks were made in this run. When it has entries and rule 15 does not allow you to continue, do not `run`: follow the
+`next.checklists` row of Stage 1.
 
 Reporting the plan input: for every attempt whose `phase` is `plan`, whatever its `outcome`, also list every item of
 `plan_input` (the technical items given to the plan), constraints (`constraint: true`) apart from the others. When it
@@ -141,7 +154,7 @@ consequences described in the `state-unreadable` row of Stage 1.
 | `outcome: succeeded` | Go back to the start of Stage 3 or Stage 4 (run `status` first). Do not wait for approval. |
 | `outcome: succeeded` with `phase: check` and `convergence: converged` | Report that the convergence check found nothing missing, so this spec is done (all tasks checked, tests passed, check passed). Go back to the start of Stage 3 or Stage 4 and begin the next spec. |
 | `outcome: failed` | Stop the whole run; do not start any later spec. Report the spec, the phase, `failure.kind`, `failure.step`, `failure.reason` and the phase's failure count. For `requirements`, say the maintainer needs to fix the spec or the constitution, or the spec's `plan-input.md` when a constraint in it conflicts or cannot be met. For `blocked-task`, list the task IDs (`failure.tasks`) and say they need the maintainer or a push. When the phase is `implement`, also list which tasks of this attempt were done and which failed (from `batches` and `summary`), and say the unfinished changes of failed batch tasks are in a separate commit whose message says so. Remind them that any uncommitted changes the child left are theirs to decide on. Say the next `/sdd-drive` retries this phase after the fix. |
-| `outcome: verify-failed` | Same as `failed`, explaining `detail.code`: `plan-missing` / `tasks-missing` (the child claimed success but the file is missing or still the template); `tasks-unfinished` (unchecked tasks remain); `tasks-removed` (tasks were deleted); `protected-changed` (list the changed constitution, spec, `plan-input.md` or Spec Kit files from `detail.paths`; not reverted, ask the maintainer to check); `pushed` (this branch changed on a remote, or a remote branch now holds commits of this run; ask the maintainer to check the remote); `uncommitted` (changes were left uncommitted; nothing was discarded). For the check phase: `check-no-tasks` (the child said it appended tasks but tasks.md did not change; counted neither as done nor as gaps); `check-rewrote-tasks` (tasks.md was rewritten, checked or had tasks deleted instead of only appended to); `check-touched-files` (files other than tasks.md were changed; list `detail.paths`; not reverted). Say the next `/sdd-drive` checks again after the fix. |
+| `outcome: verify-failed` | Same as `failed`, explaining `detail.code`: `plan-missing` / `tasks-missing` (the child claimed success but the file is missing or still the template); `tasks-unfinished` (unchecked tasks remain); `tasks-removed` (tasks were deleted); `protected-changed` (list the changed constitution, spec, `plan-input.md`, checklist or Spec Kit files from `detail.paths`; not reverted, ask the maintainer to check); `pushed` (this branch changed on a remote, or a remote branch now holds commits of this run; ask the maintainer to check the remote); `uncommitted` (changes were left uncommitted; nothing was discarded). For the check phase: `check-no-tasks` (the child said it appended tasks but tasks.md did not change; counted neither as done nor as gaps); `check-rewrote-tasks` (tasks.md was rewritten, checked or had tasks deleted instead of only appended to); `check-touched-files` (files other than tasks.md were changed; list `detail.paths`; not reverted). Say the next `/sdd-drive` checks again after the fix. |
 | `outcome: gaps-found` | Stop the whole run; do not fix anything and do not start any later spec. List every item of `findings` (ID, text, `source_ref`, `gap_type`; when `findings_total` is over 50, give the total). Say these were appended to tasks.md as unchecked tasks and committed, and give the spec's check failure count. Say the next `/sdd-drive` first implements these tasks, then tests and checks again; if the maintainer thinks an item is not needed, they can handle it in tasks.md themselves. When `detail.code` is `report-mismatch`, also say the child's claim did not match the file and the file was used. |
 | `status: waiting` (`auto_resume: waiting`) | Report per rule 13; say the driver will resume once automatically at `waiting_until`, the maintainer does not need to type anything, and they can ask to cancel. Run `watch` in the background (Stage 3B). |
 | `status: running` (time limit reached, the child is still working) | Do not report details; run `watch` in the background (Stage 3B). |
@@ -156,12 +169,13 @@ consequences described in the `state-unreadable` row of Stage 1.
 | `outcome: interrupted` (and `resume_failed` is not `true`) | Report that the child ended without a report (`detail.code`) and the progress from `state_after`; it is not counted as a failure. Stop; the next `/sdd-drive` resumes. |
 | `outcome: launch-failed` | Report that the child session could not start and why (`detail.text`). Do not do the work yourself. Stop. |
 | the last attempt's `outcome` is `null` (`status: finished`: the driver disappeared without a report) | Go back to Stage 1: `status` will ask for `finalize`, handle it with Stage 2. Do not do the work yourself. |
-| `resume_failed: true` (whatever the `outcome`) | Report that the original child session could not be resumed (for example its history is not on this machine). Run the same phase once with a fresh session: `run ... --resume --fresh`. The new session still continues from the unfinished part of the files. If that fails too, handle its `outcome`. |
+| `resume_failed: true` (whatever the `outcome`) | Report that the original child session could not be resumed (for example its history is not on this machine). Run the same phase once with a fresh session: `run ... --resume --fresh` (with `--ignore-checklists` when the run had it, see rule 15). The new session still continues from the unfinished part of the files. If that fails too, handle its `outcome`. |
 | `permission_denials` is not empty | List the denied tools in the phase report; it does not change the other rows. |
 | `reason: secret` | Rewrite the reason without the secret and run once more. |
 | `reason: running` | Report that another run is in progress (another main session may have taken over). Stop, and do not `watch`, so two main sessions never drive at once. |
 | `reason: pending-finalize` or `reason: not-next` | Go back to Stage 1 (the state changed after `status`). |
 | `reason: dirty` | Same as the `dirty` row of Stage 1. |
+| `reason: checklists-open` | Nothing was started and it is not a failure. Report `checklists` as in the `next.checklists` row of Stage 1, with the same two choices. Never add the flag on your own. Stop. |
 | `reason: branch-diverged` | Say the spec's branch already exists and has diverged from the current branch; ask the maintainer to decide how to merge or rename it. Do not merge or reset. Stop. |
 | `reason` `speckit-missing`, `speckit-incomplete`, `claude-missing`, `conflict` or `state-unreadable` | Same as Stage 1. |
 | `reason: os-error` | Report why writing or the git command failed. Stop. |
@@ -202,7 +216,9 @@ Whenever the run ends or stops (every stop above), the final report includes:
 1. The state of every spec, from the last `status`: done, the current spec and phase, not started.
 2. Why it stopped: for a failure, the spec, step, reason and failure count; for an interruption, its kind, stating
    clearly that it is not a failure; for a usage limit, rule 13, and whether the automatic resume already happened;
-   for `next.action: plan-input`, the items or the problem of each spec and the choices, not as a failure.
+   for `next.action: plan-input`, the items or the problem of each spec and the choices, not as a failure; for
+   unfinished checklists, the spec, each checklist with its number of unchecked items and the two choices, not as a
+   failure. When the maintainer chose to continue with unchecked items in this run, say so too.
 3. Every child session of this run: spec, phase, `outcome`, requested model and actual model (`model_used`), and the
    reason; for plan, its plan input; for implement, all of its batches (see "Reporting the batches" in Stage 3); when the convergence check
    found gaps, every item of `findings`.
