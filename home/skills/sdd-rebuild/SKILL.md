@@ -33,15 +33,17 @@ be decided mechanically and prints one JSON object. Its commands: `check`, `file
 4. Before the maintainer confirms the summary, do not call any `speckit-*` skill and do not run `claim`,
    `plan-input` or `focus`.
 5. The constitution and the specs are produced only by Spec Kit (`speckit-constitution`, `speckit-specify`). The only
-   manual edits allowed are removing a statement that has no basis and removing technical content from a spec, and
-   only in documents generated in this run. A `plan-input.md` is written only by the `plan-input` command.
+   manual edits allowed are removing a statement that has no basis, removing technical content from a spec and
+   removing the Sync Impact Report from the constitution (Stage 7), and only in documents generated or amended in this
+   run. A `plan-input.md` is written only by the `plan-input` command.
 6. Ask with AskUserQuestion, one decision per question, the recommended option first with the reason. Use plain text
    only when that tool is not available.
 7. A secret value never appears in the conversation, the progress (`technical` included) or a document; mention only
    the file and the line. When technical content needs one, record only what is needed ("needs an API key for the
    payment service, supplied by the maintainer at run time").
 8. Save after every decision with `save`. Never edit the progress file or `.specify/feature.json` by hand.
-9. Do not take in brand-new requirements: say that `/sdd-grill` handles them once the rebuild is finished.
+9. Do not take in brand-new requirements: say that `/sdd-grill` handles them once the rebuild is finished. The
+   governance rules suggested in Stage 6 are the only addition you propose yourself.
 10. Do not commit or push the generated documents unless the maintainer, or the maintainer's global instructions, ask.
 11. For a `reason` this skill does not list, or a script that cannot run, report the error and what was written so
     far, then stop.
@@ -86,8 +88,9 @@ Unknown fields are refused. Send exactly these fields (a `null` where the value 
 - `constitution`: `{action}` with `create`, `amend`, `keep` or `none`.
 - `target`: `principles`, `governance` and `features`, each a list of `{id, title, from, changes}`; `changes` is the
   list of decided modifications as text. `from` lists the `id`s of items of the same kind and is never empty, except
-  for a principle that a carried technical item points at with `principle`, and for a governance rule the maintainer
-  agreed to keep after `confirmed` (Stage 7). A feature also has `depends_on` (earlier feature ids), `existing_spec` (a `specs/<name>`
+  for a principle that a carried technical item points at with `principle`, for a governance rule suggested in Stage 6
+  (its `changes` holds the full text and is never empty), and for a governance rule the maintainer agreed to keep
+  after `confirmed` (Stage 7). A feature also has `depends_on` (earlier feature ids), `existing_spec` (a `specs/<name>`
   of the new project or `null`), `spec_dir` (only `claim` changes it; send the saved value) and `reviewed`.
 - `generation`: `{constitution}` with `pending`, `written`, `reviewed` or `not-needed`; it is `not-needed` when the
   constitution action is `keep` or `none`.
@@ -95,12 +98,14 @@ Unknown fields are refused. Send exactly these fields (a `null` where the value 
 Handle these `reason`s instead of stopping; any other one falls under rule 11.
 
 - `save` `invalid`: read `path` (or `errors`), fix that field and save again; ask the maintainer only when the fix is
-  a decision. `secret`: remove the value from what you send, naming only the file and line. `frozen`: the decisions
+  a decision. When the confirming `save` names `target.governance[i].from`, that suggested rule is not in the saved
+  progress with the same content: save it while still `deciding`, preview and present it, then confirm. `secret`: remove the value from what you send, naming only the file and line. `frozen`: the decisions
   were confirmed; do not retry, tell the maintainer the field cannot change. `source`: the old project cannot be
   reached; ask the maintainer to restore it, then retry. `conflict` and `os-error`: report and stop.
 - `preview` `invalid`: fix each entry of `errors` by its `check`, save, preview again. The check `technical` means a
   technical item has no decision or no valid destination; `uncovered-document` also names an old `plan-input.md` that
-  is in no `sources`.
+  is in no `sources`. The check `suggested-governance` means the constitution action is `keep` or `none` but suggested
+  rules are still in `target.governance`: remove them.
 - `files` or `show` `not-readable` or `usage`: say which path and the category, then pick another file or leave it
   out. `too-large` means the scope in use is too big: have the maintainer narrow it, try it with `files --scope`, then
   `save` it as `scope: {derive: true, paths: [...]}` and repeat the `show`; `files --scope` alone changes nothing for
@@ -110,8 +115,9 @@ Handle these `reason`s instead of stopping; any other one falls under rule 11.
   `ambiguous`: ask which candidate is the one just created, then `claim --dir`. `mismatch` and `secret`: report and stop.
 - `plan-input` `spec-missing`: a feature with technical content has no generated spec; run `check` and follow `next`,
   or report and stop when `next` names no spec to generate. `plan-input-conflict`: see Stage 9.
-- `verify` or `focus` `mismatch-documents`: report the `failures` and stop. The check `plan-input` means a spec's
-  `plan-input.md` is missing, cannot be read, or differs from the summary; see Stage 9.
+- `verify` or `focus` `mismatch-documents`: report the `failures` and stop, unless `sync-report` is the only check. The
+  check `sync-report` means the constitution still holds the Sync Impact Report; see Stage 9. The check `plan-input`
+  means a spec's `plan-input.md` is missing, cannot be read, or differs from the summary; see Stage 9.
 
 `save --refresh-source` is for one case: `check` reports `source_changed` while the phase is still `deciding`. After the
 maintainer agrees, run it to take a new snapshot, reread the documents that changed, and set the `decision` of every
@@ -208,22 +214,45 @@ it. Do not discuss or recommend a technology. Classify and place each carried it
 
 Decide `language` before asking for confirmation, because the constitution and the specs are both generated in it.
 
+When the constitution action is `create` or `amend`, check just before the summary whether the decided governance rules,
+and on `amend` also the new project's existing constitution, lack any of these three. Judge by meaning, not by keyword:
+
+- amendment procedure: who approves an amendment and how it is recorded;
+- versioning policy: when the major, minor or patch version goes up;
+- compliance review: when and by whom documents and implementation are checked against the constitution.
+
+Draft a rule for only the missing ones, in `language`, from what the new project's `speckit-constitution` SKILL.md and
+`.specify/templates/constitution-template.md` say about governance (reading them is not calling the skill). Save each
+in `target.governance` with `from: []` and its full text in `changes`; never ask about them separately, and leave the
+existing rules as they are. When the action is `keep` or `none`, suggest nothing and remove any suggested rule saved
+earlier.
+
 Run `preview`, fix what it reports, then present kept, modified, merged and dropped items, the conclusion of each
 doubt, the source of each item (document or code), the constitution action and the order of the specs. From
 `summary.technical`, also present each item in `carried` (whether it is a constraint, and where it goes: which
-principle of the constitution, or the plan of which features) and each item in `dropped` with its sources. After the
-maintainer confirms, `save` with phase `confirmed`; the script then freezes the decisions.
+principle of the constitution, or the plan of which features) and each item in `dropped` with its sources. From
+`summary.suggested_governance`, present the full text of each rule, marked as suggestions the old project does not have.
+
+Confirming the summary accepts them. When the maintainer edits a suggested rule, update its `changes`; when the
+maintainer rejects one, remove it: it is not offered again. Either way save, still `deciding`, and preview again before
+confirming. After the maintainer confirms, `save` with phase `confirmed`; the script then freezes the decisions.
 
 ## Stage 7 — Constitution
 
-Give `speckit-constitution` only the confirmed principles and governance rules. The content of each `target` entry is
+Give `speckit-constitution` only the confirmed principles and governance rules, suggested rules included. The content of each `target` entry is
 all of: the passage of each `from` item in the old constitution (from `show`; a derived item has none), the `derived`
 requirements of those items whose `status` is not `dropped`, the entry's `changes`, the `result` of every doubt whose
-`target` is this entry, and the `item` of every carried technical item whose `principle` is this entry. Where a change or a `result` differs from the old text, it replaces that text. Afterwards
-compare both ways: every confirmed rule is present, and any extra rule is removed or first asked about; a rule kept
-with the maintainer's consent is added to `target.governance` with `from: []`. A rule that was already in the new
-project's constitution is not an extra rule and MUST NOT be removed; only a rule this run added without a basis is
-removed or asked about. When an existing rule was changed or lost, report it. The constitution is generated in the
+`target` is this entry, and the `item` of every carried technical item whose `principle` is this entry. Where a change or a `result` differs from the old text, it replaces that text.
+
+`speckit-constitution` leaves a Sync Impact Report, an HTML comment at the top of the file, for review only. After
+every run of `speckit-constitution`, first show that report in full in your message, then remove only that comment from
+the file, before any commit; the version line and everything else stay as they are.
+
+Then compare both ways: every confirmed rule is present, and any extra rule is removed or first asked about; a rule kept
+with the maintainer's consent is added to `target.governance` with `from: []`. A confirmed suggested rule has a basis and
+is never removed; one the maintainer rejected is removed without asking if it was generated anyway. A rule that was
+already in the new project's constitution is not an extra rule and MUST NOT be removed; only a rule this run added
+without a basis is removed or asked about. When an existing rule was changed or lost, report it. The constitution is generated in the
 decided language (Traditional Chinese by default, normative words in English; follow the language of the new
 project's existing documents when it differs), so decide `language` before the confirmation in Stage 6. Record `generation.constitution` as
 `written`, then `reviewed`; when the action is `keep` or `none` it is `not-needed`.
@@ -274,9 +303,12 @@ On `plan-input-conflict`, nothing was written: report the paths in `conflicts`. 
 do not run the later commands, and stop; the progress is kept. Ask the maintainer to move them out of the spec folder
 and run `/sdd-rebuild` again, which writes the confirmed content. Do the same when `verify` reports the check
 `plan-input` for a file that differs or cannot be read; if the file is only missing, running `/sdd-rebuild` again
-writes it. On `mismatch-documents` report the failures and stop.
+writes it. When `verify` reports only the check `sync-report`, show the report in full, remove that comment as in
+Stage 7 and run `verify` again; this is not a failure the maintainer has to handle. On any other `mismatch-documents`
+report the failures and stop.
 
-Then report the location and order of every spec, any new requirements left for `/sdd-grill`, and, when there is no
+Then report the location and order of every spec, the main points of each Sync Impact Report (version change, and
+principles and sections added, changed or removed), any new requirements left for `/sdd-grill`, and, when there is no
 constitution, the suggestion to create one with `/sdd-grill`. From `specs[].plan_input` of `verify`, list what each
 spec hands to its plan: every item, and whether it is a constraint. Tell the maintainer the next step is `/sdd-drive`,
 which uses each `plan-input.md` automatically; with `/speckit-plan`, the maintainer has to give the spec's

@@ -27,7 +27,14 @@
    技術內容另外決定（見[下一節](#技術內容)）。
 4. 確認摘要後，才經 `speckit-constitution` 與 `speckit-specify` 在新專案產生文件；確認前新專案的
    constitution 與 `specs/` 都不會改變。
-5. 結束時列出每份 spec 的位置、順序與要交給 plan 的內容；下一步是 `/sdd-drive`。
+5. 結束時列出每份 spec 的位置、順序與要交給 plan 的內容，以及 constitution 同步報告的重點；下一步是 `/sdd-drive`。
+
+## 治理條文與同步報告
+
+- 建立或修訂 constitution 時，缺少的修訂程序、版本規則或遵循檢查會以建議值列在確認摘要，不會另外發問。
+  確認摘要即為同意；你也可以先修改文字或拒絕，拒絕的不再提出。constitution 不修改時不列出。
+- Spec Kit 在 constitution 開頭留下的同步報告（Sync Impact Report）只供審閱：會先完整呈現給你，再於 commit 前
+  從檔案移除，其他內容不變。
 
 ## 技術內容
 

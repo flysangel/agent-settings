@@ -42,8 +42,8 @@ description: "Task list for 015-document-checks"
 
 - [X] T002 [US1] 在 `home/skills/sdd-grill/scripts/sdd_grill.py` 的 `verify_generated` 新增 check `sync-report`（contracts/cli.md「sdd_grill.py › verify」：僅 `create`／`amend` 且沒有 `constitution-not-written`，排在其後，`detail` 不含報告內容），並在 `tests/unit/test_sdd_grill.py` 測試 `create`、`amend`、`keep`、未寫入、移除後通過，以及 `focus` 同樣失敗且不改 `.specify/feature.json`
 - [X] T003 [US1] 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 支援沒有來源的建議治理條文（data-model.md 第 1 節，欄位 `target.governance.from`、`target.governance.changes`；research.md R4）：`deciding` 允許 `from` 為空且 `changes` 不為空；第一次確認的 `save` 只接受前一次進度已有的相同項目（`invalid`、`path: target.governance[i].from`）；確認後維持只能附加；`preview` 輸出 `summary.suggested_governance`（`[{"id","title","changes"}]`）；`constitution.action` 為 `keep`／`none` 時 `preview` 與確認以 check `suggested-governance` 拒絕。在 `tests/unit/test_sdd_rebuild.py` 測試上述各項、進度 schema 不變，以及 `verify` 沿用 `sync-report`（`action: none` 時不檢查）
-- [ ] T004 [P] [US1] 修改 `home/skills/sdd-grill/SKILL.md`（contracts/skill.md「治理條文」1–6、「同步報告」1–4 中屬於 sdd-grill 的部分；含刪除原本保留同步報告的指示；research.md R1–R3、R10；`constitution.governance` 依 data-model.md 第 1 節存入）與 `home/skills/sdd-grill/README.md`（繁體中文：建議治理條文、同步報告），並在 `tests/unit/test_sdd_grill_skill.py` 增加內容檢查
-- [ ] T005 [P] [US1] 修改 `home/skills/sdd-rebuild/SKILL.md`（contracts/skill.md「治理條文」1–6、「同步報告」1–4 中屬於 sdd-rebuild 的部分，含手動修改規則加上移除同步報告；確認前存入 `target.governance`，摘要依 `summary.suggested_governance` 呈現）與 `home/skills/sdd-rebuild/README.md`（繁體中文，同上兩項），並在 `tests/unit/test_sdd_rebuild_skill.py` 增加內容檢查
+- [X] T004 [P] [US1] 修改 `home/skills/sdd-grill/SKILL.md`（contracts/skill.md「治理條文」1–6、「同步報告」1–4 中屬於 sdd-grill 的部分；含刪除原本保留同步報告的指示；research.md R1–R3、R10；`constitution.governance` 依 data-model.md 第 1 節存入）與 `home/skills/sdd-grill/README.md`（繁體中文：建議治理條文、同步報告），並在 `tests/unit/test_sdd_grill_skill.py` 增加內容檢查
+- [X] T005 [P] [US1] 修改 `home/skills/sdd-rebuild/SKILL.md`（contracts/skill.md「治理條文」1–6、「同步報告」1–4 中屬於 sdd-rebuild 的部分，含手動修改規則加上移除同步報告；確認前存入 `target.governance`，摘要依 `summary.suggested_governance` 呈現）與 `home/skills/sdd-rebuild/README.md`（繁體中文，同上兩項），並在 `tests/unit/test_sdd_rebuild_skill.py` 增加內容檢查
 
 **Checkpoint**: US1 可獨立驗收
 

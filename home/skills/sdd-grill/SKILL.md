@@ -121,7 +121,8 @@ resuming is that the maintainer never has to answer a decided question twice.
    Run `uv run "${CLAUDE_SKILL_DIR}/scripts/sdd_grill.py" verify` (it only reads) to see where generation stopped.
    Tell the maintainer which documents were generated and which were not, and mention any folder in `unexpected`
    (often a spec that `speckit-specify` created just before the interruption, without its `spec_dir` being saved).
-   Then look at `failures`:
+   If `failures` contains `sync-report`, settle it first: show the report and remove it as in step 2 of "Generating
+   the documents", then run `verify` again. It needs no decision from the maintainer. Then look at `failures`:
    - Only `constitution-not-written`, `spec-missing` whose `detail` says that no spec folder is recorded yet,
      `plan-input`, or no failures at all: generation was simply interrupted. `constitution-not-written` means the
      constitution step is still to do, each such `spec-missing` names a feature whose spec is not generated yet, and
@@ -212,8 +213,9 @@ These rules apply to every question you ask, in every part of the discussion.
   reason, and continue. `deferred` is only for matters that are not technical; an open technical question goes to
   `technical`. The one exception is a batch without features (see "Order of the discussion").
 - **Stopping early.** If the maintainer wants to stop, make sure the latest state is saved, present a summary of
-  what is decided so far (in the shape described in "Summary and confirmation", plus what is still open), tell them
-  that running `/sdd-grill` again continues from here, and stop. Do not generate anything.
+  what is decided so far (in the shape described in "Summary and confirmation", without suggested governance rules,
+  plus what is still open), tell them that running `/sdd-grill` again continues from here, and stop. Do not generate
+  anything.
 
 ## Order of the discussion
 
@@ -222,7 +224,8 @@ discussion knows where to continue.
 
 1. **Constitution principles** (`"principles"`). The rules every feature must follow: quality bar, supported
    platforms, testing, what the project must never do, documentation language, and how the constitution itself is
-   amended (governance). Ask only about principles the requirement actually raises.
+   amended (governance). Ask only about principles the requirement actually raises. Do not ask about governance rules
+   that are merely missing: they are suggested in the summary (see "Summary and confirmation").
    - No constitution yet (`constitution` is `"missing"` or `"template"`): set `constitution.action` to `"create"`
      and record each agreed principle and governance rule.
    - The project already has a constitution: its principles are decided. Only deal with what the new requirement
@@ -313,17 +316,37 @@ progress that is not saved. Write the progress only through `save`: never create
 
 ## Summary and confirmation
 
-When every open point is decided or deferred, set `stage` to `"summary"`, save, and present the summary. It is the
-only basis for the documents, so it must contain everything they will say:
+When every open point is decided or deferred, set `stage` to `"summary"` and save.
+
+**Check the governance rules** each time before you show the summary, when `constitution.action` is `"create"` or
+`"amend"`. With `"keep"`, skip this check and suggest nothing. Spec Kit requires three of them:
+
+- amendment procedure: who approves a change to the constitution and how it is recorded;
+- versioning policy: when the major, minor and patch version goes up;
+- compliance review: when, and by whom, documents and code are checked against the constitution.
+
+Judge by meaning, not by keyword, whether the decided rules cover each one; for `"amend"`, the existing constitution
+counts too. For only the missing ones, draft a suggested rule in the documents' language, based on what
+`.claude/skills/speckit-constitution/SKILL.md` and `.specify/templates/constitution-template.md` in the project say
+about governance. Leave existing rules as they are. Do not ask about them separately: the summary is where the
+maintainer sees and decides on them.
+
+- Do not save a suggestion before it is confirmed, or a resumed discussion would take it for a decision.
+- If the maintainer changes the text of one, their version is a decision: save it in `constitution.governance` at once.
+- If the maintainer rejects one, do not save it, and do not offer it again in this conversation.
+
+Then present the summary. It is the only basis for the documents, so it must contain everything they will say:
 
 1. **Decided**: the constitution principles and governance rules (or, for an existing constitution, the additions
    and changes, or that it is kept as it is), and for each feature its decisions on usage scenarios, scope and edge
    cases.
-2. **Deferred**: each deferred item with the reason, and the feature it belongs to. In a batch without features, say
+2. **Suggested governance rules**, if any: the full text of each, marked as suggestions that were not discussed. Say
+   that confirming the summary accepts them, and that the maintainer can change or reject each one.
+3. **Deferred**: each deferred item with the reason, and the feature it belongs to. In a batch without features, say
    which of them are technical items that will not be saved in any file.
-3. **Technical content**: each item in `technical`, whether it is a constraint, and where it goes: which principle of
+4. **Technical content**: each item in `technical`, whether it is a constraint, and where it goes: which principle of
    the constitution, or the plan of which features.
-4. **Feature order**: the features in dependency order, numbered, with what each one depends on. Say that this is
+5. **Feature order**: the features in dependency order, numbered, with what each one depends on. Say that this is
    the order in which the specs will be generated and numbered, after any existing specs.
 
 Then ask one question: confirm the summary as it is, or change something. If the maintainer wants a change, make it,
@@ -338,26 +361,35 @@ Once the maintainer confirms, follow these steps in order. Save after each one, 
 resumed from the right place.
 
 1. **Mark the summary as confirmed.** Save with `phase` set to `"confirmed"` (this requires `stage` `"summary"`,
-   every feature `"decided"`, and `language` set). The first confirmed save outputs `"baseline": true`: the script
-   has recorded the current constitution and existing specs, so that `verify` can later prove they were not touched.
+   every feature `"decided"`, and `language` set). In the same save, add the governance rules that were still suggested
+   in the confirmed summary to `constitution.governance`; from now on they are confirmed rules like any other. The
+   first confirmed save outputs `"baseline": true`: the script has recorded the current constitution and existing
+   specs, so that `verify` can later prove they were not touched.
 2. **The constitution**, only when `constitution.action` is `"create"` or `"amend"`. Invoke the `speckit-constitution`
    skill with the Skill tool. As its argument, give the confirmed principles (title, rules, rationale) and governance
    rules in full, in the documents' language, and tell it to use only these and not to infer other principles from
    the repository. For `"amend"`, give only the additions and changes and say that everything else stays as it is.
-   When it finishes, read `.specify/memory/constitution.md` and compare it rule by rule with the summary, in both
-   directions:
+
+   After every `speckit-constitution` run, including a repeated one, deal with its Sync Impact Report first: the HTML
+   comment at the top of `.specify/memory/constitution.md`, meant for the maintainer to review and not part of the
+   constitution. Show it to the maintainer in full in a message, then remove only that comment from the file, before
+   any commit. Leave everything else, the version line included, as it is.
+
+   Then read the file and compare it rule by rule with the summary, in both directions:
    - Every confirmed principle, rule and governance rule must appear in it. If any is missing, invoke
      `speckit-constitution` once more with only the missing ones, saying that everything else stays as it is, and
      compare again. If one is still missing after that call, `speckit-constitution` did not produce its document: go
      to "When something fails" rather than adding it by hand.
    - For `"create"`, every principle and rule must come from the summary; for `"amend"`, the rules that were already
-     there stay as they were, and every new or changed rule must come from the summary. Remove any rule that has no
-     such basis. If you think such a rule is worth keeping, ask the maintainer (one question per rule) and keep it
-     only if they agree. Add each rule they keep to `constitution` in the progress (to the principle it belongs to,
-     or to `governance`), so that it is part of what was confirmed and later comparisons do not question it again.
+     there stay as they were, and every new or changed rule must come from the summary. Governance rules confirmed as
+     suggestions are in `constitution.governance` and have a basis: never remove them. Remove any rule that has no
+     basis, including a governance rule the maintainer rejected. If you think any other such rule is worth
+     keeping, ask the maintainer (one question per rule) and keep it only if they agree. Add each rule they keep to
+     `constitution` in the progress (to the principle it belongs to, or to `governance`), so that it is part of what
+     was confirmed and later comparisons do not question it again.
 
-   Spec Kit's own bookkeeping (the version line, dates, the sync report comment) is not a rule; leave it. Then save
-   again, unchanged apart from the rules the maintainer kept, so the saved progress reflects the new constitution.
+   Spec Kit's own bookkeeping (the version line and dates) is not a rule; leave it. Then save again, unchanged apart
+   from the rules the maintainer kept, so the saved progress reflects the new constitution.
    When the action is `keep`, do not invoke `speckit-constitution` at all: the existing constitution is not changed.
 3. **The specs**, one at a time, in the order of `features`. For each feature, invoke the `speckit-specify` skill with
    the Skill tool. As its argument, describe that feature only, from the summary: its title, usage scenarios, scope
@@ -413,8 +445,8 @@ any document has been generated yet:
 ## When something fails
 
 If any step fails (a Spec Kit skill reports an error or does not produce its document, a save cannot be fixed,
-`plan-input` reports an error, `verify` or `focus` reports failures, or the maintainer stops in the middle), stop and
-report:
+`plan-input` reports an error, `verify` or `focus` reports failures other than `sync-report` (see "Finishing"), or the
+maintainer stops in the middle), stop and report:
 
 - which documents were generated (the constitution if it was written, and every feature whose `spec_dir` is set,
   with its folder) and which were not generated yet;
@@ -461,13 +493,16 @@ if the previous one succeeded:
    | `existing-spec-changed` | A spec that existed before generation was changed or removed. |
    | `constitution-changed` | The constitution was to be kept, but it changed. |
    | `constitution-not-written` | The constitution was to be created but is missing or still the template, or was to be amended but did not change. |
+   | `sync-report` | The constitution was created or amended and still holds the sync report. |
    | `spec-missing` | A feature has no `spec_dir`, or its `spec.md` does not exist. |
    | `spec-not-new` | A `spec_dir` existed before generation, or two features record the same folder. |
    | `order` | The new specs are not numbered in the order of the summary, or not after the existing specs. |
    | `dependency-order` | A spec is not numbered after a spec it depends on. |
    | `plan-input` | A spec's `plan-input.md` is missing, cannot be read, or differs from the summary. |
 
-   Any failure: go to "When something fails". `unexpected` lists new spec folders that belong to no feature (for
+   `sync-report` is yours to repair, not a failure for the maintainer: show the report and remove it as in step 2 of
+   "Generating the documents", then run `verify` again. If it is still reported, or for any failure other than
+   `sync-report`, go to "When something fails". `unexpected` lists new spec folders that belong to no feature (for
    example left behind by an interrupted `speckit-specify`); they are not a failure, but mention them to the
    maintainer and leave them alone.
 3. `uv run "${CLAUDE_SKILL_DIR}/scripts/sdd_grill.py" focus` points `.specify/feature.json` at the first spec of this
@@ -485,7 +520,8 @@ When `feature_directory` is a folder, report, using `verify`'s `specs` list:
 - each spec's folder, what it depends on, and the suggested order of work (the order of the list);
 - what each spec hands to its plan: every item of its `plan_input`, and whether it is a constraint (`plan_input` is
   empty when there is nothing, and then there is no `plan-input.md`);
-- whether the constitution was created, amended, or kept;
+- whether the constitution was created, amended, or kept, and the main points of the sync report if there was one
+  (version change, principles and sections changed, open TODOs);
 - that `.specify/feature.json` now points at the `feature_directory` from `focus`;
 - the next step: the maintainer types `/sdd-drive` to have the specs planned and implemented, or uses Spec Kit's own
   `/speckit-plan` one spec at a time in the suggested order, starting with the one `.specify/feature.json` points at.
@@ -494,7 +530,7 @@ When `feature_directory` is a folder, report, using `verify`'s `specs` list:
 
 When `feature_directory` is `null`, the batch only created or amended the constitution. Report:
 
-- whether the constitution was created or amended, and what changed in it;
+- whether the constitution was created or amended, and what changed in it, with the main points of the sync report;
 - that no spec was generated, and that `.specify/feature.json` was left as it was;
 - the technical items in `deferred`, if any, which are not saved in any file;
 - the next step: the maintainer checks whether the existing specs (from `check`'s `specs`) still follow the new

@@ -1,8 +1,9 @@
 """Structure and content tests for home/skills/sdd-grill/.
 
-The contract is specs/005-sdd-grill/contracts/skill.md, and specs/014-tech-placement/contracts/skill.md for
-technical content. The checks look for key phrases and the order of sections; they prove that the required
-instructions are present, not that Claude follows them.
+The contract is specs/005-sdd-grill/contracts/skill.md, specs/014-tech-placement/contracts/skill.md for
+technical content, and specs/015-document-checks/contracts/skill.md for governance rules and the sync report.
+The checks look for key phrases and the order of sections; they prove that the required instructions are
+present, not that Claude follows them.
 """
 
 from __future__ import annotations
@@ -556,6 +557,82 @@ def test_secrets_rule_covers_technical_content():
     has_all(rules[rules.index("**never record secrets") :], "`technical` included")
 
 
+# ------------------ governance rules and sync report (015 contracts/skill.md)
+
+
+def governance_rule() -> str:
+    summary = section(SUMMARY)
+    return summary[summary.index("**check the governance rules") : summary.index("then present the summary")]
+
+
+def test_missing_governance_rules_are_checked_before_the_summary():
+    rule = governance_rule()
+
+    has_all(rule, '`"create"` or `"amend"`', "amendment procedure", "versioning policy", "compliance review")
+    has_all(rule, "by meaning", "existing constitution", '`"keep"`', "skip this check")
+
+
+def test_suggested_governance_rules_are_drafted_from_spec_kit():
+    has_all(
+        governance_rule(),
+        ".claude/skills/speckit-constitution/skill.md",
+        ".specify/templates/constitution-template.md",
+        "only the missing ones",
+        "do not ask about them separately",
+    )
+
+
+def test_order_does_not_ask_about_missing_governance_rules():
+    has_all(section(ORDER), "do not ask about governance rules that are merely missing")
+
+
+def test_summary_marks_suggested_governance_rules():
+    summary = section(SUMMARY)
+
+    has_all(summary, "**suggested governance rules**", "marked as suggestions", "confirming the summary accepts them")
+
+
+def test_suggested_governance_rules_are_saved_only_once_decided():
+    rule = governance_rule()
+
+    has_all(rule, "do not save a suggestion before it is confirmed", "`constitution.governance` at once")
+    has_all(rule, "rejects", "do not offer it again in this conversation")
+    generate = section(GENERATE)
+    confirm = generate[: generate.index("**the constitution**")]
+    has_all(confirm, "in the same save", "still suggested", "`constitution.governance`")
+
+
+def test_confirmed_suggestions_have_a_basis():
+    has_all(constitution_step(section(GENERATE)), "confirmed as suggestions", "have a basis")
+
+
+def test_sync_report_is_shown_then_removed():
+    step = constitution_step(section(GENERATE))
+
+    has_all(step, "after every `speckit-constitution` run", "sync impact report", "in full", "only that comment")
+    has_all(step, "version line", "before any commit")
+    assert step.index("show it to the maintainer in full") < step.index("only that comment") < step.index("rule by rule")
+    assert "the sync report comment) is not a rule" not in step
+
+
+def test_sync_report_failure_of_verify_is_repaired():
+    finish = section(FINISH)
+
+    has_all(finish, "| `sync-report` |", "other than `sync-report`", "run `verify` again")
+    has_all(section(FAILURE), "other than `sync-report`")
+    confirmed = confirmed_branch(section(RESUME))
+    has_all(confirmed, "`sync-report`", "run `verify` again")
+    assert confirmed.index("`sync-report`") < confirmed.index("any other failure")
+
+
+def test_final_report_lists_the_sync_report():
+    finish = section(FINISH)
+    split = finish.index("when `feature_directory` is `null`")
+
+    has_all(finish[:split], "main points of the sync report")
+    has_all(finish[split:], "main points of the sync report")
+
+
 # ------------------------------------------------------- folder and README
 
 
@@ -599,6 +676,13 @@ def test_readme_covers_the_flow():
     principles, features, each = readme.index("原則"), readme.index("功能清單"), readme.index("逐一")
     assert principles < features < each
     for needle in ("確認", "speckit-constitution", "speckit-specify", "/sdd-drive"):
+        assert needle in readme, needle
+
+
+def test_readme_covers_governance_rules_and_the_sync_report():
+    readme = text(README_MD)
+
+    for needle in ("修訂程序", "版本規則", "遵循檢查", "建議值", "同步報告", "Sync Impact Report"):
         assert needle in readme, needle
 
 

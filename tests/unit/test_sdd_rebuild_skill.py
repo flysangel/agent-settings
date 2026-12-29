@@ -402,3 +402,60 @@ def test_stage_9_keeps_conflicting_files_and_reports_what_each_plan_gets():
     for words in ("`plan-input-conflict`", "`conflicts`", "Do not overwrite or delete", "the progress is kept",
                   "`specs[].plan_input`", "whether it is a constraint", "automatically", "`/speckit-plan`", "as input"):
         assert words in nine, words
+
+
+# ------------- governance rules and the sync report (specs/015-document-checks/contracts/skill.md)
+
+
+def test_stage_6_suggests_only_missing_governance_rules_before_the_preview():
+    six = section(text(SKILL_MD), "## Stage 6", "## Stage 7")
+    for words in ("amendment procedure", "versioning policy", "compliance review", "`create` or `amend`", "by meaning",
+                  "existing constitution", "only the missing", "`speckit-constitution`",
+                  "`.specify/templates/constitution-template.md`", "`target.governance`", "`from: []`", "`changes`",
+                  "never ask about them separately", "`keep` or `none`"):
+        assert words in six, words
+    assert six.index("amendment procedure") < six.index("Run `preview`")
+
+
+def test_stage_6_presents_suggested_rules_and_follows_the_maintainers_answer():
+    six = section(text(SKILL_MD), "## Stage 6", "## Stage 7")
+    for words in ("`summary.suggested_governance`", "marked as suggestions", "Confirming the summary accepts them",
+                  "update its `changes`", "preview again", "not offered again"):
+        assert words in six, words
+    assert six.index("Run `preview`") < six.index("`summary.suggested_governance`") < six.index("phase `confirmed`")
+
+
+def test_using_the_script_explains_suggested_rules_and_their_checks():
+    using = section(text(SKILL_MD), "## Using the script", "## Stage 1")
+    for words in ("suggested in Stage 6", "`target.governance[i].from`", "The check `suggested-governance`",
+                  "The check `sync-report`"):
+        assert words in using, words
+
+
+def test_stage_7_never_removes_a_confirmed_suggested_rule():
+    seven = section(text(SKILL_MD), "## Stage 7", "## Stage 8")
+    for words in ("suggested rules", "has a basis", "never removed"):
+        assert words in seven, words
+
+
+def test_the_sync_report_is_shown_then_removed_before_any_commit():
+    body = text(SKILL_MD)
+    rules = section(body, "## Rules for the whole run", "## Using the script")
+    assert "removing the Sync Impact Report" in rules
+    seven = section(body, "## Stage 7", "## Stage 8")
+    for words in ("every run of `speckit-constitution`", "Sync Impact Report", "in full", "only that comment",
+                  "version line", "before any commit"):
+        assert words in seven, words
+    assert seven.index("in full") < seven.index("only that comment")
+
+
+def test_stage_9_handles_a_leftover_sync_report_and_reports_its_main_points():
+    nine = section(text(SKILL_MD), "## Stage 9")
+    for words in ("only the check `sync-report`", "run `verify` again", "not a failure", "main points"):
+        assert words in nine, words
+
+
+def test_readme_explains_suggested_governance_and_the_sync_report():
+    body = text(README_MD)
+    for words in ("修訂程序", "版本規則", "遵循檢查", "建議值", "不會另外發問", "同步報告", "commit 前"):
+        assert words in body, words
