@@ -25,7 +25,7 @@ description: "Task list for 014-tech-placement"
 
 **Purpose**: 三支腳本共用的 `plan-input.md` 格式函式（research.md R3）
 
-- [ ] T001 在 `home/skills/sdd-grill/scripts/sdd_grill.py` 新增供三支腳本使用的函式，並在新檔 `tests/unit/test_sdd_plan_input.py` 測試：依 [contracts/plan-input.md](./contracts/plan-input.md) 產生與解析文字；讀取某個 spec 資料夾的項目或問題（data-model.md §2 的問題代碼）；計算 data-model.md §2 的項目雜湊；比對一組 spec 與預期項目並回傳 [contracts/cli.md](./contracts/cli.md) `verify` 的 `plan-input` failures；先檢查全部檔案再寫入、回傳 `written`／`unchanged`／`conflicts` 的寫檔函式（cli.md `plan-input` 的表格，T003 與 T011 共用，理由：兩個指令的行為相同）。疑似機密的測試字串在執行時組成
+- [X] T001 在 `home/skills/sdd-grill/scripts/sdd_grill.py` 新增供三支腳本使用的函式，並在新檔 `tests/unit/test_sdd_plan_input.py` 測試：依 [contracts/plan-input.md](./contracts/plan-input.md) 產生與解析文字；讀取某個 spec 資料夾的項目或問題（data-model.md §2 的問題代碼）；計算 data-model.md §2 的項目雜湊；比對一組 spec 與預期項目並回傳 [contracts/cli.md](./contracts/cli.md) `verify` 的 `plan-input` failures；先檢查全部檔案再寫入、回傳 `written`／`unchanged`／`conflicts` 的寫檔函式（cli.md `plan-input` 的表格，T003 與 T011 共用，理由：兩個指令的行為相同）。疑似機密的測試字串在執行時組成
 
 **Checkpoint**: 格式函式可用；US1、US2、US3 的腳本工作可以開始
 

@@ -197,6 +197,152 @@ def find_secret(value, path: str = "") -> str | None:
     return None
 
 
+# ---------------------------------------------------------------- plan input
+
+# specs/<name>/plan-input.md: the technical content handed to the plan of one spec. sdd-rebuild and sdd-drive load
+# these very functions, so that all three scripts read the file the same way. An item is {"constraint", "text"};
+# a problem is {"code": "not-regular" | "encoding" | "line" | "secret", "line": number or None}.
+PLAN_INPUT_NAME = "plan-input.md"
+PLAN_INPUT_HEADER = """\
+<!-- Created by sdd-grill or sdd-rebuild; you may edit it. One item per line: "- [constraint] ..." must be followed by
+the plan, "- [not-a-constraint] ..." is only for its reference. Never write secret values here. -->
+
+# Plan input
+
+"""
+PLAN_ITEM = re.compile(r"[-*][ \t]+\[(not-a-)?constraint\][ \t]+(.*)", re.IGNORECASE | re.ASCII)
+PLAN_PROBLEMS = {
+    "not-regular": "is not a regular file",
+    "encoding": "is not UTF-8",
+    "line": "has a line that is not an item",
+    "secret": "holds something that looks like a secret",
+}
+
+
+def plan_label(item: dict) -> str:
+    return "constraint" if item["constraint"] else "not-a-constraint"
+
+
+def plan_item_hash(item: dict) -> str:
+    text = f"{plan_label(item)}\n{item['text']}"
+    return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def ordered_plan_items(items: list[dict]) -> list[dict]:
+    """The items as they are written: constraints first, otherwise in the given order, each one once."""
+    result: list[dict] = []
+    for constraint in (True, False):
+        for item in items:
+            entry = {"constraint": constraint, "text": item["text"]}
+            if item["constraint"] is constraint and entry not in result:
+                result.append(entry)
+    return result
+
+
+def render_plan_input(items: list[dict]) -> str:
+    return PLAN_INPUT_HEADER + "".join(f"- [{plan_label(i)}] {i['text']}\n" for i in ordered_plan_items(items))
+
+
+def parse_plan_input(data: bytes) -> tuple[list[dict], dict | None]:
+    """(items, None), or ([], problem). A secret anywhere, comments included, comes before a line that is no item."""
+    try:
+        lines = normalize_newlines(data).decode("utf-8-sig").split("\n")
+    except UnicodeDecodeError:
+        return [], {"code": "encoding", "line": None}
+    for number, line in enumerate(lines, 1):
+        if looks_like_secret(line):
+            return [], {"code": "secret", "line": number}
+    found: list[tuple[int, dict]] = []
+    bad: int | None = None
+    comment: int | None = None
+    current: dict | None = None  # the item a line right below may continue
+    for number, line in enumerate(lines, 1):
+        if comment is not None:
+            if "-->" in line:
+                comment = None
+            continue
+        if current is not None and line.startswith("  ") and line.strip():
+            current["text"] += " " + line.strip()
+            continue
+        current = None
+        if not line.strip() or line.startswith("#"):
+            continue
+        if line.startswith("<!--"):
+            if "-->" not in line:
+                comment = number
+            continue
+        match = PLAN_ITEM.fullmatch(line)
+        if match and match.group(2).strip():
+            current = {"constraint": match.group(1) is None, "text": match.group(2).strip()}
+            found.append((number, current))
+        elif bad is None:
+            bad = number
+    # A name and its value may be on two lines of one item; only the joined text shows that.
+    for number, item in found:
+        if looks_like_secret(item["text"]):
+            return [], {"code": "secret", "line": number}
+    if bad is None:
+        bad = comment
+    if bad is not None:
+        return [], {"code": "line", "line": bad}
+    items: list[dict] = []
+    for _, item in found:
+        if item not in items:
+            items.append(item)
+    return items, None
+
+
+def read_plan_input(folder: Path) -> tuple[list[dict], dict | None]:
+    """The items of the plan-input.md in a spec folder, or its problem. A missing file has no items."""
+    path = folder / PLAN_INPUT_NAME
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        return [], {"code": "not-regular", "line": None}
+    if not path.exists():
+        return [], None
+    return parse_plan_input(path.read_bytes())
+
+
+def plan_input_failures(root: Path, expected: list[tuple[str, list[dict]]]) -> list[dict]:
+    """Compare (spec folder, items) pairs with the files; every spec whose file differs is one failure."""
+    failures = []
+    for spec_dir, wanted in expected:
+        rel = f"{spec_dir}/{PLAN_INPUT_NAME}"
+        items, problem = read_plan_input(root / spec_dir)
+        if problem is not None:
+            where = f" (line {problem['line']})" if problem["line"] is not None else ""
+            detail = f"{rel} {PLAN_PROBLEMS[problem['code']]}{where}"
+        elif items == ordered_plan_items(wanted):
+            continue
+        elif not (root / rel).exists():
+            detail = f"{rel} does not exist"
+        else:
+            detail = f"{rel} does not hold the items of the confirmed summary"
+        failures.append({"check": "plan-input", "detail": detail})
+    return failures
+
+
+def write_plan_inputs(root: Path, expected: list[tuple[str, list[dict]]]) -> dict:
+    """Write the file of every (spec folder, items) pair that has items; when one conflicts, write none of them."""
+    result: dict[str, list[str]] = {"written": [], "unchanged": [], "conflicts": []}
+    pending = []
+    for spec_dir, wanted in expected:
+        if not wanted:
+            continue
+        rel = f"{spec_dir}/{PLAN_INPUT_NAME}"
+        path = root / rel
+        if not path.exists() and not path.is_symlink():
+            pending.append((rel, render_plan_input(wanted).encode("utf-8")))
+            continue
+        items, problem = read_plan_input(root / spec_dir)
+        same = problem is None and items == ordered_plan_items(wanted)
+        result["unchanged" if same else "conflicts"].append(rel)
+    if not result["conflicts"]:
+        for rel, data in pending:
+            atomic_write(root / rel, data)
+            result["written"].append(rel)
+    return result
+
+
 # ------------------------------------------------------------- project state
 
 SPECKIT_REQUIRED = (
