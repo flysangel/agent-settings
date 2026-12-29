@@ -329,6 +329,10 @@ Stage 7 and run `verify` again; this is not a failure the maintainer has to hand
 `spec-unfilled`, regenerate that spec as Stage 8 says, then start again from the first command. On any other
 `mismatch-documents` report the failures and stop.
 
+`unexpected` in the output of `verify` lists new spec folders that belong to no feature, for example one that an
+interrupted `speckit-specify` left behind. They are not a failure, but name every one to the maintainer in the report
+and leave them alone.
+
 Then report the location and order of every spec, the main points of each Sync Impact Report (version change, and
 principles and sections added, changed or removed), any new requirements left for `/sdd-grill`, and, when there is no
 constitution, the suggestion to create one with `/sdd-grill`. From `specs[].plan_input` of `verify`, list what each

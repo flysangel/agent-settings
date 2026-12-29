@@ -114,10 +114,12 @@
 
 ## R14 `speckit-specify` 中途中斷留下的範本（T064）
 
-- **Decision**: `spec.md` 是空白，或第一個標題（程式碼區塊以外）的名稱仍是 `[FEATURE NAME]` 時，視為未填寫。`check` 停在 `specify` 並以 `next.unfilled` 列出資料夾；
+- **Decision**: `spec.md` 是空白，或註解與程式碼區塊以外的任一個第一層標題（`# `）的名稱仍是 `[FEATURE NAME]` 時，視為未填寫。
+  名稱的判定：標題以冒號或前後有空白的連接號分段，其中一段就是這個標記；沒有分段的標題只要含有它就算，但寫成行內程式碼時不算。`check` 停在 `specify` 並以 `next.unfilled` 列出資料夾；
   `claim` 沿用 `none`、`usage`，資料夾列入 `incomplete`；`verify`、`focus` 回報 `spec-unfilled`。接續時以 `SPECIFY_FEATURE_DIRECTORY`
   指定同一個資料夾重新產生。`existing_spec` 指向未填寫的 spec 時，確認前就以 `existing-spec` 拒絕。
-- **Rationale**: 只看第一個標題的名稱，已完成的 spec 才能在內文、其他標題與程式碼區塊提到這個標記。
+- **Rationale**: 只看第一層標題的名稱，已完成的 spec 才能在內文、其他標題與程式碼區塊提到這個標記；範本前面可能另有標題，所以不只看第一個。
+  沒有分段時無法分辨「功能規格 [FEATURE NAME]」與「拒絕 [FEATURE NAME]」，一律視為未填寫：Spec Kit 的標題有冒號，後者很少出現。
   先前的功能中斷留下的資料夾不可寫入目前功能的內容：編號在已記錄的 spec 之前的由腳本排除，其餘由 skill 先向維護者確認。`incomplete` 也包含原本就沒有 `spec.md` 的資料夾（例如筆記），
   不可拿來重新產生，所以 `next` 另用 `unfilled`。未填寫的 `spec.md` 仍會阻止退回 `deciding`，否則再次確認會把它記進 `baseline`，
   之後無法 `claim`。確認後決定已凍結且既有 spec 不可改動，所以對應到未填寫的既有 spec 要在確認前擋下。

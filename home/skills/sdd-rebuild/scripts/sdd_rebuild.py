@@ -1289,36 +1289,44 @@ def generated(progress: dict) -> list[dict]:
     return [f for f in progress["target"]["features"] if f["existing_spec"] is None]
 
 
-CODE_FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
-# The title of the template: nothing but the marker where the name goes ("# Feature Specification: [FEATURE NAME]").
-UNFILLED_TITLE = re.compile(r"#\s+(?:[^:\uff1a]*[:\uff1a]\s*)?(?:" + "|".join(map(re.escape, TEMPLATE_MARKERS["spec"])) + r")\s*")
+FENCE_LINE = re.compile(r" {0,3}(`{3,}(?!.*`)|~{3,})(.*)")
+CLOSED_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+TITLE_SEPARATOR = re.compile(r"[:\uff1a]|\s[-\u2013\u2014]+\s")
 
 
-def first_heading(text: str) -> str | None:
-    """The first line that starts with # outside a fenced code block."""
-    fence = None
-    for line in text.splitlines():
-        match = CODE_FENCE.fullmatch(line)
+def titles(text: str) -> list[str]:
+    """The level-one headings outside comments and fenced code blocks, without their # signs."""
+    found, fence = [], None
+    for line in CLOSED_COMMENT.sub("", text).splitlines():
+        match = FENCE_LINE.fullmatch(line)
         if fence is not None:
             if match and match.group(1).startswith(fence) and not match.group(2).strip():
                 fence = None
         elif match:
             fence = match.group(1)
-        elif line.startswith("#"):
-            return line
-    return None
+        elif line.startswith("#") and not line.startswith("##"):
+            found.append(line.strip("# \t"))
+    return found
+
+
+def unfilled_title(title: str) -> bool:
+    """True when the marker stands where the name goes: as a whole part of the title, or anywhere in a title that has
+    no parts, unless it is quoted as code. "Feature Specification: Reject [FEATURE NAME]" is a finished title."""
+    parts = [part.strip() for part in TITLE_SEPARATOR.split(title)]
+    return any(marker in parts or len(parts) == 1 and marker in title.replace(f"`{marker}`", "")
+               for marker in TEMPLATE_MARKERS["spec"])
 
 
 def spec_unfilled(root: Path, folder: str) -> bool:
     """True when folder/spec.md exists but is blank or still the template: speckit-specify writes the template first.
 
-    Only the title counts, so that a finished spec may mention the marker in its text, headings and code blocks.
+    Only titles count, so that a finished spec may mention the marker in its text, other headings and code blocks.
     """
     path = root / folder / "spec.md"
     if not path.is_file():
         return False
     text = path.read_bytes().decode("utf-8-sig", errors="replace")
-    return not text.strip() or UNFILLED_TITLE.fullmatch(first_heading(text) or "") is not None
+    return not text.strip() or any(map(unfilled_title, titles(text)))
 
 
 def candidates_of(root: Path, progress: dict) -> tuple[list[str], list[str]]:

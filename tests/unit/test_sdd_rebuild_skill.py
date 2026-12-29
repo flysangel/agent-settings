@@ -353,6 +353,12 @@ def test_a_reviewed_spec_that_became_unfilled_is_regenerated():
     assert "`spec-unfilled`" in section(body, "## Stage 9")
 
 
+def test_stage_9_mentions_folders_that_belong_to_no_feature():
+    nine = section(text(SKILL_MD), "## Stage 9")
+    for words in ("`unexpected`", "belong to no feature", "not a failure", "leave them alone"):
+        assert words in nine, words
+
+
 # ------------------------- technical content (specs/014-tech-placement/contracts/skill.md)
 
 

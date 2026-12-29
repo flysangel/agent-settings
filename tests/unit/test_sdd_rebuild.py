@@ -238,6 +238,23 @@ def test_save_rejects_secrets_unknown_fields_and_code_blocks(sdd_rebuild, pair):
     assert not (new / ".specify/sdd-rebuild").exists()
 
 
+@pytest.mark.parametrize("text", ["Accept ``` and ~~~ in the text", "結尾是 ```", "Mentions ~~~~ once"])
+def test_text_that_only_mentions_a_fence_is_saved_and_read_back(sdd_rebuild, pair, text):
+    old, new = pair
+    progress = keep_all_progress(old, ["001-alpha"])
+    assert save(sdd_rebuild, new, progress).code == 0
+    # a progress that already holds such text
+    path = new / ".specify/sdd-rebuild/progress.json"
+    stored = json.loads(path.read_bytes())
+    stored["items"][1]["title"] = text
+    path.write_bytes(json.dumps(stored, ensure_ascii=False).encode("utf-8"))
+    result = run_rebuild(sdd_rebuild, new, "check")
+    assert (result.code, result.out["progress"]) == (0, "present")
+    progress["items"][1]["title"] = text
+    assert save(sdd_rebuild, new, progress).code == 0
+    assert run_rebuild(sdd_rebuild, new, "check").out["saved"]["items"][1]["title"] == text
+
+
 def test_script_fields_in_the_input_are_ignored_or_refused(sdd_rebuild, pair):
     old, new = pair
     progress = keep_all_progress(old, ["001-alpha"])
@@ -901,7 +918,24 @@ def test_an_unfilled_spec_is_not_generated_and_continues_in_the_same_folder(sdd_
     ("# Feature Specification: Alpha\n\n```markdown\n# Feature Specification: [FEATURE NAME]\n```\n", False),
     ("```markdown\n# Feature Specification: [FEATURE NAME]\n```\n\n# Feature Specification: Alpha\n", False),
     ("~~~~\n```\n# [FEATURE NAME]\n~~~~\n# Feature Specification: Alpha\n", False),
-], ids=["template", "translated", "bare", "in-title", "in-heading", "in-code", "code-first", "nested-fence"])
+    ("# Company header\n\n# Feature Specification: [FEATURE NAME]\n", True),
+    ("## Notice\n\ntext\n\n# Feature Specification: [FEATURE NAME]\n", True),
+    ("---\n# owner\ntitle: x\n---\n\n# Feature Specification: [FEATURE NAME]\n", True),
+    ("<!--\n# how to use\n```\n-->\n# Feature Specification: [FEATURE NAME]\n", True),
+    ("```inline``` text\n\n# Feature Specification: [FEATURE NAME]\n", True),
+    ("# Feature Specification - [FEATURE NAME]\n", True),
+    ("# 功能規格 — [FEATURE NAME]\n", True),
+    ("# 功能規格 [FEATURE NAME]\n", True),
+    ("# [FEATURE NAME] - Specification\n", True),
+    ("# Company header\n\n# Feature Specification: Reject [FEATURE NAME]\n", False),
+    ("# Feature Specification: [FEATURE NAME] detection\n", False),
+    ("# Feature Specification - Reject [FEATURE NAME]\n", False),
+    ("# Feature Specification: `[FEATURE NAME]`\n", False),
+    ("# 拒絕 `[FEATURE NAME]`\n", False),
+], ids=["template", "translated", "bare", "in-title", "in-heading", "in-code", "code-first", "nested-fence",
+        "header-first", "notice-first", "front-matter", "comment-first", "inline-code-first", "dash", "long-dash",
+        "no-separator", "name-first", "header-and-in-title", "in-title-start", "dash-in-title", "quoted",
+        "quoted-no-separator"])
 def test_only_the_title_of_the_template_makes_a_spec_unfilled(sdd_rebuild, tmp_path, content, unfilled, bom, newline):
     write_tree(tmp_path, {"specs/001-a/spec.md": bom + content.replace("\n", newline)})
     assert sdd_rebuild.spec_unfilled(tmp_path, "specs/001-a") is unfilled
