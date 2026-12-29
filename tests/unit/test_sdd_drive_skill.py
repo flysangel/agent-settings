@@ -135,13 +135,13 @@ STAGE1_ROWS = [
     (("claude-missing",), True), (("conflict",), True), (("state-unreadable",), True),
     (("running: true", "`running` or `resuming`"), False), (("running: true", "driver.phase: waiting"), False),
     (("only a launch",), False), (("last_attempt.auto",), False), (("next.action: finalize",), False),
-    (("dirty",), True), (("next.action: none",), True), (("git: false",), False),
-    (("`run`, `resume` or `test`",), False),
+    (("dirty",), True), (("next.action: plan-input",), True), (("next.action: none",), True),
+    (("git: false",), False), (("`run`, `resume` or `test`",), False),
 ]
 
 
-def test_stage_1_covers_the_16_results():
-    assert len(rows("Stage 1")) == 16
+def test_stage_1_covers_the_17_results():
+    assert len(rows("Stage 1")) == 17
     for keys, stops in STAGE1_ROWS:
         line = row("Stage 1", *keys)
         if stops:
@@ -261,7 +261,7 @@ def test_stages_are_in_number_order():
     titles = list(sections())
     stage_titles = [t for t in titles if t.startswith("Stage")]
     assert [t.split(":")[0] for t in stage_titles] == ["Stage 1", "Stage 2", "Stage 3", "Stage 3B", "Stage 4",
-                                                      "Stage 5", "Stage 6"]
+                                                      "Stage 5", "Stage 6", "Stage 7"]
     assert titles[0].startswith("General rules")
 
 
@@ -483,6 +483,77 @@ def test_readmes_explain_the_parallel_tasks():
                  "每批開始前", "同一個檔案", "註明未完成的 commit", "只做未完成的任務", "`batches.json`"):
         assert word in readme, word
     assert "同時執行" in (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+
+
+# ============================================== spec 014: plan input (its contracts/skill.md, sdd-drive points 1-6)
+
+
+def test_plan_input_row_comes_right_after_dirty():
+    keys = [r.split("|")[1] for r in rows("Stage 1")]
+    dirty = next(i for i, key in enumerate(keys) if "dirty" in key)
+    assert "next.action: plan-input" in keys[dirty + 1]
+
+
+def test_plan_input_row_lists_the_items_and_both_choices():
+    line = row("Stage 1", "next.action: plan-input")
+    for word in ("not a failure", "every entry of `plan_inputs`", "`unapplied`", "`constraint: true`",
+                 "the maintainer deletes that spec's `plan.md`, and `tasks.md` if it exists", "old design", "commits",
+                 "`/sdd-drive` again", "already considers these items", "Stage 7", "Stop."):
+        assert word in line, word
+
+
+def test_plan_input_row_explains_a_problem_without_the_content():
+    line = row("Stage 1", "next.action: plan-input")
+    for word in ("`problem` is not null", "plan-input.md", "`problem.line`", "`not-regular`", "`encoding`", "`line`",
+                 "`secret`", "Never show the content", "the maintainer fixes the file"):
+        assert word in line, word
+
+
+def test_rule_14_leaves_the_plan_decision_to_the_maintainer():
+    body = rule(14)
+    for word in ("never run `keep-plan` unless they explicitly said", "never delete `plan.md` or `tasks.md`",
+                 "never edit `plan-input.md`"):
+        assert word in body, word
+
+
+def test_stage_7_keep_plan():
+    assert "`keep-plan --spec <dir>`" in flat(text().split("## General rules")[0])
+    body = flat(section("Stage 7"))
+    assert "explicitly said to keep" in body and "Run `status` first" in body
+    assert len(rows("Stage 7")) == 7
+    success = row("Stage 7", "success")
+    assert "`kept`" in success and "start of Stage 1" in success
+    invalid = row("Stage 7", "plan-input-invalid")
+    assert "`problem`" in invalid and "Stop." in invalid
+    assert "Stop." in row("Stage 7", "reason: running")
+    assert "Stage 1" in row("Stage 7", "pending-finalize")
+    assert "Same as Stage 1" in row("Stage 7", "conflict", "state-unreadable")
+    assert "Stop." in row("Stage 7", "os-error")
+    assert "Rule 10" in row("Stage 7", "anything else")
+
+
+def test_plan_input_is_in_every_report_of_the_plan_phase():
+    body = flat(section("Stage 3:").split("| `run` result")[0])
+    for word in ("Reporting the plan input", "whatever its `outcome`", "`plan_input`", "constraints", "do not mention it"):
+        assert word in body, word
+    assert "Reporting the plan input" in row("Stage 1", "last_attempt.auto")
+    assert "Reporting the plan input" in flat(section("Stage 2"))
+    assert "for plan, its plan input" in flat(section("Stage 5"))
+
+
+def test_requirements_failure_and_protected_files_name_plan_input():
+    assert "`plan-input.md`" in row("Stage 3:", "outcome: failed")
+    assert "`plan-input.md`" in row("Stage 3:", "outcome: verify-failed")
+
+
+def test_skipped_changed_may_come_from_the_technical_items():
+    line = row("Stage 3:", "skipped-changed")
+    assert "technical items" in line and "When `dirty` is empty" in line and "`status` of the next" in line
+
+
+def test_state_unreadable_explains_what_clear_does_to_kept_plans():
+    line = row("Stage 1", "state-unreadable")
+    assert "decisions to keep a plan" in line and "`plan-inputs.json`" in line and "may stop once more" in line
 
 
 # ============================================== T057 walkthrough findings

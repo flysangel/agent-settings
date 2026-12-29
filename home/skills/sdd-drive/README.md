@@ -30,8 +30,40 @@ spec 確認之後，由子 session 依編號一份一份地把每份 spec 做完
   不做對照檢查（你想驗證時可以自己執行 Spec Kit 的對照檢查）。之後若在它的 tasks.md 加了新任務並由本 skill 補做，
   就改為需要測試與對照檢查。
 
+## 技術內容
+
+整個專案的限制寫在 constitution；單一功能的限制與非限制寫在 `specs/<name>/plan-input.md`（由 `/sdd-grill` 或
+`/sdd-rebuild` 產生，可以直接修改，不得含密碼、金鑰、權杖等機密值）：
+
+```markdown
+# Plan input
+
+- [constraint] 只使用標準函式庫
+- [not-a-constraint] 偏好單一執行檔
+```
+
+一行一項，以 `[constraint]` 或 `[not-a-constraint]` 開頭；縮排兩個以上空白的下一行接續該項。
+可以有空白行、`#` 標題與 `<!-- -->` 註解；其他任何一行都是問題。
+
+- 每個 plan 子 session 收到該檔的全部項目：`[constraint]` 必須遵守，`[not-a-constraint]` 只供參考，並在 research.md
+  逐項寫下如何處理。任何子 session 都不得修改這個檔案。
+- 限制做不到或互相衝突（含與 constitution、spec 衝突）時不改用其他作法：以失敗停止，寫出是哪一項與原因。
+- 沒有這個檔案的 spec，行為不變。
+
+### plan 之後修改或新增項目
+
+已有 plan 的 spec（包括已完成的）若修改或新增了項目，`/sdd-drive` 會停止並列出尚未套用的項目，不算失敗；
+只刪除或重新排列不會停止。兩個選擇：
+
+1. **重做 plan**：你刪除該 spec 的 `plan.md` 與 `tasks.md`（若有）、commit，再輸入 `/sdd-drive`。skill 不會替你刪除。
+2. **維持原樣**（包括 plan 其實已考慮過）：明確告訴 Claude，它以 `keep-plan --spec <dir>` 記下後繼續。
+
+`plan-input.md` 有無法判讀的行或疑似機密時也會停止（只指出檔案、行號與原因，不顯示內容），須由你修正，
+`keep-plan` 不接受。你自己以 `/speckit-plan` 產生的 plan 沒有套用紀錄，所以會停一次。
+
 ## 會在什麼情況停止
 
+- `plan-input.md` 有尚未套用的項目或有問題：見[上一節](#技術內容)。
 - 任何步驟失敗（子 session 回報失敗、檔案狀態不符合它的說法、測試失敗）：停止整個流程，不跳過、不開始後面的 spec；
   回報是哪一份、哪個步驟與原因。需求有矛盾時，子 session 不修改 spec 或 constitution，而是以失敗回報，由你修正。
 - 對照檢查找到漏做：漏做的項目已作為未勾選任務附加到 tasks.md 並 commit，流程停止並逐項列出；不自動修正。
@@ -95,6 +127,8 @@ implement 依工作性質（機械性的修改用 `sonnet`，需要新設計或�
 
 - 位置：專案的 `.specify/sdd-drive/`（`state.json`、`batches.json`、`lock`，以及一份固定內容的 `.gitignore`），不入庫。
   `state.json` 是每次嘗試的結果、測試紀錄、失敗次數、可接續的 session 與既有的基準清單；`batches.json` 是平行執行的每一批；子 session 的完整輸出不保存，機密值會被取代。
+- 同一資料夾的 `plan-inputs.json` 記錄每份 spec 的 plan 已套用、以及你決定維持原樣的項目，只存雜湊、不含內容。
+  它是本機紀錄、不 commit。`clear` 在它可讀取時保留，無法讀取時移除（之後可能再停一次）。
 - 要重設紀錄時請說「清除紀錄」，由腳本的 `clear` 處理；**不要手動刪除這個資料夾**：手動刪除會讓下一次執行重新認定既有的基準，
   可能把本 skill 做過的 spec 誤當成不需要檢查。`clear` 之後沒有任何 spec 是既有的基準，已完成的 spec 會各再測試與對照檢查一次。
 - 本 skill 不讀取、不修改 `.specify/sdd-drive-state.json`（另一個工具的檔案）與 `.specify/.gitignore`。

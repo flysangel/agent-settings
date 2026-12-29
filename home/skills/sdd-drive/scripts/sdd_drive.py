@@ -102,9 +102,11 @@ STATE_NAME = "state.json"
 LOCK_NAME = "lock"
 CANCEL_NAME = "cancel"
 BATCHES_NAME = "batches.json"
-OWN_FILES = (GITIGNORE_NAME, STATE_NAME, LOCK_NAME, CANCEL_NAME, BATCHES_NAME)
+HANDOVER_NAME = "plan-handover.json"
+OWN_FILES = (GITIGNORE_NAME, STATE_NAME, LOCK_NAME, CANCEL_NAME, BATCHES_NAME, HANDOVER_NAME)
 OWN_GITIGNORE = "# Created by sdd-drive. Local run records; never committed.\n*\n"
-TEMP_FILE = re.compile(r"^\.(state\.json|batches\.json|\.gitignore|cancel)\..+\.tmp$")  # atomic_write's temporary files
+# atomic_write's temporary files
+TEMP_FILE = re.compile(r"^\.(state\.json|batches\.json|plan-handover\.json|\.gitignore|cancel)\..+\.tmp$")
 FEATURE_JSON = ".specify/feature.json"
 PLAN_TEMPLATE = ".specify/templates/plan-template.md"
 TASKS_TEMPLATE = ".specify/templates/tasks-template.md"
@@ -164,6 +166,9 @@ RUN_KEYS = ("attempt", "parallel_open", "unbatched")
 BATCH_KEYS = ("id", "attempt", "started_at", "ended_at", "remaining_percent", "cap", "head", "branch", "tasks_hash",
               "tasks", "warnings")
 BATCH_TASK_KEYS = ("id", "model", "files", "result")
+HANDOVER_KEYS = ("tool", "schema", "runs")
+HANDOVER_RUN_KEYS = ("attempt", "items")
+PLAN_ITEM_KEYS = ("constraint", "text")
 BATCH_RESULTS = ("done", "failed", "interrupted")
 BATCH_WARNINGS = ("head-moved", "branch-changed", "tasks-changed")
 BATCH_MODELS = ("inherit", "haiku", "sonnet", "opus")
@@ -941,7 +946,8 @@ def protected_hashes(root: Path) -> dict[str, str | None]:
     if specs.is_dir():
         for folder in sorted(specs.iterdir()):
             if folder.is_dir():
-                result[f"specs/{folder.name}/spec.md"] = file_sha(folder / "spec.md")
+                for name in ("spec.md", G().PLAN_INPUT_NAME):
+                    result[f"specs/{folder.name}/{name}"] = file_sha(folder / name)
     bases = [root / d for d in PROTECTED_DIRS]
     skills = root / ".claude" / "skills"
     if skills.is_dir():
@@ -1713,6 +1719,90 @@ def command_batch_end(io: Io, options: dict) -> int:
                     "next": "stop" if must_stop(batch) else "continue"})
 
 
+# -------------------------------------------------------------- plan input
+#
+# The items of specs/<name>/plan-input.md (spec 014). What the plan child of each attempt was given is kept in
+# plan-handover.json: state.json holds none of the content and its fields are checked strictly, and the file itself may
+# have changed by the time watch reports. Only the driver, which holds the lock, writes it, before the child starts.
+
+
+def plan_items(root: Path, spec: str) -> list[dict]:
+    """The items to hand to the plan of a spec now; none when the file is missing or has a problem."""
+    items, _ = G().read_plan_input(root / "specs" / spec)
+    return items
+
+
+def plan_input_exists(root: Path, spec: str) -> bool:
+    return os.path.lexists(root / "specs" / spec / G().PLAN_INPUT_NAME)
+
+
+def handover_path(root: Path) -> Path:
+    return own_dir(root) / HANDOVER_NAME
+
+
+def validate_handover(data) -> dict:
+    _keys(data, HANDOVER_KEYS, "(top level)")
+    _need(data["tool"] == "sdd-drive", "tool")
+    _need(_is_int(data["schema"]) and data["schema"] == 1, "schema")
+    _need(isinstance(data["runs"], list), "runs")
+    last_id = 0
+    for index, run in enumerate(data["runs"]):
+        path = f"runs[{index}]"
+        _keys(run, HANDOVER_RUN_KEYS, path)
+        _need(_is_int(run["attempt"]) and run["attempt"] > last_id, path + ".attempt")
+        last_id = run["attempt"]
+        _need(isinstance(run["items"], list), path + ".items")
+        for number, item in enumerate(run["items"]):
+            here = f"{path}.items[{number}]"
+            _keys(item, PLAN_ITEM_KEYS, here)
+            _need(isinstance(item["constraint"], bool), here + ".constraint")
+            _scanned(item["text"], here + ".text")
+    return data
+
+
+def load_handover(root: Path) -> dict:
+    """The validated record, empty when there is none yet. Raises Unreadable."""
+    try:
+        raw = shared(handover_path(root).read_bytes)
+    except FileNotFoundError:
+        return {"tool": "sdd-drive", "schema": 1, "runs": []}
+    except OSError:
+        raise Unreadable("(file)")
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except ValueError:
+        raise Unreadable("(file)")
+    return validate_handover(data)
+
+
+def begin_plan_run(root: Path, attempt: dict, items: list[dict]) -> None:
+    """Driver, before a plan child: note the items it is given. Only the attempts of this driver are kept."""
+    if not items and not handover_path(root).exists():
+        return
+    runs = []
+    if attempt["auto"]:
+        try:
+            runs = [r for r in load_handover(root)["runs"] if r["attempt"] < attempt["id"]]
+        except Unreadable:
+            pass  # only a report of the last run: replaced
+    runs.append({"attempt": attempt["id"], "items": items})
+    data = {"tool": "sdd-drive", "schema": 1, "runs": runs}
+    ensure_own_dir(root)
+    validate_handover(json.loads(dumps(data)))
+    atomic_write(handover_path(root), dumps(data))
+
+
+def plan_input_report(root: Path, attempt: dict) -> list[dict] | None:
+    """The plan_input field of an attempt: null for other phases, and when the record is unreadable."""
+    if attempt["phase"] != "plan":
+        return None
+    try:
+        runs = load_handover(root)["runs"]
+    except Unreadable:
+        return None
+    return next((r["items"] for r in runs if r["attempt"] == attempt["id"]), [])
+
+
 # ----------------------------------------------------------- prerequisites
 
 
@@ -1818,6 +1908,39 @@ BRIEF_PHASE = {
 - You MUST NOT fix the problems you find yourself; only report them through the appended tasks.
 """,
 }
+
+# Added to the end of BRIEF_COMMON, in every phase, when the spec has a plan-input.md.
+BRIEF_PLAN_INPUT_PROTECTED = """\
+- You MUST NOT create, modify or delete plan-input.md of any spec, including {spec_path}/plan-input.md.
+"""
+
+BRIEF_PLAN_INPUT = """\
+## Input for the plan
+
+{spec_path}/plan-input.md holds the technical content that was settled before this plan.
+
+1. First read {spec_path}/plan-input.md. You MUST pass all of its items, with their labels, together with the spec path
+   ({spec_path}) as the input of `speckit-plan`; leave none out.
+2. A [constraint] item MUST be followed. A [not-a-constraint] item is for reference: you may decide not to adopt it, but
+   then you MUST write down the reason.
+3. Before you invoke `speckit-plan`, you MUST compare every item, one by one, with the constitution and the spec.
+4. When a [constraint] item conflicts with the constitution, the spec or another [constraint] item, or turns out at any
+   later point to be impossible, you MUST NOT use another approach instead. Stop, and:
+   a. {delete}
+      Delete only what this phase created (plan.md, research.md, data-model.md, quickstart.md, contracts/), including
+      what an earlier session of this phase created; never spec.md or plan-input.md.
+   b. Report status failed with failure kind "requirements"; "reason" MUST name the item and say why it cannot be
+      followed.
+5. In {spec_path}/research.md you MUST write down, item by item, how each one is followed or was considered.
+"""
+BRIEF_PLAN_INPUT_DELETE_GIT = """\
+Delete the plan documents this phase created; delete those already committed with a new commit."""
+BRIEF_PLAN_INPUT_DELETE_NO_GIT = """\
+Delete the plan documents this phase created; there is nothing to commit."""
+BRIEF_PLAN_INPUT_RESUME = """\
+6. This session continues earlier work: read the file again, and check that the documents already written deal with every
+   item; correct them where they do not.
+"""
 
 BRIEF_BATCHES = """\
 ## Parallel tasks
@@ -1965,6 +2088,11 @@ def brief_text(root: Path, spec: str, phase: str, resume: bool = False) -> str:
         "test_command": f"`{command}`" if command else "(plan.md has no test command; report failed, kind tooling)",
     }
     parts = [BRIEF_COMMON.format(**values), BRIEF_PHASE[phase].format(**values)]
+    if plan_input_exists(root, spec):
+        parts[0] += BRIEF_PLAN_INPUT_PROTECTED.format(**values)
+    if phase == "plan" and plan_items(root, spec):
+        delete = BRIEF_PLAN_INPUT_DELETE_GIT if git else BRIEF_PLAN_INPUT_DELETE_NO_GIT
+        parts.append(BRIEF_PLAN_INPUT.format(delete=delete, **values) + (BRIEF_PLAN_INPUT_RESUME if resume else ""))
     if phase == "implement":
         parts.append(BRIEF_BATCHES.format(**(BRIEF_BATCHES_GIT if git else BRIEF_BATCHES_NO_GIT)))
     if not git:
@@ -2468,11 +2596,14 @@ def run_child(root: Path, attempt_id: int) -> None:
         "head": head(root) if git else None,
         "branch": current_branch(root) if git else None,
         "tree": tree_hashes(root, git) if phase == "check" else None,
+        "plan_input": plan_items(root, spec) if phase == "plan" else None,  # what this attempt is given
     }
     earlier = [a for a in state["attempts"] if a["spec"] == spec and a["phase"] == phase and a["id"] < attempt_id]
     continuing = attempt["resume"] or bool(earlier and earlier[-1]["outcome"] in RESUMABLE)  # --resume or --fresh
     prompt = brief_text(root, spec, phase, resume=continuing)
     command = claude_command() or ["claude"]
+    if phase == "plan":
+        begin_plan_run(root, attempt, before["plan_input"])
     if phase == "implement":
         begin_batch_run(root, attempt)
     record: dict = {}
@@ -2759,6 +2890,7 @@ def attempt_view(root: Path, attempt: dict) -> dict:
         "auto_resume": attempt["auto_resume"],
         "permission_denials": attempt["permission_denials"],
         **batch_report(root, attempt),
+        "plan_input": plan_input_report(root, attempt),
     }
 
 
@@ -2959,8 +3091,9 @@ def command_clear(io: Io, options: dict) -> int:
         raise fail("running")
     try:
         folder = own_dir(root)
-        # First: attempt numbers start again after the reset, so old batches would belong to the wrong attempts.
-        shared(lambda: batches_path(root).unlink(missing_ok=True))
+        # First: attempt numbers start again after the reset, so old records would belong to the wrong attempts.
+        for path in (batches_path(root), handover_path(root)):
+            shared(lambda path=path: path.unlink(missing_ok=True))
         save_state(root, empty_state([], reset=True))
         cancel = folder / CANCEL_NAME
         if cancel.exists():

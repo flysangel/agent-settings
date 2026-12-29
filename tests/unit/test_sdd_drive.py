@@ -1616,8 +1616,8 @@ def test_watch_output_fields(m, tmp_path, monkeypatch):
     assert list(view) == ["spec", "phase", "outcome", "auto", "counts_as_failure", "model", "model_used", "reason",
                           "session_id", "resume", "resume_failed", "duration_seconds", "summary", "failure", "detail",
                           "limit", "convergence", "findings", "findings_total", "auto_resume", "permission_denials",
-                          "batches", "unbatched"]
-    assert (view["batches"], view["unbatched"]) == ([], None)
+                          "batches", "unbatched", "plan_input"]
+    assert (view["batches"], view["unbatched"], view["plan_input"]) == ([], None, [])
     assert view["permission_denials"] == ["WebFetch"]
     assert isinstance(view["duration_seconds"], int) and view["reason"] == "Design."
     assert data["state_after"] == {"state": "planned", "next_phase": "tasks", "tasks_total": 0, "tasks_open": 0}
