@@ -80,7 +80,7 @@ description: "Task list for 015-document-checks"
 
 ## Phase 6: Polish
 
-- [ ] T013 在根目錄 `README.md` 的 sdd-grill、sdd-rebuild、sdd-drive 段落各補一句本功能說明（contracts/skill.md「README」），之後執行 `uv run --with pytest pytest` 確認全部通過，且 `git diff main --stat` 沒有 `.specify/`、`speckit-*` skill 或其他 spec 的改動（FR-012）
+- [X] T013 在根目錄 `README.md` 的 sdd-grill、sdd-rebuild、sdd-drive 段落各補一句本功能說明（contracts/skill.md「README」），之後執行 `uv run --with pytest pytest` 確認全部通過，且 `git diff main --stat` 沒有 `.specify/`、`speckit-*` skill 或其他 spec 的改動（FR-012）
 
 ---
 
