@@ -115,3 +115,9 @@ T011, T012, T013          # US3
 - 部署本分支的 skill 後，依 [quickstart.md](./quickstart.md) 情境 1–5 人工驗收對話行為（情境 6 另有自動測試）。
 - push 後確認 CI 在 Linux 與 Windows 都通過（FR-019）。
 - 部署前確認沒有進行中的討論進度。
+
+---
+
+## Phase 7: Convergence
+
+- [ ] T015 讓既有基準的 spec 在紀錄建立之後修改或新增 `plan-input.md` 項目時也會停止 per FR-013、US2/AC3、SC-005 (partial)。現況：`home/skills/sdd-drive/scripts/sdd_drive.py` 的 `Context.unapplied` 在 `plan-inputs.json` 不存在時，把基準 spec 目前的項目一律視為已套用，`new_plan_inputs` 第一次寫檔時也記下當時的項目；所以 `state.json` 已存在、之後才為基準 spec 新增限制時，`status` 的 `plan_inputs` 為空而流程繼續，新的限制被默默略過。修正：`state.json` 第一次寫入（基準固定）時，若基準 spec 有項目就同時寫入 `plan-inputs.json`；`state.json` 已存在而 `plan-inputs.json` 不存在時，不再把目前的項目視為已套用；`state.json` 還不存在時維持現有例外。基準 spec 都沒有項目時仍不建立該檔（FR-015、quickstart.md 情境 6）。在 `tests/unit/test_sdd_drive_plan_input.py` 測試「原本沒有項目後新增」與「原本有項目後修改」兩種情況，並同步更新 `specs/014-tech-placement/research.md` R8 與 `specs/014-tech-placement/data-model.md` §3 的例外說明
