@@ -8,7 +8,9 @@ Usage:
     uv run sdd_drive.py status                                   prerequisites, state of every spec, next step
     uv run sdd_drive.py brief    --spec <dir> --phase <phase>    print the work description for a child session
     uv run sdd_drive.py run      --spec <dir> --phase <phase> --model <model> --reason <text> [--resume] [--fresh]
-                                                                 prepare, start the driver, then wait like watch
+                                 [--ignore-checklists]           prepare, start the driver, then wait like watch;
+                                                                 the flag starts implement although a checklist has
+                                                                 unchecked items (only when the maintainer said so)
     uv run sdd_drive.py watch    [--minutes <n>]                 wait for the driver to finish or to start waiting
     uv run sdd_drive.py cancel                                   ask the waiting driver not to resume
     uv run sdd_drive.py test     --spec <dir>                    run the spec's test command and record it
@@ -210,12 +212,12 @@ STATUS_KEYS = (
 )
 NEXT_KEYS = (
     "action", "spec", "phase", "branch", "session_id", "model", "failures", "last_outcome", "limit", "auto_resume",
-    "test_command", "covers", "hints",
+    "test_command", "covers", "hints", "checklists",
 )
 
 USAGE = (
     "usage: sdd_drive.py status | brief --spec <dir> --phase <phase> | run --spec <dir> --phase <phase> --model <model> "
-    "--reason <text> [--resume] [--fresh] | watch [--minutes <n>] | cancel | test --spec <dir> | finalize | "
+    "--reason <text> [--resume] [--fresh] [--ignore-checklists] | watch [--minutes <n>] | cancel | test --spec <dir> | finalize | "
     "keep-plan --spec <dir> | clear"
     " | batch-start (candidates as JSON on stdin) | batch-end [--done <ids>] [--failed <ids>] [--interrupted <ids>]"
 )
@@ -232,6 +234,7 @@ MESSAGES = {
     "not-next": "{} is not the next step; run status again",
     "pending-finalize": "an attempt ended without a result; run finalize first",
     "dirty": "the working tree has uncommitted changes that sdd-drive did not leave behind",
+    "checklists-open": "the checklists of {} have unchecked items; the maintainer decides whether to continue",
     "branch-diverged": "branch {} exists and has diverged from the current HEAD",
     "no-test-command": "plan.md of {} has no usable test command on its **Testing**: line",
     "nothing-to-finalize": "there is no attempt to finalize",
@@ -1211,6 +1214,33 @@ class Context:
         return [self.spec_state(spec) for spec in spec_dirs(self.root)]
 
 
+def checklist_files(root: Path, spec: str) -> tuple[list[Path], list[Path]]:
+    """(every file under the spec's checklists/, the folders in it that cannot be listed)."""
+    files: list[Path] = []
+    unlisted: list[Path] = []
+    for current, _, names in os.walk(root / "specs" / spec / "checklists",
+                                     onerror=lambda error: unlisted.append(Path(error.filename))):
+        files += [Path(current) / name for name in names]
+    return files, [path for path in unlisted if path.is_dir()]
+
+
+def open_checklists(root: Path, spec: str) -> list[dict]:
+    """The checklists of a spec that are not finished, by path. One that cannot be read counts as not finished."""
+    files, unlisted = checklist_files(root, spec)
+    counts: dict[str, tuple[int | None, int | None]] = {p.relative_to(root).as_posix(): (None, None) for p in unlisted}
+    for path in files:
+        if path.suffix.lower() != ".md":
+            continue
+        try:
+            items = G().checklist_items(path.read_bytes().decode("utf-8-sig"))
+            count = (len(items), sum(1 for checked, _ in items if not checked))
+        except (OSError, UnicodeDecodeError):
+            count = (None, None)
+        counts[path.relative_to(root).as_posix()] = count
+    return [{"path": clean_path(rel), "total": total, "open": open_}
+            for rel, (total, open_) in sorted(counts.items()) if open_ != 0]
+
+
 def hints(root: Path, ctx: Context, row: dict, phase: str) -> dict:
     spec = row["spec"]
     spec_text = read_text(root / "specs" / spec / "spec.md") or ""
@@ -1325,6 +1355,8 @@ def compute_status(root: Path, state: dict, ctx: Context | None = None, own_lock
                 nxt["limit"] = last_on_phase["limit"]
                 nxt["auto_resume"] = last_on_phase["auto_resume"]
             nxt["hints"] = hints(root, ctx, current, phase)
+            if phase == "implement":
+                nxt["checklists"] = open_checklists(root, spec)
     last_finished = finished[-1] if finished else None
     last_attempt = attempt_summary(last_finished, ("spec", "phase", "outcome", "auto", "limit", "auto_resume",
                                                    "ended_at"))
@@ -2322,7 +2354,7 @@ SPEC_ARGS = {
     "batch-end": ((), ("--done", "--failed", "--interrupted")),
     "_drive": (("--token",), ()),
 }
-FLAGS = {"run": ("--resume", "--fresh")}
+FLAGS = {"run": ("--resume", "--fresh", "--ignore-checklists")}
 
 
 def parse_args(argv: list[str]) -> tuple[str, dict]:
@@ -2504,6 +2536,8 @@ def command_run(io: Io, options: dict) -> int:
         if fresh and not resume:
             raise fail("not-next", label)
         check_dirty(status)
+        if nxt["checklists"] and not options["--ignore-checklists"]:
+            raise fail("checklists-open", spec, spec=spec, checklists=nxt["checklists"])
         if ctx.git:
             prepare_branch(root, spec)
         set_feature_directory(root, spec)
