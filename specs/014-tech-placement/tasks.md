@@ -78,7 +78,7 @@ description: "Task list for 014-tech-placement"
 
 ## Phase 6: Polish
 
-- [ ] T014 [P] 在根目錄 `README.md` 三個 skill 的段落各補一句技術內容的去處（contracts/skill.md「README」）
+- [X] T014 [P] 在根目錄 `README.md` 三個 skill 的段落各補一句技術內容的去處（contracts/skill.md「README」）
 
 ---
 

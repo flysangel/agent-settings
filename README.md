@@ -122,6 +122,7 @@ Windows PowerShell：
 
 確認摘要之前不寫入 constitution 與 `specs/`；進度存在不入庫的 `.specify/sdd-grill/`，中斷後再執行會接續。
 產生完畢後 `.specify/feature.json` 指向這一批編號最小的 spec，下一步是 `/sdd-drive`。
+技術內容不寫進 spec：整個專案的限制列入 constitution，其餘存成該 spec 的 `plan-input.md`，交給 plan。
 前置需求：專案已導入 Spec Kit（`/sdd-init`）、`uv`。細節見 [home/skills/sdd-grill/README.md](home/skills/sdd-grill/README.md)。
 
 ## 在新專案以舊專案的 constitution 與 spec 重建
@@ -133,6 +134,7 @@ Windows PowerShell：
 只有這一個指令，不需要先在舊專案執行任何指令。舊專案只被讀取、從頭到尾不會被寫入；沒有 spec 或只有部分時，
 從舊專案的文件、設定、測試與程式碼導出，每項需求附依據。確認摘要之前不寫入 constitution 與 `specs/`；全新的需求不納入，
 重建完成後以 `/sdd-grill` 處理。進度存在不入庫的 `.specify/sdd-rebuild/`，中斷後再執行會接續。
+舊 spec 的技術內容會列出，由你決定是否沿用；沿用的依相同規則放到 constitution 或 `plan-input.md`。
 完成後下一步是 `/sdd-drive`。前置需求：新專案已導入 Spec Kit（`/sdd-init`）、同時部署 `sdd-grill`、`uv`。
 細節見 [home/skills/sdd-rebuild/README.md](home/skills/sdd-rebuild/README.md)。
 
@@ -146,6 +148,7 @@ Windows PowerShell：
 中斷或用量上限（沒有重置時間或再次中斷）時停止並回報；再輸入一次 `/sdd-drive` 會依檔案狀態從未完成處接續。
 有重置時間的用量上限會在重置後自動接續一次（維護者不在場時也會）。導入前已全部勾選的 spec 是既有的基準，只測試、不做對照檢查。
 implement 時，標 `[P]` 的任務會分批由多個 subagent 同時執行，數量依 5 小時用量的剩餘比例自動調整。
+產生 plan 時一併使用該 spec 的 `plan-input.md`；plan 之後新增或修改的項目會使流程停止，由你決定重做 plan 或維持原樣。
 每份 spec 一個分支、後一份疊在前一份之上；子 session 會 commit，但一律不 push。紀錄存在不入庫的 `.specify/sdd-drive/`，
 要重設請用 `clear`，不要手動刪除。前置需求：已導入 Spec Kit（`/sdd-init`）、同時部署 `sdd-grill`、Claude Code（`claude -p`）與 `uv`。
 細節見 [home/skills/sdd-drive/README.md](home/skills/sdd-drive/README.md)。
