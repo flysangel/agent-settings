@@ -960,9 +960,9 @@ def test_verify_passes_and_lists_the_specs(sdd_grill, grill_project):
         "failures": [],
         "constitution": "written",
         "specs": [
-            {"feature": "a", "dir": "specs/001-a", "depends_on": []},
-            {"feature": "b", "dir": "specs/002-b", "depends_on": ["specs/001-a"]},
-            {"feature": "c", "dir": "specs/003-c", "depends_on": ["specs/001-a", "specs/002-b"]},
+            {"feature": "a", "dir": "specs/001-a", "depends_on": [], "plan_input": []},
+            {"feature": "b", "dir": "specs/002-b", "depends_on": ["specs/001-a"], "plan_input": []},
+            {"feature": "c", "dir": "specs/003-c", "depends_on": ["specs/001-a", "specs/002-b"], "plan_input": []},
         ],
         "unexpected": [],
     }
@@ -976,7 +976,7 @@ def test_verify_keeps_ids_of_features_without_spec_dir(sdd_grill, grill_project)
 
     assert result.code == 1
     assert result.out["error"] == MISMATCH
-    assert result.out["specs"][1] == {"feature": "b", "dir": None, "depends_on": ["a"]}
+    assert result.out["specs"][1] == {"feature": "b", "dir": None, "depends_on": ["a"], "plan_input": []}
     assert failures(result) == ["spec-missing", "spec-missing"]
     assert "a" in result.out["failures"][0]["detail"]
 
@@ -1302,7 +1302,7 @@ def test_focus_writes_only_feature_json(sdd_grill, grill_project):
     assert changed == {FEATURE_JSON}
 
 
-@pytest.mark.parametrize("command", ["check", "verify", "save", "clear"])
+@pytest.mark.parametrize("command", ["check", "plan-input", "verify", "save", "clear"])
 def test_other_commands_never_write_feature_json(sdd_grill, grill_project, command):
     root = grill_project()
     two_generated(sdd_grill, root)
@@ -1574,8 +1574,8 @@ def test_new_specs_after_existing_ones_pass(sdd_grill, grill_project):
 
     assert result.code == 0, result.out
     assert result.out["specs"] == [
-        {"feature": "update", "dir": "specs/004-update", "depends_on": ["specs/003-sdd-init"]},
-        {"feature": "grill", "dir": "specs/005-grill", "depends_on": ["specs/004-update", "specs/001-deploy"]},
+        {"feature": "update", "dir": "specs/004-update", "depends_on": ["specs/003-sdd-init"], "plan_input": []},
+        {"feature": "grill", "dir": "specs/005-grill", "depends_on": ["specs/004-update", "specs/001-deploy"], "plan_input": []},
     ]
     assert result.out["unexpected"] == []
 
@@ -1947,3 +1947,145 @@ def test_a_generated_folder_named_like_a_secret_pattern_is_refused_and_renaming_
     check_present(sdd_grill, root)
     assert run_grill(sdd_grill, root, "verify").out["ok"] is True
     assert run_grill(sdd_grill, root, "focus").out["feature_directory"] == "specs/001-sklearn-pipeline-integration"
+
+
+# =================================================== plan-input (014, US1)
+
+RULE = "Use only the standard library"
+WISH = "A single executable would be nice"
+A_FILE = "specs/001-a/plan-input.md"
+
+
+def with_technical(sdd_grill, root: Path, dirs: dict[str, str], action="create") -> None:
+    """A confirmed batch: a project-wide constraint, one constraint on a, and one preference for a and b."""
+    entries = [
+        technical("Use uv", scope="project", principle="Keep it small"),
+        technical(WISH, constraint=False, scope="feature", features=["a", "b"]),
+        technical(RULE, scope="feature", features=["a"]),
+    ]
+    plain = [feature("a"), feature("b", ["a"]), feature("c")]
+    assert save(sdd_grill, root, confirmed_progress(plain, action, technical=entries)).code == 0
+    write_tree(root, {".specify/memory/constitution.md": WRITTEN_CONSTITUTION})
+    for fid, folder in dirs.items():
+        write_tree(root, {f"{folder}/spec.md": f"spec of {fid}\n"})
+    done = copy.deepcopy(plain)
+    for entry in done:
+        entry["spec_dir"] = dirs.get(entry["id"])
+    assert save(sdd_grill, root, confirmed_progress(done, action, technical=entries)).code == 0
+
+
+ALL_DIRS = {"a": "specs/001-a", "b": "specs/002-b", "c": "specs/003-c"}
+
+
+def test_plan_input_needs_a_confirmed_progress(sdd_grill, grill_project):
+    root = grill_project()
+    assert run_grill(sdd_grill, root, "plan-input").code == 1
+    save(sdd_grill, root, minimal_progress())
+    before = snapshot(root)
+    result = run_grill(sdd_grill, root, "plan-input")
+    assert result.code == 1 and "confirmed" in result.out["error"]
+    assert snapshot(root) == before
+
+
+def test_plan_input_writes_each_spec_once(sdd_grill, grill_project):
+    root = grill_project()
+    with_technical(sdd_grill, root, ALL_DIRS)
+    before = snapshot(root)
+
+    first = run_grill(sdd_grill, root, "plan-input")
+    after = snapshot(root, with_mtime=True)
+    second = run_grill(sdd_grill, root, "plan-input")
+
+    files = [A_FILE, "specs/002-b/plan-input.md"]
+    assert (first.code, first.out) == (0, {"written": files, "unchanged": []})
+    assert (second.code, second.out) == (0, {"written": [], "unchanged": files})
+    assert snapshot(root, with_mtime=True) == after
+    assert set(snapshot(root)) - set(before) == set(files)
+    text = (root / A_FILE).read_text(encoding="utf-8")
+    assert text.endswith(f"- [constraint] {RULE}\n- [not-a-constraint] {WISH}\n") and "Use uv" not in text
+
+
+def test_plan_input_without_any_item(sdd_grill, grill_project):
+    root = grill_project()
+    two_generated(sdd_grill, root)
+    before = snapshot(root)
+    result = run_grill(sdd_grill, root, "plan-input")
+    assert (result.code, result.out) == (0, {"written": [], "unchanged": []})
+    assert snapshot(root) == before
+
+
+def test_plan_input_needs_every_spec_first(sdd_grill, grill_project):
+    root = grill_project()
+    with_technical(sdd_grill, root, {"a": "specs/001-a"})
+    result = run_grill(sdd_grill, root, "plan-input")
+    assert result.code == 1 and '"b"' in result.out["error"]
+    assert not (root / A_FILE).exists()
+
+
+def test_plan_input_does_not_need_the_spec_of_a_feature_without_items(sdd_grill, grill_project):
+    root = grill_project()
+    with_technical(sdd_grill, root, {"a": "specs/001-a", "b": "specs/002-b"})
+    assert run_grill(sdd_grill, root, "plan-input").code == 0
+
+
+def test_plan_input_conflict_writes_nothing(sdd_grill, grill_project):
+    root = grill_project()
+    with_technical(sdd_grill, root, ALL_DIRS)
+    write_tree(root, {"specs/002-b/plan-input.md": "- [constraint] mine\n"})
+    before = snapshot(root)
+    result = run_grill(sdd_grill, root, "plan-input")
+    assert result.code == 1 and result.out["conflicts"] == ["specs/002-b/plan-input.md"]
+    assert snapshot(root) == before
+
+
+@pytest.mark.parametrize("dirs", [
+    {**ALL_DIRS, "b": "specs/000-old"},  # existed before this batch
+    {**ALL_DIRS, "b": "specs/001-a"},  # recorded by another feature
+])
+def test_plan_input_never_writes_into_a_folder_that_is_not_a_new_spec(sdd_grill, grill_project, dirs):
+    root = grill_project(specs={"000-old": "old\n"})
+    with_technical(sdd_grill, root, dirs)
+    before = snapshot(root)
+    result = run_grill(sdd_grill, root, "plan-input")
+    assert result.code == 1 and "not a new spec" in result.out["error"]
+    assert snapshot(root) == before
+
+
+def test_verify_and_focus_check_plan_input(sdd_grill, grill_project):
+    root = grill_project()
+    with_technical(sdd_grill, root, ALL_DIRS)
+    missing = run_grill(sdd_grill, root, "verify")
+    assert failures(missing) == ["plan-input", "plan-input"]
+    assert run_grill(sdd_grill, root, "focus").code == 1
+
+    run_grill(sdd_grill, root, "plan-input")
+    result = run_grill(sdd_grill, root, "verify")
+    assert result.code == 0, result.out
+    assert [spec["plan_input"] for spec in result.out["specs"]] == [
+        [{"constraint": True, "text": RULE}, {"constraint": False, "text": WISH}],
+        [{"constraint": False, "text": WISH}],
+        [],
+    ]
+    assert run_grill(sdd_grill, root, "focus").code == 0
+
+
+def test_verify_reports_items_nobody_confirmed_without_showing_them(sdd_grill, grill_project):
+    root = grill_project()
+    with_technical(sdd_grill, root, ALL_DIRS)
+    run_grill(sdd_grill, root, "plan-input")
+    write_tree(root, {"specs/003-c/plan-input.md": "- [constraint] unseen\n", A_FILE: "no label\n"})
+    result = run_grill(sdd_grill, root, "verify")
+    assert failures(result) == ["plan-input", "plan-input"]
+    details = [f["detail"] for f in result.out["failures"]]
+    assert "specs/001-a" in details[0] and "line 1" in details[0] and "specs/003-c" in details[1]
+    assert "unseen" not in str(details) and "no label" not in str(details)
+
+
+def test_verify_generated_accepts_a_structure_without_technical(sdd_grill, grill_project):
+    """sdd-rebuild builds its own structure."""
+    root = grill_project()
+    with_technical(sdd_grill, root, ALL_DIRS)
+    progress = read_progress(root)
+    del progress["technical"]
+    result = sdd_grill.verify_generated(root, progress)
+    assert result["ok"] is True and [s["plan_input"] for s in result["specs"]] == [[], [], []]

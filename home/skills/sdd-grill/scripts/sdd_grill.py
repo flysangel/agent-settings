@@ -5,11 +5,12 @@
 """Keep the progress of an sdd-grill discussion and check what was generated from it.
 
 Usage:
-    uv run sdd_grill.py check     prerequisites, project state, saved progress and what changed
-    uv run sdd_grill.py save      validate the full progress read from stdin and save it
-    uv run sdd_grill.py verify    check the generated constitution and specs against the summary
-    uv run sdd_grill.py focus     point .specify/feature.json at the first spec of this batch
-    uv run sdd_grill.py clear     remove the saved progress
+    uv run sdd_grill.py check       prerequisites, project state, saved progress and what changed
+    uv run sdd_grill.py save        validate the full progress read from stdin and save it
+    uv run sdd_grill.py plan-input  write the technical content of each generated spec to its plan-input.md
+    uv run sdd_grill.py verify      check the generated constitution and specs against the summary
+    uv run sdd_grill.py focus       point .specify/feature.json at the first spec of this batch
+    uv run sdd_grill.py clear       remove the saved progress
 
 Run it from the root of the target project. Output is one JSON object on stdout.
 Nothing is loaded or run when this file is imported.
@@ -32,8 +33,8 @@ EXIT_FAILED = 1
 # 2 is reserved (it means "conflict" for the deploy tool); 4 is not used (no network).
 EXIT_NO_SPECKIT = 3
 
-COMMANDS = ("check", "save", "verify", "focus", "clear")
-USAGE = "usage: sdd_grill.py check|save|verify|focus|clear"
+COMMANDS = ("check", "save", "plan-input", "verify", "focus", "clear")
+USAGE = "usage: sdd_grill.py check|save|plan-input|verify|focus|clear"
 
 OWN_DIR = ".specify/sdd-grill"
 PROGRESS_NAME = "progress.json"
@@ -793,6 +794,30 @@ def command_check(io: "Io") -> int:
     return io.emit(result)
 
 
+def command_plan_input(io: "Io") -> int:
+    root = io.root
+    progress = confirmed_progress(root)
+    if progress is None:
+        return io.fail(NOTHING_TO_WRITE)
+    baseline = progress["baseline"] or {"specs": {}}
+    expected: list[tuple[str, list[dict]]] = []
+    for entry in progress["features"]:
+        items = plan_items(progress["technical"], entry["id"])
+        if not items:
+            continue
+        spec_dir = entry["spec_dir"]
+        if spec_dir is None or not (root / spec_dir / "spec.md").is_file():
+            return io.fail(NO_SPEC_YET.format(entry["id"]))
+        # The folder of a spec this batch did not generate, or that two features record, is never written to.
+        if f"{spec_dir}/spec.md" in baseline["specs"] or spec_dir in (known for known, _ in expected):
+            return io.fail(NOT_OWN_SPEC.format(entry["id"], spec_dir))
+        expected.append((spec_dir, items))
+    result = write_plan_inputs(root, expected)
+    if result["conflicts"]:
+        return io.fail(PLAN_INPUT_CONFLICT, conflicts=result["conflicts"])
+    return io.emit({"written": result["written"], "unchanged": result["unchanged"]})
+
+
 def command_verify(io: "Io") -> int:
     progress = confirmed_progress(io.root)
     if progress is None:
@@ -895,6 +920,10 @@ def command_save(io: "Io") -> int:
 # ---------------------------------------------------------------- verification
 
 FEATURE_JSON_PATH = ".specify/feature.json"
+NOTHING_TO_WRITE = "there is no confirmed summary to write plan-input.md from"
+NO_SPEC_YET = 'feature "{}" has technical content but no generated spec yet; nothing was written'
+NOT_OWN_SPEC = 'feature "{}" records {}, which is not a new spec of its own; nothing was written'
+PLAN_INPUT_CONFLICT = "a plan-input.md already exists and does not hold the confirmed items; nothing was written"
 NOTHING_TO_VERIFY = "there is no confirmed summary to verify"
 NOTHING_TO_POINT_AT = "there is no confirmed summary to point at"
 MISMATCH = "the generated documents do not match the confirmed summary"
@@ -911,8 +940,18 @@ def _sort_key(number: str | None, mode: str):
     return number
 
 
+def plan_items(technical: list[dict], feature: str) -> list[dict]:
+    """The items the summary hands to the plan of one feature, in the order they are written."""
+    return ordered_plan_items(
+        [{"constraint": entry["constraint"], "text": entry["item"]} for entry in technical if feature in entry["features"]]
+    )
+
+
 def verify_generated(root: Path, progress: dict) -> dict:
-    """Check the generated documents against the confirmed progress; every failure is listed, in a fixed order."""
+    """Check the generated documents against the confirmed progress; every failure is listed, in a fixed order.
+
+    sdd-rebuild calls this with a structure of its own that has no "technical"; plan-input.md is then not checked here.
+    """
     baseline = progress["baseline"] or {"constitution": None, "specs": {}}
     features = progress["features"]
     action = progress["constitution"]["action"]
@@ -995,6 +1034,15 @@ def verify_generated(root: Path, progress: dict) -> dict:
             if target_key is None or not target_key < own:
                 fail("dependency-order", f'{entry["spec_dir"]} depends on {target}, which is not numbered before it')
 
+    technical = progress.get("technical")
+    if technical is not None:
+        # A feature without its spec.md is already a failure above.
+        failures.extend(plan_input_failures(root, [
+            (entry["spec_dir"], plan_items(technical, entry["id"]))
+            for entry in features
+            if entry["spec_dir"] is not None and (root / entry["spec_dir"] / "spec.md").is_file()
+        ]))
+
     recorded_dirs = {entry["spec_dir"] for entry in features if entry["spec_dir"]}
     unexpected = [
         f"{SPECS_DIR}/{name}"
@@ -1010,6 +1058,7 @@ def verify_generated(root: Path, progress: dict) -> dict:
                 "feature": entry["id"],
                 "dir": entry["spec_dir"],
                 "depends_on": [dirs.get(dep) or dep for dep in entry["depends_on"]],
+                "plan_input": plan_items(technical or [], entry["id"]),
             }
             for entry in features
         ],
@@ -1072,7 +1121,10 @@ def main(argv: list[str] | None = None, root: Path | None = None, stdin=None, st
         return io.fail(f"{argv[0]} failed: {error.strerror or error}")
 
 
-HANDLERS = {"check": command_check, "save": command_save, "verify": command_verify, "focus": command_focus, "clear": command_clear}
+HANDLERS = {
+    "check": command_check, "save": command_save, "plan-input": command_plan_input, "verify": command_verify,
+    "focus": command_focus, "clear": command_clear,
+}
 
 
 if __name__ == "__main__":

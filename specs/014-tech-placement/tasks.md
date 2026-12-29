@@ -38,7 +38,7 @@ description: "Task list for 014-tech-placement"
 **Independent Test**: 一次討論中的一項整個專案限制、一項單一功能限制與一項偏好都在正確位置，新 spec 沒有提到它們（quickstart.md 情境 1）
 
 - [X] T002 [P] [US1] 在 `home/skills/sdd-grill/scripts/sdd_grill.py` 把進度升為 schema 2、以 `technical` 取代 `for_plan`，實作 data-model.md §1 的 `technical[].item`、`technical[].constraint`、`technical[].scope`、`technical[].principle`、`technical[].features`，以及 §1 的 confirmed 條件與同一功能內不得重複的規則（research.md R4、R5；cli.md `save`、`check`）；更新 `tests/unit/test_sdd_grill.py` 的進度 helper 與案例
-- [ ] T003 [US1] 在 `home/skills/sdd-grill/scripts/sdd_grill.py` 新增 `plan-input` 指令，並讓 `verify`、`focus` 檢查 `plan-input.md`、`specs[]` 輸出 `plan_input`（cli.md `sdd_grill.py`）；`sdd_rebuild.py` 以自己組的結構呼叫 `verify_generated`，該函式 MUST NOT 因此要求 `technical`；在 `tests/unit/test_sdd_grill.py` 加測試
+- [X] T003 [US1] 在 `home/skills/sdd-grill/scripts/sdd_grill.py` 新增 `plan-input` 指令，並讓 `verify`、`focus` 檢查 `plan-input.md`、`specs[]` 輸出 `plan_input`（cli.md `sdd_grill.py`）；`sdd_rebuild.py` 以自己組的結構呼叫 `verify_generated`，該函式 MUST NOT 因此要求 `technical`；在 `tests/unit/test_sdd_grill.py` 加測試
 - [X] T004 [P] [US1] 依 [contracts/skill.md](./contracts/skill.md)「sdd-grill SKILL.md」第 1–9 點修改 `home/skills/sdd-grill/SKILL.md`（英文；進度欄位表照 data-model.md §1 的 `technical[].item`、`technical[].constraint`、`technical[].scope`、`technical[].principle`、`technical[].features`），並在 `tests/unit/test_sdd_grill_skill.py` 更新與新增內容檢查
 - [X] T005 [P] [US1] 更新 `home/skills/sdd-grill/README.md`（繁體中文）：技術內容的去處、`plan-input.md` 的格式與修改方式、更新前進行中的進度不能接續（contracts/skill.md「README」）
 
