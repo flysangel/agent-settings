@@ -702,7 +702,7 @@ def keep_all_progress(old_project: Path | str, old_specs: list[str], constitutio
         features.append({"id": name, "title": name, "from": [name], "changes": [], "depends_on": [],
                          "existing_spec": None, "spec_dir": None, "reviewed": False})
     progress = {
-        "schema": 2,
+        "schema": 3,
         "tool": "sdd-rebuild",
         "old_project": str(old_project),
         "language": "zh-TW",
@@ -711,6 +711,7 @@ def keep_all_progress(old_project: Path | str, old_specs: list[str], constitutio
         "scope": {"derive": False, "paths": []},
         "items": items,
         "doubts": [],
+        "technical": [],
         "constitution": {"action": "create" if constitution else "none"},
         "target": {"principles": target_principles, "governance": [], "features": features},
         "generation": {"constitution": "pending" if constitution else "not-needed"},

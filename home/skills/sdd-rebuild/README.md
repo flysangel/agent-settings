@@ -20,12 +20,37 @@
 
 ## 流程
 
-1. 檢查新專案、舊專案的路徑，並列出舊專案的正規文件（`.specify/memory/constitution.md` 與各 `specs/<名稱>/spec.md`）。
+1. 檢查新專案、舊專案的路徑，並列出舊專案的正規文件（`.specify/memory/constitution.md`、各 `specs/<名稱>/spec.md`
+   與 `plan-input.md`）。舊的 `plan.md` 不讀。
 2. 舊專案沒有 spec 或只有部分時，從文件、設定、測試與程式碼導出；每項需求附依據，疑點另列，過大時先縮小範圍。
 3. 逐項決定保留、修改、合併或捨棄，一次一題並附建議；全新的需求不納入，重建完成後以 `/sdd-grill` 處理。
+   技術內容另外決定（見[下一節](#技術內容)）。
 4. 確認摘要後，才經 `speckit-constitution` 與 `speckit-specify` 在新專案產生文件；確認前新專案的
    constitution 與 `specs/` 都不會改變。
-5. 結束時列出每份 spec 的位置與順序；下一步是 `/sdd-drive`。
+5. 結束時列出每份 spec 的位置、順序與要交給 plan 的內容；下一步是 `/sdd-drive`。
+
+## 技術內容
+
+spec 不含技術內容。舊 spec 與舊 `plan-input.md` 中的技術內容會全部列出，再問一題：全部不沿用，還是逐項決定；
+沒有技術內容時不問。
+
+- 沿用的分成限制與非限制：整個專案的限制成為 constitution 的原則，其他寫進 `specs/<name>/plan-input.md`。
+- 不沿用的只列在確認摘要，不寫進任何產生的文件。
+
+`plan-input.md` 與 spec 一起 commit，可以直接修改（不得含密碼、金鑰、權杖等機密值）：
+
+```markdown
+<!-- 說明文字 -->
+# Plan input
+
+- [constraint] 只使用標準函式庫
+- [not-a-constraint] 偏好單一執行檔
+```
+
+一行一項，以 `[constraint]` 或 `[not-a-constraint]` 開頭；縮排兩個以上空白的下一行接續該項。
+可以有空白行、`#` 標題與 `<!-- -->` 註解；其他任何一行都是問題，會讓 `/sdd-drive` 停下來。
+檔案已存在且內容不同時，sdd-rebuild 不覆蓋它，回報後停止。
+`/sdd-drive` 會自動使用這個檔案；自己執行 `/speckit-plan` 時，要把它作為輸入。
 
 ## 機密與舊專案
 
@@ -35,4 +60,5 @@
 ## 進度與接續
 
 進度存在新專案的 `.specify/sdd-rebuild/`（不入庫，完成後清除）。中斷後再次執行 `/sdd-rebuild` 會從上次的位置接續，
-已產生的 spec 不會重複產生。進度是由舊版寫入時會請你確認後清除並重新開始。
+已產生的 spec 不會重複產生。進度是由舊版寫入時會請你確認後清除並重新開始；
+因此這次更新前存下的進度無法接續，部署更新前先完成或放棄進行中的重建。

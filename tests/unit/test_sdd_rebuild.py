@@ -143,12 +143,16 @@ def test_leftovers_are_only_named(sdd_rebuild, tmp_path):
     assert not any(f["path"].startswith((".sdd-export", ".sdd-rebuild")) for f in files)
 
 
-def test_schema_1_progress_is_outdated(sdd_rebuild, pair):
+@pytest.mark.parametrize("schema", [1, 2])
+def test_older_progress_is_outdated(sdd_rebuild, pair, schema):
     old, new = pair
-    write_tree(new, {".specify/sdd-rebuild/progress.json": json.dumps({"schema": 1}),
+    write_tree(new, {".specify/sdd-rebuild/progress.json": json.dumps({"schema": schema}),
                      ".specify/sdd-rebuild/.gitignore": "# Created by sdd-rebuild. Local rebuild progress; never committed.\n*\n"})
     result = run_rebuild(sdd_rebuild, new, "check", "--old", str(old))
     assert (result.code, result.out["reason"]) == (3, "progress-outdated")
+    refused = save(sdd_rebuild, new, keep_all_progress(old, ["001-alpha"]))
+    assert (refused.code, refused.out["reason"]) == (3, "progress-outdated")
+    assert json.loads((new / ".specify/sdd-rebuild/progress.json").read_text()) == {"schema": schema}
 
 
 def test_unreadable_progress_and_mismatch(sdd_rebuild, tmp_path, pair):
@@ -191,7 +195,7 @@ def test_dependency_missing(sdd_rebuild, pair, monkeypatch):
 def test_usage_errors(sdd_rebuild, pair):
     _, new = pair
     for argv in (["bogus"], ["check", "--old"], ["check", "--bogus"], ["claim"], ["show"], ["save", "extra"],
-                 ["files", "--lines", "1-2"]):
+                 ["files", "--lines", "1-2"], ["plan-input", "extra"], ["plan-input", "--dir", "specs/001-a"]):
         result = run_rebuild(sdd_rebuild, new, *argv)
         assert (result.code, result.out["reason"]) == (1, "usage"), argv
 
@@ -304,12 +308,13 @@ def test_too_large_scope_accepts_only_documents_as_new_evidence(sdd_rebuild, tmp
 
 def derived_progress(old, evidence, status="evidenced", doubts=None):
     return {
-        "schema": 2, "tool": "sdd-rebuild", "old_project": str(old), "language": "zh-TW", "phase": "deciding",
+        "schema": 3, "tool": "sdd-rebuild", "old_project": str(old), "language": "zh-TW", "phase": "deciding",
         "stage": "items", "scope": {"derive": True, "paths": []},
         "items": [{"id": "greet", "kind": "feature", "title": "Greeting", "origin": "code", "document": None,
                    "derived": [{"text": "It prints a greeting.", "evidence": evidence, "status": status}],
                    "decision": "keep"}],
         "doubts": doubts or [],
+        "technical": [],
         "constitution": {"action": "none"},
         "target": {"principles": [], "governance": [], "features": [
             {"id": "greet", "title": "Greeting", "from": ["greet"], "changes": [], "depends_on": [],
@@ -641,9 +646,9 @@ def test_claim_mismatch_and_secret_name(sdd_rebuild, pair):
     assert result.out["reason"] == "secret"
 
 
-def full_run(module, old, new):
+def full_run(module, old, new, **overrides):
     """Confirm, generate everything the way Spec Kit would, claim and review: returns the final progress."""
-    progress = confirmed(start(module, old, new))
+    progress = confirmed(start(module, old, new, **overrides))
     assert save(module, new, progress).code == 0
     simulate_constitution(new)
     progress["generation"]["constitution"] = "reviewed"
@@ -810,6 +815,312 @@ def test_no_lineage_is_written_anywhere(sdd_rebuild, tmp_path):
     run_rebuild(sdd_rebuild, new, "focus")
     run_rebuild(sdd_rebuild, new, "clear")
     assert not (new / ".sdd-rebuild").exists() and not (new / ".sdd-export").exists()
+
+
+# ------------------------------------------------------- technical content
+
+ALL = ["001-alpha", "002-beta", "003-gamma"]
+STORED = ".specify/sdd-rebuild/progress.json"
+
+
+def tech(name="stdlib", **fields):
+    """A carried constraint of feature 001-alpha, unless fields say otherwise."""
+    return {"id": name, "item": "Use only the standard library", "constraint": True, "scope": "feature",
+            "sources": ["specs/001-alpha/spec.md"], "decision": "carry", "principle": None, "features": ["001-alpha"],
+            **fields}
+
+
+def project_tech(principle, **fields):
+    return tech(**{"scope": "project", "principle": principle, "features": [], **fields})
+
+
+def with_plan_input(tmp_path, text, folder="001-alpha"):
+    old = make_rebuild_old(tmp_path, specs=SPECS, extra={f"specs/{folder}/plan-input.md": text})
+    return old, make_rebuild_new(tmp_path)
+
+
+@pytest.mark.parametrize("entries,path", [
+    ([tech(item="two\nlines")], "technical[0].item"),
+    ([tech(item=" padded")], "technical[0].item"),
+    ([tech(item="")], "technical[0].item"),
+    ([tech(item="```code```")], "technical[0].item"),
+    ([tech(constraint="yes")], "technical[0].constraint"),
+    ([tech(scope="everything")], "technical[0].scope"),
+    ([tech(constraint=False, scope=None, features=[])], "technical[0].scope"),
+    ([project_tech("principles", constraint=False)], "technical[0].scope"),
+    ([tech(sources=[])], "technical[0].sources"),
+    ([tech(sources=["specs/001-alpha/spec.md"] * 2)], "technical[0].sources[1]"),
+    ([tech(sources=[".specify/memory/constitution.md"])], "technical[0].sources[0]"),
+    ([tech(sources=["README.md"])], "technical[0].sources[0]"),
+    ([tech(decision="keep")], "technical[0].decision"),
+    ([tech(principle="principles")], "technical[0].principle"),
+    ([project_tech("nope")], "technical[0].principle"),
+    ([project_tech(None, features=["001-alpha"])], "technical[0].features"),
+    ([tech(features=["nope"])], "technical[0].features[0]"),
+    ([tech(features=["001-alpha", "001-alpha"])], "technical[0].features[1]"),
+    ([tech(), tech(item="Something else")], "technical[1].id"),
+    ([tech(), tech("again", features=["002-beta", "001-alpha"])], "technical[1].item"),
+    ([{k: v for k, v in tech().items() if k != "sources"}], "technical[0].sources"),
+    ([{**tech(), "extra": 1}], "technical[0].extra"),
+])
+def test_save_validates_technical_content(sdd_rebuild, pair, entries, path):
+    old, new = pair
+    result = save(sdd_rebuild, new, keep_all_progress(old, ALL, technical=entries))
+    assert (result.code, result.out["reason"], result.out["path"]) == (1, "invalid", path)
+    assert "standard library" not in result.out["error"]
+    assert not (new / ".specify/sdd-rebuild").exists()
+
+
+def test_the_same_text_may_differ_in_label_or_feature(sdd_rebuild, pair):
+    old, new = pair
+    entries = [tech(), tech("soft", constraint=False), tech("beta", features=["002-beta"])]
+    assert save(sdd_rebuild, new, confirmed(keep_all_progress(old, ALL, technical=entries))).code == 0
+
+
+def test_a_secret_in_technical_content_is_refused(sdd_rebuild, pair):
+    old, new = pair
+    value = "abc123" + "xyz"
+    result = save(sdd_rebuild, new, keep_all_progress(old, ALL, technical=[tech(item="tok" + "en = " + value)]))
+    assert (result.out["reason"], result.out["path"]) == ("secret", "technical[0].item")
+    assert value not in result.raw.decode() + result.err
+
+
+@pytest.mark.parametrize("entry,path", [
+    (tech(decision=None), "technical[0].decision"),
+    (tech(decision=None, scope=None, features=[]), "technical[0].decision"),
+    (tech(scope=None, features=[]), "technical[0].scope"),
+    (tech(features=[]), "technical[0].features"),
+    (tech(decision="drop"), "technical[0]"),
+])
+def test_undecided_technical_content_can_be_saved_but_not_confirmed(sdd_rebuild, pair, entry, path):
+    old, new = pair
+    progress = keep_all_progress(old, ALL, technical=[entry])
+    assert save(sdd_rebuild, new, progress).code == 0
+    preview = run_rebuild(sdd_rebuild, new, "preview")
+    assert preview.code == 1
+    assert [(e["check"], e["path"]) for e in preview.out["errors"]] == [("technical", path)]
+    assert confirm_errors(sdd_rebuild, new, progress)[1] == {"technical"}
+
+
+def test_a_project_item_needs_a_principle_and_a_changed_constitution(sdd_rebuild, tmp_path, pair):
+    old, new = pair
+    unplaced = keep_all_progress(old, ALL, technical=[project_tech(None)])
+    assert confirm_errors(sdd_rebuild, new, unplaced)[1] == {"technical"}
+    written = make_rebuild_new(tmp_path, name="written", constitution=WRITTEN_CONSTITUTION)
+    progress = keep_all_progress(old, ALL, technical=[project_tech("fresh")])
+    progress["target"]["principles"].append({"id": "fresh", "title": "Fresh", "from": [], "changes": []})
+    for action, checks in (("keep", {"constitution"}), ("none", {"constitution"}), ("create", {"constitution"})):
+        progress["constitution"]["action"] = action
+        assert confirm_errors(sdd_rebuild, written, progress)[1] == checks, action
+    progress["constitution"]["action"] = "amend"
+    assert save(sdd_rebuild, written, confirmed(progress)).code == 0
+
+
+def test_technical_content_cannot_go_to_an_existing_spec(sdd_rebuild, tmp_path):
+    old = make_rebuild_old(tmp_path, specs=SPECS)
+    new = make_rebuild_new(tmp_path, specs={"010-existing": "# e\n"})
+    progress = keep_all_progress(old, ALL, technical=[tech(features=["001-alpha", "002-beta"])])
+    progress["target"]["features"][0]["existing_spec"] = "specs/010-existing"
+    result, checks = confirm_errors(sdd_rebuild, new, progress)
+    assert checks == {"technical"} and result.out["errors"][0]["path"] == "technical[0].features[0]"
+
+
+def test_a_principle_may_come_from_carried_technical_content_only(sdd_rebuild, pair):
+    old, new = pair
+    progress = keep_all_progress(old, ALL, technical=[project_tech("fresh")])
+    progress["target"]["principles"].append({"id": "fresh", "title": "Fresh", "from": [], "changes": []})
+    for decision in (None, "drop"):
+        bad = copy.deepcopy(progress)
+        bad["technical"][0]["decision"] = decision
+        result = save(sdd_rebuild, new, bad)
+        assert (result.out["reason"], result.out["path"]) == ("invalid", "target.principles[1].from")
+    assert save(sdd_rebuild, new, progress).code == 0
+    assert save(sdd_rebuild, new, confirmed(progress)).code == 0
+
+
+def test_technical_content_merged_into_an_old_principle_changes_it(sdd_rebuild, pair):
+    old, new = pair
+    progress = keep_all_progress(old, ALL, technical=[project_tech("principles")])
+    result, checks = confirm_errors(sdd_rebuild, new, progress)
+    assert checks == {"disposition"} and result.out["errors"][0]["path"] == "items[0].decision"
+    progress["items"][0]["decision"] = "modify"
+    assert save(sdd_rebuild, new, confirmed(progress)).code == 0
+
+
+def test_preview_lists_carried_and_dropped_technical_content(sdd_rebuild, pair):
+    old, new = pair
+    entries = [tech(), tech("gone", item="Use a framework", decision="drop", scope=None, features=[]),
+               tech("soft", item="Prefer one file", constraint=False, decision="drop", scope=None, features=[])]
+    start(sdd_rebuild, old, new, technical=entries)
+    preview = run_rebuild(sdd_rebuild, new, "preview")
+    assert preview.code == 0
+    assert preview.out["summary"]["technical"] == {
+        "carried": [{"item": "Use only the standard library", "constraint": True, "scope": "feature",
+                     "principle": None, "features": ["001-alpha"]}],
+        "dropped": [{"item": "Use a framework", "sources": ["specs/001-alpha/spec.md"]},
+                    {"item": "Prefer one file", "sources": ["specs/001-alpha/spec.md"]}]}
+
+
+def test_technical_content_is_frozen_once_confirmed(sdd_rebuild, pair):
+    old, new = pair
+    progress = confirmed(keep_all_progress(old, ALL, technical=[tech()]))
+    assert save(sdd_rebuild, new, progress).code == 0
+    for entries in ([], [tech(item="Changed")], [tech(constraint=False)], [tech(), tech("more", item="More")]):
+        result = save(sdd_rebuild, new, {**progress, "technical": entries})
+        assert (result.out["reason"], result.out["path"]) == ("frozen", "technical")
+    assert save(sdd_rebuild, new, progress).code == 0
+
+
+@pytest.mark.parametrize("folder", ["001-alpha", "050-no-spec"])
+def test_an_old_plan_input_must_be_a_source(sdd_rebuild, tmp_path, folder):
+    old, new = with_plan_input(tmp_path, "# Plan input\n\n- [constraint] Use only the standard library\n", folder)
+    path = f"specs/{folder}/plan-input.md"
+    progress = keep_all_progress(old, ALL)
+    result, checks = confirm_errors(sdd_rebuild, new, progress)
+    assert checks == {"uncovered-document"} and path in result.out["errors"][0]["detail"]
+    for entry in (tech(sources=[path]), tech(sources=[path], decision="drop", features=[])):
+        covered = {**progress, "technical": [entry]}
+        assert save(sdd_rebuild, new, covered).code == 0
+        assert run_rebuild(sdd_rebuild, new, "preview").out["ok"] is True
+
+
+def test_an_old_plan_input_without_items_need_not_be_a_source(sdd_rebuild, tmp_path):
+    old, new = with_plan_input(tmp_path, "<!-- nothing\nhere -->\n\n# Plan input\n")
+    assert save(sdd_rebuild, new, confirmed(keep_all_progress(old, ALL))).code == 0
+
+
+SECRET_LINE = "tok" + "en = " + "abc123" + "xyz"
+
+
+@pytest.mark.parametrize("text", [
+    f"- [constraint] {SECRET_LINE}\n",
+    "just a line without a label\n",
+    # The withheld line ends the comment, so the item after it seems to be part of the comment.
+    f"<!-- a\n{SECRET_LINE} -->\n- [constraint] Use only the standard library\n<!-- b -->\n",
+], ids=["withheld-item", "no-label", "withheld-comment-end"])
+def test_an_old_plan_input_that_cannot_be_judged_must_be_a_source(sdd_rebuild, tmp_path, text):
+    old, new = with_plan_input(tmp_path, text)
+    progress = keep_all_progress(old, ALL)
+    result, checks = confirm_errors(sdd_rebuild, new, progress)
+    assert checks == {"uncovered-document"} and "abc123" not in result.raw.decode() + result.err
+    progress["technical"] = [tech(sources=["specs/001-alpha/plan-input.md"], decision="drop", features=[])]
+    assert save(sdd_rebuild, new, confirmed(progress)).code == 0
+    assert "abc123" not in (new / STORED).read_text(encoding="utf-8")
+
+
+def test_an_old_plan_input_is_not_the_document_of_an_item(sdd_rebuild, tmp_path):
+    old, new = with_plan_input(tmp_path, "- [constraint] Use only the standard library\n")
+    progress = keep_all_progress(old, ALL)
+    progress["items"][1]["document"] = "specs/001-alpha/plan-input.md"
+    result = save(sdd_rebuild, new, progress)
+    assert (result.out["reason"], result.out["path"]) == ("invalid", "items[1].document")
+
+
+def test_sources_are_checked_against_a_refreshed_snapshot(sdd_rebuild, tmp_path):
+    old, new = with_plan_input(tmp_path, "- [constraint] Use only the standard library\n")
+    progress = start(sdd_rebuild, old, new, technical=[tech(sources=["specs/001-alpha/plan-input.md"])])
+    (old / "specs/001-alpha/plan-input.md").unlink()
+    changes = run_rebuild(sdd_rebuild, new, "check").out["source_changed"]
+    assert changes == [{"path": "specs/001-alpha/plan-input.md", "why": "missing"}]
+    assert save(sdd_rebuild, new, progress).code == 0
+    refreshed = save(sdd_rebuild, new, progress, "--refresh-source")
+    assert (refreshed.out["reason"], refreshed.out["path"]) == ("invalid", "technical[0].sources[0]")
+
+
+ALPHA_ITEMS = [{"constraint": True, "text": "Use only the standard library"},
+               {"constraint": False, "text": "Prefer one file"}]
+
+
+def generated_with_technical(module, tmp_path):
+    """A complete run whose features alpha and beta have technical content; gamma has none."""
+    old = make_rebuild_old(tmp_path, specs=SPECS)
+    new = make_rebuild_new(tmp_path)
+    before = tree_snapshot(old)
+    entries = [tech("soft", item="Prefer one file", constraint=False), tech(features=["001-alpha", "002-beta"]),
+               tech("gone", item="Use a framework", decision="drop", scope=None, features=[])]
+    full_run(module, old, new, technical=entries)
+    return old, new, before
+
+
+def test_plan_input_writes_the_carried_items(sdd_rebuild, sdd_grill, tmp_path):
+    old, new, before = generated_with_technical(sdd_rebuild, tmp_path)
+    for command in ("verify", "focus"):
+        result = run_rebuild(sdd_rebuild, new, command)
+        assert result.out["reason"] == "mismatch-documents"
+        assert [f["check"] for f in result.out["failures"]] == ["plan-input", "plan-input"]
+    paths = ["specs/001-alpha/plan-input.md", "specs/002-beta/plan-input.md"]
+    first = run_rebuild(sdd_rebuild, new, "plan-input")
+    assert first.code == 0 and first.out == {"written": paths, "unchanged": []}
+    assert sdd_grill.read_plan_input(new / "specs/001-alpha") == (ALPHA_ITEMS, None)
+    assert not (new / "specs/003-gamma/plan-input.md").exists()
+    again = run_rebuild(sdd_rebuild, new, "plan-input")
+    assert again.code == 0 and again.out == {"written": [], "unchanged": paths}
+    verified = run_rebuild(sdd_rebuild, new, "verify")
+    assert verified.code == 0
+    assert [s["plan_input"] for s in verified.out["specs"]] == [ALPHA_ITEMS, ALPHA_ITEMS[:1], []]
+    assert run_rebuild(sdd_rebuild, new, "focus").code == 0
+    assert tree_snapshot(old) == before
+
+
+def test_plan_input_writes_nothing_when_one_file_conflicts(sdd_rebuild, tmp_path):
+    _, new, _ = generated_with_technical(sdd_rebuild, tmp_path)
+    write_tree(new, {"specs/002-beta/plan-input.md": "- [constraint] Something else\n"})
+    before = tree_snapshot(new)
+    result = run_rebuild(sdd_rebuild, new, "plan-input")
+    assert (result.code, result.out["reason"]) == (1, "plan-input-conflict")
+    assert result.out["conflicts"] == ["specs/002-beta/plan-input.md"]
+    assert tree_snapshot(new) == before
+
+
+def test_plan_input_needs_a_confirmed_summary_and_every_spec(sdd_rebuild, pair):
+    old, new = pair
+    assert run_rebuild(sdd_rebuild, new, "plan-input").out["reason"] == "no-progress"
+    progress = start(sdd_rebuild, old, new, technical=[tech()])
+    assert run_rebuild(sdd_rebuild, new, "plan-input").out["reason"] == "no-progress"
+    assert save(sdd_rebuild, new, confirmed(progress)).code == 0
+    missing = run_rebuild(sdd_rebuild, new, "plan-input")
+    assert (missing.code, missing.out["reason"]) == (1, "spec-missing")
+    write_tree(new, {".specify/sdd-rebuild/stranger.txt": "x"})
+    assert run_rebuild(sdd_rebuild, new, "plan-input").out["reason"] == "conflict"
+
+
+def test_plan_input_without_items_writes_nothing(sdd_rebuild, pair):
+    old, new = pair
+    run_through(sdd_rebuild, old, new)
+    result = run_rebuild(sdd_rebuild, new, "plan-input")
+    assert result.code == 0 and result.out == {"written": [], "unchanged": []}
+
+
+@pytest.mark.parametrize("why", ["gone", "unfilled", "baseline", "shared"])
+def test_plan_input_only_writes_to_new_filled_specs_of_their_own(sdd_rebuild, tmp_path, why):
+    _, new, _ = generated_with_technical(sdd_rebuild, tmp_path)
+    if why == "gone":
+        (new / "specs/002-beta/spec.md").unlink()
+    elif why == "unfilled":
+        write_tree(new, {"specs/002-beta/spec.md": SPEC_TEMPLATE})
+    else:
+        stored = json.loads((new / STORED).read_text(encoding="utf-8"))
+        if why == "baseline":
+            stored["baseline"]["specs"]["specs/002-beta/spec.md"] = "0" * 64
+        else:
+            stored["target"]["features"][2]["spec_dir"] = "specs/002-beta"
+        write_tree(new, {STORED: json.dumps(stored)})
+    before = tree_snapshot(new)
+    result = run_rebuild(sdd_rebuild, new, "plan-input")
+    assert (result.code, result.out["reason"]) == (1, "spec-missing")
+    assert tree_snapshot(new) == before
+
+
+def test_verify_gives_no_plan_input_to_an_existing_spec(sdd_rebuild, tmp_path):
+    old = make_rebuild_old(tmp_path, specs=SPECS)
+    new = make_rebuild_new(tmp_path, specs={"010-existing": "# e\n"})
+    write_tree(new, {"specs/010-existing/plan-input.md": "- [constraint] Its own\n"})
+    progress = keep_all_progress(old, ALL, technical=[tech(features=["002-beta"])])
+    progress["target"]["features"][0]["existing_spec"] = "specs/010-existing"
+    assert save(sdd_rebuild, new, confirmed(progress)).code == 0
+    out = run_rebuild(sdd_rebuild, new, "verify").out
+    assert [s["plan_input"] for s in out["specs"]] == [[], ALPHA_ITEMS[:1], []]
+    assert "plan-input" not in {f["check"] for f in out["failures"]}
 
 
 def test_progress_dump_is_utf8_with_lf(sdd_rebuild, pair):

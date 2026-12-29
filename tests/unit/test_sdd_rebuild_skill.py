@@ -193,7 +193,8 @@ def test_stage_7_constitution_and_stage_8_specs():
 
 def test_stage_9_finishing_order():
     nine = section(text(SKILL_MD), "## Stage 9")
-    assert nine.index("`focus`") < nine.index("`clear`") < nine.index("/sdd-drive")
+    steps = [nine.index(step) for step in ("1. `plan-input`", "2. `verify`", "3. `focus`", "4. `clear`", "/sdd-drive")]
+    assert steps == sorted(steps)
     assert "do not start" in nine and "/sdd-grill" in nine
 
 
@@ -212,7 +213,7 @@ def test_the_skill_runs_the_script_one_way():
 
 def test_every_command_of_the_script_is_named():
     body = text(SKILL_MD)
-    for command in ("check", "files", "show", "save", "preview", "claim", "verify", "focus", "clear"):
+    for command in ("check", "files", "show", "save", "preview", "claim", "plan-input", "verify", "focus", "clear"):
         assert f"`{command}`" in body, command
 
 
@@ -337,3 +338,67 @@ def test_stage_8_regenerates_an_unfilled_or_incomplete_spec_in_the_same_folder()
     contract = text(CLI_MD)
     for words in ("`unfilled`", "`incomplete`", "`spec-unfilled`"):
         assert words in contract, words
+
+
+# ------------------------- technical content (specs/014-tech-placement/contracts/skill.md)
+
+
+def test_progress_fields_of_technical_content():
+    using = section(text(SKILL_MD), "## Using the script", "## Stage 1")
+    assert "`schema` (3)" in using
+    for field in ("id", "item", "constraint", "scope", "sources", "decision", "principle", "features"):
+        assert f"`technical[].{field}`" in using, field
+    for words in ("`carry` or `drop`", "never one with an `existing_spec`", "`spec-missing`", "`plan-input-conflict`",
+                  "The check `technical`"):
+        assert words in using, words
+
+
+def test_stage_3_collects_all_technical_content_with_its_sources():
+    three = section(text(SKILL_MD), "## Stage 3", "## Stage 4")
+    for words in ("all technical content", "every old `plan-input.md`", "Merge identical", "every document that states it",
+                  "Do not read an old `plan.md`", "ordinary `principle` items", "withheld", "never the value"):
+        assert words in three, words
+
+
+def test_stage_5_asks_one_question_about_technical_content_and_none_without_it():
+    five = section(text(SKILL_MD), "## Stage 5", "## Stage 6")
+    for words in ("When `technical` is empty, do not ask", '"keep everything" does not cover it', "exactly one question",
+                  "carry none over, or decide one by one"):
+        assert words in five, words
+    assert five.index("list all technical items") < five.index("exactly one question")
+
+
+def test_stage_5_classifies_and_places_carried_items_like_sdd_grill():
+    five = section(text(SKILL_MD), "## Stage 5", "## Stage 6")
+    for words in ("never ask about its scope", "ask one question, only about that", "do not ask;", "`target.principles`",
+                  "`from` may be empty", "`amend`", "`create`", "matched to an existing spec cannot receive",
+                  "Do not discuss or recommend a technology"):
+        assert words in five, words
+
+
+def test_stage_6_presents_carried_and_dropped_technical_content():
+    six = section(text(SKILL_MD), "## Stage 6", "## Stage 7")
+    for words in ("`summary.technical`", "`carried`", "`dropped`", "whether it is a constraint", "where it goes"):
+        assert words in six, words
+
+
+def test_stage_7_includes_the_technical_content_of_a_principle():
+    seven = section(text(SKILL_MD), "## Stage 7", "## Stage 8")
+    assert "every carried technical item whose `principle` is this entry" in seven
+
+
+def test_stage_8_keeps_technical_content_out_of_the_specs():
+    body = text(SKILL_MD)
+    eight = section(body, "## Stage 8", "## Stage 9")
+    for words in ("never pass any to `speckit-specify`", "kept elsewhere", "nor list it as left for the plan",
+                  "remove any technical content from the spec"):
+        assert words in eight, words
+    assert "technical details of the old spec are not added" not in eight
+    assert "removing technical content from a spec" in section(body, "## Rules for the whole run", "## Using the script")
+
+
+def test_stage_9_keeps_conflicting_files_and_reports_what_each_plan_gets():
+    nine = section(text(SKILL_MD), "## Stage 9")
+    for words in ("`plan-input-conflict`", "`conflicts`", "Do not overwrite or delete", "the progress is kept",
+                  "`specs[].plan_input`", "whether it is a constraint", "automatically", "`/speckit-plan`", "as input"):
+        assert words in nine, words
