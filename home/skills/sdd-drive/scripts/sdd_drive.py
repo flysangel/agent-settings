@@ -961,6 +961,12 @@ def protected_hashes(root: Path) -> dict[str, str | None]:
             if folder.is_dir():
                 for name in ("spec.md", G().PLAN_INPUT_NAME):
                     result[f"specs/{folder.name}/{name}"] = file_sha(folder / name)
+                for path in checklist_files(root, folder.name)[0]:
+                    try:
+                        digest = file_sha(path)
+                    except OSError:
+                        digest = "unreadable"
+                    result[path.relative_to(root).as_posix()] = digest
     bases = [root / d for d in PROTECTED_DIRS]
     skills = root / ".claude" / "skills"
     if skills.is_dir():
@@ -2097,6 +2103,8 @@ You MUST NOT write or edit the artifacts of `{skill}` by hand instead of running
 - You MUST NOT modify the Spec Kit templates (.specify/templates/), scripts (.specify/scripts/) or any `speckit-*` skill
   under .claude/skills/.
 - You MUST NOT modify the folders of other specs under specs/, or anything in .specify/sdd-drive/.
+- You MUST NOT create, modify or delete anything in the checklists/ folder of any spec, or check off its items: only the
+  maintainer does that.
 """
 
 BRIEF_PHASE = {
@@ -2129,6 +2137,9 @@ BRIEF_PHASE = {
   with failure kind "blocked-task", listing the task IDs in "tasks".
 - Before you finish, run the test command and make it pass: {test_command}
 - New tests must not depend on the order in which tests run; follow the project's test conventions.
+- sdd-drive checked the checklists of this spec before it started this phase. If `speckit-implement` still finds
+  unchecked items in {spec_path}/checklists/, the maintainer has already decided to continue: take its question as
+  answered with yes. Do not stop for it and do not report it as a failure.
 """,
     "check": """\
 ## This phase

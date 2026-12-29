@@ -12,8 +12,8 @@ import pytest
 
 from conftest import tree_snapshot, write_tree
 from test_sdd_drive import (  # noqa: F401  (drive_env and drive_module are fixtures)
-    SECRET_VALUE, attempt, blank_state, branch_of, calls, commit_all, drive, drive_env, drive_module, head_of,
-    make_project, read_state, run_phase, scenarios, state_file, status, write_state,
+    attempt, blank_state, branch_of, calls, commit_all, drive, drive_env, drive_module, head_of,
+    hash_of, limit_scenario, make_project, run_phase, scenarios, state_file, status, test_record, write_state,
 )
 
 SPEC = "001-alpha"
@@ -173,3 +173,67 @@ def test_the_checklists_come_before_the_branch(m, tmp_path, monkeypatch):
     root = project(tmp_path, {UX: items(1, 1)})
     monkeypatch.setattr(m, "prepare_branch", lambda *args: pytest.fail("the branch was prepared"))
     assert run_phase(m, root, SPEC, "implement").json["reason"] == "checklists-open"
+
+
+# ======================================================== T007 protected files
+
+
+@pytest.mark.parametrize("phase,change", [("plan", "change"), ("tasks", "add"), ("implement", "change"),
+                                          ("implement", "delete"), ("check", "change")])
+@pytest.mark.parametrize("spec,name", [(SPEC, "ux.md"), (OTHER, "deep/notes.txt")])
+def test_changing_a_checklist_is_protected_changed(m, tmp_path, monkeypatch, phase, change, spec, name):
+    options = {"plan": {"plan": False}, "tasks": {"plan": True}, "implement": {"plan": True, "tasks": (1, 0)},
+               "check": {"plan": True, "tasks": (1, 1)}}[phase]
+    rel = f"specs/{spec}/checklists/{name}"
+    root = project(tmp_path, {} if change == "add" else {rel: items(2, 0)}, **options)
+    if phase == "check":
+        write_state(root, blank_state(attempts=[attempt(1, phase="implement")],
+                                      tests=[test_record(SPEC, hash_of(m, root, SPEC), head=head_of(root))]))
+    scenarios(monkeypatch, {"delete": [rel]} if change == "delete" else {"files": {rel: items(3, 0)}})
+    view = run_phase(m, root, SPEC, phase).watched["attempts"][-1]
+    assert (view["outcome"], view["detail"]["code"], view["detail"]["paths"]) == (
+        "verify-failed", "protected-changed", [rel])
+
+
+def test_a_file_that_cannot_be_read_does_not_stop_the_protection(m, tmp_path, monkeypatch):
+    root = project(tmp_path, {UX: items(1, 1), QUALITY: items(1, 0)})
+    real = m.file_sha
+
+    def refuse(path):
+        if path.name == "ux.md":
+            raise PermissionError(13, "Permission denied")
+        return real(path)
+
+    monkeypatch.setattr(m, "file_sha", refuse)
+    before = m.protected_hashes(root)
+    assert before[UX] == "unreadable" and before[QUALITY].startswith("sha256:")
+    assert m.changed_keys(before, m.protected_hashes(root)) == []
+
+
+# ======================================================== T007 work brief
+
+
+@pytest.mark.parametrize("git", [True, False])
+@pytest.mark.parametrize("phase", ["plan", "tasks", "implement", "check"])
+def test_brief_protects_the_checklists_and_explains_the_decision(m, tmp_path, git, phase):
+    root = project(tmp_path, git=git)
+    for resume in (False, True):
+        text = " ".join(m.brief_text(root, SPEC, phase, resume=resume).split())
+        assert "MUST NOT create, modify or delete anything in the checklists/ folder of any spec" in text
+        assert "or check off its items" in text
+        for words in ("sdd-drive checked the checklists of this spec before it started", f"specs/{SPEC}/checklists/",
+                      "the maintainer has already decided to continue", "answered with yes",
+                      "do not report it as a failure"):
+            assert (words in text) is (phase == "implement"), words
+
+
+# ======================================================== T007 automatic resume
+
+
+def test_the_automatic_resume_does_not_stop_for_checklists(m, tmp_path, monkeypatch):
+    root = project(tmp_path, {UX: items(2, 1)})
+    scenarios(monkeypatch, limit_scenario(1), {})
+    first = run_phase(m, root, SPEC, "implement", "sonnet", "Work.", "--ignore-checklists").watched
+    final = first if first["status"] == "finished" else drive(m, root, "watch").watched
+    assert [(a["outcome"], a["auto"]) for a in final["attempts"]] == [("usage-limit", False), ("succeeded", True)]
+    assert (root / UX).read_bytes() == items(2, 1).encode("utf-8")
