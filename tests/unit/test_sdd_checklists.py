@@ -38,6 +38,10 @@ def test_items_with_other_line_endings(sdd_grill, newline):
     "<!--\r\n範本 -> v1.0.0\r\n-->\r\n# C\r\n\r\n**Version**: 1.0.0 | **Ratified**: 2026-01-01\r\n",
     "<!-- 工具 1.0.0 -> 3.11.0\n版本 1.1.0 → 1.2.0 -->\n# C\n\nVersion 1.2.0\n",
     "<!-- 版本 1.1.0 → 1.2.0\n# C\n\n**Version**: 1.2.0\n",
+    "<!-- 版本 1.1.0 → 1.2.0 -->\n# C\n\n**版本**：1.2.0 | **批准日期**：2026-01-01\n\n以 Spec Kit 0.9.1 產生\n",
+    "<!-- 版本 1.1.0 → 1.2.0 -->\r\n# C\r\n\r\n**Version:** v1.2.0\r\n\r\n工具: 0.9.1 (2026-01-02)\r\n",
+    "<!-- 1.1.0 → 1.2.0 -->\n# C\n\n**バージョン**: 1.2.0 | **批准**: 2026-01-01 | **改訂**: 2026-02-01\n\nTool 0.9.1\n",
+    "<!-- 1.1.0 → 1.2.0 -->\n# C\n\n| バージョン | 1.2.0 |\n\nTool 0.9.1\n",
 ])
 def test_a_sync_report_is_found(sdd_grill, text):
     assert sdd_grill.has_sync_report(text) is True
@@ -52,6 +56,7 @@ def test_a_sync_report_is_found(sdd_grill, text):
     "# C\n\n<!-- 1.1.0 → 1.2.0 -->\n",
     "<!-- 執行環境 python -> 3.11.0 -->\n# C\n\n**Version**: 1.2.0 | **Ratified**: 2026-01-01\n",
     "<!-- Python 3.10.0 → 3.11.0 -->\r\n# C\r\n\r\n- Python 3.11.0\r\n\r\n**Version**: 1.2.0\r\n",
+    "<!-- python -> 3.11.0 -->\n# C\n\n**版本**：1.2.0 | **批准日期**：2026-01-01\n\n以 Python 3.11.0 產生\n",
     "# C\n\nThe Sync Impact Report is removed before a commit; 1.1.0 → 1.2.0.\n",
 ])
 def test_other_text_is_no_sync_report(sdd_grill, text):

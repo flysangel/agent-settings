@@ -375,6 +375,10 @@ SYNC_REPORT_TITLE = re.compile(r"sync impact report", re.IGNORECASE)
 # The version change every report has ("1.1.0 → 1.2.0"); it is still there when the title was translated.
 VERSION_CHANGE = re.compile(r"(?:→|->)\s*v?(\d+\.\d+\.\d+)", re.IGNORECASE)
 VERSION_NUMBER = re.compile(r"\d+\.\d+\.\d+")
+# The version line of a constitution: labelled "Version" (or that in Chinese), or, in any language, with the dates of
+# the ratification and the last amendment.
+VERSION_LABEL = re.compile(r"[\s>*_+-]*(?:version|\u7248\u672c)[\s*_]*[:\uff1a]", re.IGNORECASE)
+ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
 def checklist_items(text: str) -> list[tuple[bool, str]]:
@@ -384,18 +388,19 @@ def checklist_items(text: str) -> list[tuple[bool, str]]:
 
 
 def constitution_versions(text: str) -> list[str]:
-    """The versions on the last line outside comments that has any: the version line, whatever its language."""
-    for line in reversed(LINE_BREAK.split(HTML_COMMENT.sub("", text))):
-        if found := VERSION_NUMBER.findall(line):
-            return found
-    return []
+    """The version on the version line of a constitution, or every version outside comments when no line is one."""
+    found = [(line, versions) for line in LINE_BREAK.split(HTML_COMMENT.sub("", text))
+             if (versions := VERSION_NUMBER.findall(line))]
+    own = [versions[0] for line, versions in found if VERSION_LABEL.match(line) or len(ISO_DATE.findall(line)) > 1]
+    return own or [version for _, versions in found for version in versions]
 
 
 def has_sync_report(text: str) -> bool:
     """A constitution still holds the Sync Impact Report that speckit-constitution puts in a comment.
 
     Without its title, a comment at the top is the report when it changes the version to the one of the constitution
-    (speckit-constitution makes both match), or to any version when the constitution states none.
+    (speckit-constitution makes both match). When that one cannot be told, any version in the text will do, and any
+    version at all when the text has none: showing a comment once too often is better than committing a report.
     """
     if any(SYNC_REPORT_TITLE.search(body) for body in HTML_COMMENT.findall(text)):
         return True

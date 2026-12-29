@@ -73,7 +73,7 @@
 - **Decision**: 每次 `speckit-constitution` 結束後，skill 先在訊息中完整呈現報告，再從檔案移除那段註解；最後回報再列一次重點。
   `verify` 在 `create` 或 `amend` 且 constitution 已寫入時檢查是否還留著，check 名稱為 `sync-report`。
   判斷條件：HTML 註解含有 `Sync Impact Report`（不分大小寫），或檔案開頭的註解含有「→」或「->」接版本號，且與 constitution 的版本相同
-  （沒有版本號可比對時不要求相同）。
+  （認不出版本行時，與內文任一版本號相同即可；沒有版本號時不要求相同）。
 - **Rationale**: 移除前先呈現，即使之後中斷也不會遺失。報告可能被翻譯成文件的語言，所以另以必有的版本變更行判斷；
   `speckit-constitution` 規定版本行與報告一致，因此比對版本可排除「python -> 3.11.0」這類說明。
   一般的檔案開頭註解不會被誤判。移除由 skill 編輯即可，因為 Spec Kit 本來就預期 commit 前移除。
