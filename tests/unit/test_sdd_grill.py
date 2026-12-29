@@ -1034,6 +1034,46 @@ def test_verify_constitution_amend(sdd_grill, grill_project):
     assert run_grill(sdd_grill, root, "verify").out["ok"] is True
 
 
+SYNC_REPORT = "<!--\nSync Impact Report\nVersion change: 1.0.0 → 1.1.0\n-->\n\n"
+
+
+@pytest.mark.parametrize("action", ["create", "amend"])
+def test_verify_finds_a_sync_report_until_it_is_removed(sdd_grill, grill_project, action):
+    root = grill_project(constitution=WRITTEN_CONSTITUTION if action == "amend" else CONSTITUTION_TEMPLATE)
+    changed = WRITTEN_CONSTITUTION + "- Amended.\n"
+    generated(sdd_grill, root, [feature("a")], {"a": "specs/001-a"}, action=action, constitution=SYNC_REPORT + changed)
+    pointer = b'{"feature_directory": "specs/009-other"}'
+    write_tree(root, {".specify/feature.json": pointer})
+
+    result = run_grill(sdd_grill, root, "verify")
+
+    assert result.code == 1 and failures(result) == ["sync-report"]
+    detail = result.out["failures"][0]["detail"]
+    assert ".specify/memory/constitution.md" in detail and "1.1.0" not in detail
+    focus = run_grill(sdd_grill, root, "focus")
+    assert focus.code == 1 and failures(focus) == ["sync-report"]
+    assert (root / ".specify/feature.json").read_bytes() == pointer
+
+    write_tree(root, {".specify/memory/constitution.md": changed})
+    assert run_grill(sdd_grill, root, "verify").out["ok"] is True
+
+
+def test_verify_does_not_look_for_a_sync_report_in_a_kept_constitution(sdd_grill, grill_project):
+    root = grill_project(constitution=SYNC_REPORT + WRITTEN_CONSTITUTION)
+    generated(sdd_grill, root, [feature("a")], {"a": "specs/001-a"}, action="keep")
+
+    assert run_grill(sdd_grill, root, "verify").out["ok"] is True
+
+
+@pytest.mark.parametrize("action, content", [
+    ("create", SYNC_REPORT + CONSTITUTION_TEMPLATE), ("amend", SYNC_REPORT + WRITTEN_CONSTITUTION)])
+def test_verify_reports_only_that_the_constitution_was_not_written(sdd_grill, grill_project, action, content):
+    root = grill_project(constitution=content)
+    generated(sdd_grill, root, [feature("a")], {"a": "specs/001-a"}, action=action)
+
+    assert failures(run_grill(sdd_grill, root, "verify")) == ["constitution-not-written"]
+
+
 def test_verify_spec_dir_without_spec_md(sdd_grill, grill_project):
     root = grill_project(constitution=WRITTEN_CONSTITUTION)
     generated(sdd_grill, root, [feature("a")], {"a": "specs/001-a"}, action="keep")

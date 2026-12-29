@@ -1023,6 +1023,9 @@ def verify_generated(root: Path, progress: dict) -> dict:
         fail("constitution-not-written", f"{CONSTITUTION_PATH} is still missing or an unfilled template")
     if action == "amend" and (constitution_now is None or constitution_now == baseline["constitution"]):
         fail("constitution-not-written", f"{CONSTITUTION_PATH} was to be amended, but it has not changed")
+    written = action in ("create", "amend") and not any(f["check"] == "constitution-not-written" for f in failures)
+    if written and has_sync_report((root / CONSTITUTION_PATH).read_bytes().decode("utf-8", "replace")):
+        fail("sync-report", f"{CONSTITUTION_PATH} still holds the sync report; show it, then remove that comment")
 
     for entry in features:
         spec_dir = entry["spec_dir"]
