@@ -45,8 +45,8 @@
 
 - `current`：檔案目前的項目。
 - `unapplied` = `current` 中雜湊不在 `applied` 與 `kept` 的項目；只對已有 plan 且不在等待接續 plan 階段（research.md R10）的 spec 計算。
-- 沒有該 spec 的紀錄：兩組都視為空的。例外：紀錄檔不存在且該 spec 屬於 `state.baseline` 時，視為全部已套用；
-  基準之後又開始過 plan 的 spec 不適用這個例外（research.md R14）。
+- 沒有該 spec 的紀錄：兩組都視為空的。例外：`state.json` 與紀錄檔都還不存在，且該 spec 屬於當下計算的基準時，視為全部已套用。
+  `state.json` 已存在而紀錄檔不存在時沒有例外（research.md R8）。
 
 **狀態轉換**
 
@@ -57,7 +57,8 @@
 | 維護者修改或新增項目 | `unapplied` 不為空，`next.action` 為 `plan-input` |
 | `keep-plan` | `unapplied` 併入 `kept` |
 | 維護者刪除 plan.md 與 tasks.md | 不再計算 `unapplied`，下一步是 plan |
-| 第一次寫入這個檔案 | 同時記下基準 spec 的現有項目為 `applied` |
+| 第一次寫入 `state.json`（基準固定） | 紀錄檔不存在且基準 spec 有項目時，先寫入紀錄檔，記下這些項目為 `applied`；都沒有項目時不建立。這次開始 plan 的 spec 除外（research.md R14） |
+| `state.json` 還不存在時執行 `keep-plan` 而寫入紀錄檔 | 同時記下基準 spec 的現有項目為 `applied` |
 | `clear` | 可讀取時保留，無法讀取時移除 |
 
 ## 4. 重建的技術內容（sdd-rebuild 進度的 `technical[]`）

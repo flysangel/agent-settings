@@ -306,21 +306,75 @@ def test_a_plan_that_fails_a_later_check_still_records_what_it_got(m, tmp_path, 
     assert recorded(root)[SPEC]["applied"] == hashes(m, ITEMS)
 
 
-def test_the_first_record_notes_the_items_of_the_baseline(m, tmp_path, monkeypatch):
+NEW = {"constraint": True, "text": "New"}
+
+
+def baseline_project(tmp_path: Path, text: str | None) -> Path:
+    """SPEC was finished before sdd-drive was first used; OTHER has no plan yet."""
     root = make_project(tmp_path, specs={SPEC: {"plan": True, "tasks": (1, 1)}, OTHER: {}})
-    write_input(root)
+    if text is not None:
+        write_input(root, text)
+        commit_all(root)
+    return root
+
+
+def test_the_first_write_of_the_records_notes_the_items_of_the_baseline(m, tmp_path, monkeypatch):
+    root = baseline_project(tmp_path, INPUT)
     write_input(root, "- [constraint] Beta\n", OTHER)
     commit_all(root)
-    write_state(root, blank_state(baseline=[SPEC],
-                                  tests=[test_record(SPEC, hash_of(m, root, SPEC), head=head_of(root))]))
-    assert status(m, root)["plan_inputs"] == []  # no record yet: the baseline counts as applied
+    assert status(m, root)["plan_inputs"] == []  # no records yet: the baseline counts as applied
+    assert not state_file(root).exists() and not inputs_file(root).exists()
+    assert drive(m, root, "test", "--spec", SPEC).json["passed"]
+    noted = {"applied": hashes(m, ITEMS), "kept": []}
+    assert json.loads(state_file(root).read_text(encoding="utf-8"))["baseline"] == [SPEC]
+    assert recorded(root) == {SPEC: noted}
     scenarios(monkeypatch, {"test_command": PASS_CMD})
     run_phase(m, root, OTHER, "plan")
     beta = [{"constraint": True, "text": "Beta"}]
+    assert recorded(root) == {SPEC: noted, OTHER: {"applied": hashes(m, beta), "kept": []}}
+
+
+@pytest.mark.parametrize("before, after", [
+    (None, "- [constraint] New\n"),
+    (INPUT, INPUT.replace("只使用標準函式庫", "New")),
+])
+def test_a_baseline_spec_stops_when_its_items_change_after_the_first_write(m, tmp_path, before, after):
+    root = baseline_project(tmp_path, before)
+    assert drive(m, root, "test", "--spec", SPEC).json["passed"]
+    assert inputs_file(root).exists() is (before is not None)
+    data = status(m, root)
+    assert (data["plan_inputs"], data["next"]["action"], data["next"]["spec"]) == ([], "run", OTHER)
+    write_input(root, after)
+    commit_all(root)
+    data = status(m, root)
+    assert data["plan_inputs"] == [entry(unapplied=[NEW])]
+    assert (data["next"]["action"], data["next"]["spec"]) == ("plan-input", SPEC)
+    assert run_phase(m, root, OTHER, "plan").json["reason"] == "not-next"
+    assert drive(m, root, "keep-plan", "--spec", SPEC).json["kept"] == [NEW]
+    assert status(m, root)["plan_inputs"] == []
+
+
+def test_a_new_plan_does_not_hide_items_added_to_a_baseline_spec(m, tmp_path, monkeypatch):
+    root = baseline_project(tmp_path, None)
+    write_input(root, "- [constraint] Beta\n", OTHER)
+    commit_all(root)
+    assert drive(m, root, "test", "--spec", SPEC).json["passed"]
+    # The items arrive while the plan of the other spec runs, which then writes the first plan-inputs.json.
+    scenarios(monkeypatch, {"test_command": PASS_CMD, "files": {f"specs/{SPEC}/plan-input.md": "- [constraint] New\n"}})
+    run_phase(m, root, OTHER, "plan")
+    assert list(recorded(root)) == [OTHER]
+    assert status(m, root)["plan_inputs"] == [entry(unapplied=[NEW])]
+
+
+def test_keep_plan_before_the_first_write_notes_the_baseline_too(m, tmp_path):
+    root = make_project(tmp_path, specs={SPEC: {"plan": True, "tasks": (1, 1)}, OTHER: {"plan": True}})
+    for spec in (SPEC, OTHER):
+        write_input(root, spec=spec)
+    commit_all(root)
+    assert drive(m, root, "keep-plan", "--spec", OTHER).json["kept"] == ITEMS
     assert recorded(root) == {SPEC: {"applied": hashes(m, ITEMS), "kept": []},
-                              OTHER: {"applied": hashes(m, beta), "kept": []}}
-    write_input(root, INPUT + "- [constraint] New\n")
-    assert status(m, root)["plan_inputs"] == [entry(unapplied=[{"constraint": True, "text": "New"}])]
+                              OTHER: {"applied": [], "kept": hashes(m, ITEMS)}}
+    assert status(m, root)["plan_inputs"] == []
 
 
 def test_a_new_plan_replaces_what_an_earlier_one_got(m, tmp_path, monkeypatch):

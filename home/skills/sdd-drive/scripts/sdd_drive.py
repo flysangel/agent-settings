@@ -775,9 +775,12 @@ def current_state(root: Path) -> dict:
 
 
 def save_state(root: Path, state: dict) -> None:
-    """Write the records (same-folder temporary file, then replace); the first write freezes the baseline."""
+    """Write the records (same-folder temporary file, then replace); the first write freezes the baseline, and with it
+    the plan input the baseline specs hold."""
     ensure_own_dir(root)
     validate_state(json.loads(dumps(state)))
+    if not state_path(root).exists():
+        record_baseline(root, state)  # first: state.json without plan-inputs.json means there was nothing to note
     atomic_write(state_path(root), dumps(state))
 
 
@@ -1112,6 +1115,7 @@ class Context:
         self.state = state
         self.git = is_git(root)
         self.head = head(root) if self.git else None
+        self.frozen = state_path(root).exists()  # before plan-inputs.json is read: the first write makes that one first
         self.applied = read_plan_inputs(root)
         self._inputs: dict[str, tuple[list[dict], dict | None]] = {}
 
@@ -1137,7 +1141,7 @@ class Context:
         items, _ = self.plan_input(spec)
         if not items or not plan_generated(self.root, spec) or self.plan_open(spec):
             return []
-        if self.applied is None and spec in untouched_baseline(self.state):
+        if self.applied is None and not self.frozen and spec in self.state["baseline"]:
             return []
         record = (self.applied or {"specs": {}})["specs"].get(spec, {"applied": [], "kept": []})
         return [i for i in items if G().plan_item_hash(i) not in record["applied"] + record["kept"]]
@@ -1856,7 +1860,8 @@ def plan_input_report(root: Path, attempt: dict) -> list[dict] | None:
 
 # Which items each plan got, and which ones the maintainer decided to leave out, are kept in plan-inputs.json as hashes
 # (spec 014, data-model.md 3). It is separate from state.json, whose fields are checked strictly, and only the holder of
-# the lock writes it. While the file does not exist, the specs of the baseline count as applied.
+# the lock writes it. What the baseline specs hold counts as applied until state.json is first written; that write notes
+# it here, so later changes are found. Without such items the file is not made.
 
 
 def plan_inputs_path(root: Path) -> Path:
@@ -1911,20 +1916,33 @@ def untouched_baseline(state: dict) -> list[str]:
     return [spec for spec in state["baseline"] if spec not in planned]
 
 
+def empty_plan_inputs() -> dict:
+    return {"tool": "sdd-drive", "schema": 1, "specs": {}}
+
+
 def new_plan_inputs(root: Path, state: dict) -> dict:
-    """The first record: what the baseline specs hold now counts as applied."""
-    specs = {}
+    """The first record while the baseline is not frozen yet: what its specs hold now counts as applied."""
+    data = empty_plan_inputs()
     for spec in untouched_baseline(state):
         items = plan_items(root, spec)
         if items:
-            specs[spec] = {"applied": [G().plan_item_hash(i) for i in items], "kept": []}
-    return {"tool": "sdd-drive", "schema": 1, "specs": specs}
+            data["specs"][spec] = {"applied": [G().plan_item_hash(i) for i in items], "kept": []}
+    return data
 
 
 def save_plan_inputs(root: Path, data: dict) -> None:
     ensure_own_dir(root)
     validate_plan_inputs(json.loads(dumps(data)))
     atomic_write(plan_inputs_path(root), dumps(data))
+
+
+def record_baseline(root: Path, state: dict) -> None:
+    """Before the first write of state.json: note what the baseline specs hold, when they hold anything."""
+    if os.path.lexists(plan_inputs_path(root)):
+        return
+    data = new_plan_inputs(root, state)
+    if data["specs"]:
+        save_plan_inputs(root, data)
 
 
 def forget_plan(root: Path, spec: str) -> None:
@@ -1946,7 +1964,7 @@ def record_applied(root: Path, spec: str, items: list[dict]) -> None:
     if not items:
         return  # forget_plan already removed what an earlier plan got
     if data is None:
-        data = new_plan_inputs(root, load_state(root))
+        data = empty_plan_inputs()  # state.json exists, so the baseline had nothing to note
     data["specs"][spec] = {"applied": [G().plan_item_hash(i) for i in items], "kept": []}
     save_plan_inputs(root, data)
 
@@ -1971,7 +1989,9 @@ def command_keep_plan(io: Io, options: dict) -> int:
             raise fail("plan-input-invalid", spec, problem=problem)
         items = ctx.unapplied(spec)
         if items:
-            data = ctx.applied if ctx.applied is not None else new_plan_inputs(root, state)
+            data = ctx.applied
+            if data is None:
+                data = empty_plan_inputs() if ctx.frozen else new_plan_inputs(root, state)
             record = data["specs"].setdefault(spec, {"applied": [], "kept": []})
             record["kept"] += [G().plan_item_hash(i) for i in items]
             save_plan_inputs(root, data)
