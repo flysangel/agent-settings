@@ -12,6 +12,7 @@ import json
 import pytest
 
 from conftest import (
+    REPO_ROOT,
     OLD_CONSTITUTION,
     OLD_SPEC,
     WRITTEN_CONSTITUTION,
@@ -887,6 +888,49 @@ def test_an_unfilled_spec_is_not_generated_and_continues_in_the_same_folder(sdd_
     write_tree(new, {f"{folder}/spec.md": SPECS["001-alpha"] + "- FR-002: It MUST reject `[FEATURE NAME]`.\n"})
     assert run_rebuild(sdd_rebuild, new, "check").out["next"]["step"] == "claim"
     assert run_rebuild(sdd_rebuild, new, "claim", "001-alpha").out["spec_dir"] == folder
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+@pytest.mark.parametrize("bom", ["", "\ufeff"])
+@pytest.mark.parametrize("content, unfilled", [
+    ("# Feature Specification: [FEATURE NAME]\n\n## Requirements\n", True),
+    ("\n# 功能規格：[FEATURE NAME]\n", True),
+    ("# [FEATURE NAME]\n", True),
+    ("# Feature Specification: Reject [FEATURE NAME]\n\n- **FR-001**: It MUST work.\n", False),
+    ("# Feature Specification: Alpha\n\n### Story 1: [FEATURE NAME]\n", False),
+    ("# Feature Specification: Alpha\n\n```markdown\n# Feature Specification: [FEATURE NAME]\n```\n", False),
+    ("```markdown\n# Feature Specification: [FEATURE NAME]\n```\n\n# Feature Specification: Alpha\n", False),
+    ("~~~~\n```\n# [FEATURE NAME]\n~~~~\n# Feature Specification: Alpha\n", False),
+], ids=["template", "translated", "bare", "in-title", "in-heading", "in-code", "code-first", "nested-fence"])
+def test_only_the_title_of_the_template_makes_a_spec_unfilled(sdd_rebuild, tmp_path, content, unfilled, bom, newline):
+    write_tree(tmp_path, {"specs/001-a/spec.md": bom + content.replace("\n", newline)})
+    assert sdd_rebuild.spec_unfilled(tmp_path, "specs/001-a") is unfilled
+
+
+def test_the_template_of_spec_kit_is_unfilled(sdd_rebuild, tmp_path):
+    template = REPO_ROOT / ".specify" / "templates" / "spec-template.md"
+    write_tree(tmp_path, {"specs/001-a/spec.md": template.read_text(encoding="utf-8")})
+    assert sdd_rebuild.spec_unfilled(tmp_path, "specs/001-a") is True
+
+
+def test_an_unfilled_folder_of_an_earlier_feature_is_not_offered_to_the_next(sdd_rebuild, pair):
+    old, new = pair
+    progress = confirmed(start(sdd_rebuild, old, new))
+    save(sdd_rebuild, new, progress)
+    simulate_constitution(new)
+    progress["generation"]["constitution"] = "reviewed"
+    save(sdd_rebuild, new, progress)
+    left = simulate_specify(new, "alpha", SPEC_TEMPLATE)
+    alpha = simulate_specify(new, "alpha")
+    assert run_rebuild(sdd_rebuild, new, "claim", "001-alpha").out["spec_dir"] == alpha
+    progress["target"]["features"][0].update(spec_dir=alpha, reviewed=True)
+    assert save(sdd_rebuild, new, progress).code == 0
+    step = run_rebuild(sdd_rebuild, new, "check").out["next"]
+    assert step == {"step": "specify", "feature": "002-beta", "candidates": [], "unfilled": []}
+    # a folder numbered after the recorded one may be this feature's own
+    beta = simulate_specify(new, "beta", SPEC_TEMPLATE)
+    assert run_rebuild(sdd_rebuild, new, "check").out["next"]["unfilled"] == [beta]
+    assert run_rebuild(sdd_rebuild, new, "claim", "002-beta").out["incomplete"] == [left, beta]
 
 
 @UNFILLED

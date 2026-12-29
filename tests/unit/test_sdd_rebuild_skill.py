@@ -335,9 +335,22 @@ def test_stage_8_regenerates_an_unfilled_or_incomplete_spec_in_the_same_folder()
         assert words in eight, words
     using = section(body, "## Using the script", "## Stage 1")
     assert "`next.unfilled`" in using and "Stage 8" in using
+    for words in ("even when it is the only one", "leave that folder as it is", "without `SPECIFY_FEATURE_DIRECTORY`"):
+        assert words in eight, words
+    assert "belongs to this feature" in using
     contract = text(CLI_MD)
     for words in ("`unfilled`", "`incomplete`", "`spec-unfilled`"):
         assert words in contract, words
+
+
+def test_a_reviewed_spec_that_became_unfilled_is_regenerated():
+    body = text(SKILL_MD)
+    using = section(body, "## Using the script", "## Stage 1")
+    assert "The check `spec-unfilled`" in using and "see Stage 8" in using
+    eight = section(body, "## Stage 8", "## Stage 9")
+    for words in ("already `reviewed`", "compare it before anything else", "is never regenerated"):
+        assert words in eight, words
+    assert "`spec-unfilled`" in section(body, "## Stage 9")
 
 
 # ------------------------- technical content (specs/014-tech-placement/contracts/skill.md)

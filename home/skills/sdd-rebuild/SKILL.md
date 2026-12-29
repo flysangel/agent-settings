@@ -112,11 +112,14 @@ Handle these `reason`s instead of stopping; any other one falls under rule 11.
   `save` it as `scope: {derive: true, paths: [...]}` and repeat the `show`; `files --scope` alone changes nothing for
   `show` or for the `evidence` check of `save`, which use only the saved `scope`.
 - `claim` `not-next`: run `check` and follow `next`. `none`: no finished spec was found, so run `check`; when
-  `next.unfilled` names a folder, continue in it as Stage 8 says, otherwise run `speckit-specify` again.
+  `next.unfilled` names a folder that belongs to this feature, continue in it as Stage 8 says, otherwise run
+  `speckit-specify` again.
   `ambiguous`: ask which candidate is the one just created, then `claim --dir`. `mismatch` and `secret`: report and stop.
 - `plan-input` `spec-missing`: a feature with technical content has no generated spec; run `check` and follow `next`,
-  or report and stop when `next` names no spec to generate. `plan-input-conflict`: see Stage 9.
-- `verify` or `focus` `mismatch-documents`: report the `failures` and stop, unless `sync-report` is the only check. The
+  or, when `next` names no spec to generate, look at the recorded `spec.md`: if it is blank or still the template, see
+  Stage 8, otherwise report and stop. `plan-input-conflict`: see Stage 9.
+- `verify` or `focus` `mismatch-documents`: report the `failures` and stop, unless `sync-report` or `spec-unfilled` is
+  the only check. The check `spec-unfilled` means a recorded `spec.md` is blank or still the template; see Stage 8. The
   check `sync-report` means the constitution still holds the Sync Impact Report; see Stage 9. The check `plan-input`
   means a spec's `plan-input.md` is missing, cannot be read, or differs from the summary; see Stage 9.
 
@@ -291,12 +294,20 @@ not exist, do not create it; say so in the final report.
 `spec.md` that is blank or still the template. That is not a generated spec: `next` stays `specify` and
 `next.unfilled` lists the folder (`claim` lists it in `incomplete`). Regenerate it in the same folder: call
 `speckit-specify` again with the whole confirmed content and `SPECIFY_FEATURE_DIRECTORY=specs/<name>` naming that
-folder, then `claim`. Never fill it in by hand and never let a second folder be created for the same feature. When
-`next.unfilled` has more than one folder, ask the maintainer which one belongs to this feature.
+folder, then `claim`. Never fill it in by hand and never let a second folder be created for the same feature.
+
+First make sure that the folder belongs to this feature, even when it is the only one: an earlier feature may have left
+it behind. Unless you saw `speckit-specify` create it for this feature in this conversation, ask the maintainer, naming
+the feature and every folder in `next.unfilled`, with "none of them" as a choice. When a folder does not belong to this
+feature, leave that folder as it is; when none does, call `speckit-specify` without `SPECIFY_FEATURE_DIRECTORY`.
 
 Do the same when the comparison finds that confirmed content is missing, or that a claimed `spec.md` is blank or still
 the template: regenerate with `SPECIFY_FEATURE_DIRECTORY` set to the recorded `spec_dir`, do not `claim` it again, and
 compare again. Do not save `reviewed` until nothing is missing.
+
+When a spec that is already `reviewed` is blank or still the template (`spec-unfilled`), report it and regenerate
+it in the same way. `reviewed` cannot be set back, so `next` does not remind you: compare it before anything else, and
+only then go on with Stage 9. A feature with an `existing_spec` is never regenerated: report it and stop.
 
 ## Stage 9 — Finish
 
@@ -314,8 +325,9 @@ do not run the later commands, and stop; the progress is kept. Ask the maintaine
 and run `/sdd-rebuild` again, which writes the confirmed content. Do the same when `verify` reports the check
 `plan-input` for a file that differs or cannot be read; if the file is only missing, running `/sdd-rebuild` again
 writes it. When `verify` reports only the check `sync-report`, show the report in full, remove that comment as in
-Stage 7 and run `verify` again; this is not a failure the maintainer has to handle. On any other `mismatch-documents`
-report the failures and stop.
+Stage 7 and run `verify` again; this is not a failure the maintainer has to handle. When it reports only the check
+`spec-unfilled`, regenerate that spec as Stage 8 says, then start again from the first command. On any other
+`mismatch-documents` report the failures and stop.
 
 Then report the location and order of every spec, the main points of each Sync Impact Report (version change, and
 principles and sections added, changed or removed), any new requirements left for `/sdd-grill`, and, when there is no
