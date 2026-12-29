@@ -31,6 +31,7 @@ uv run sdd_rebuild.py clear
 `next.step`：`start`、`decide`、`constitution`、`review-constitution`、`specify`、`claim`、`review`、`focus`、`clear`；
 針對功能的步驟附 `feature`，`claim` 附 `candidates`。`specify` 與 `claim` 另附 `unfilled`：`spec.md` 是空白或未填寫範本的新資料夾
 （`speckit-specify` 中途中斷所留下）。它們不算已產生，不會列入 `candidates`，也不會使 `next` 成為 `claim`。
+編號不在這次已記錄的 spec 之後的資料夾是先前的功能留下的，不列入 `unfilled`；列入的仍須先確認屬於目前的功能。
 
 | reason | 離開碼 | 情況 |
 |---|---|---|

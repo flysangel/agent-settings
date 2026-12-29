@@ -599,6 +599,13 @@ def test_checklists_are_protected_and_in_the_final_report():
     assert "unfinished checklists" in body and "chose to continue with unchecked items" in body
 
 
+def test_continuing_anyway_warns_not_to_change_the_checklists_meanwhile():
+    line = row("Stage 1", "next.checklists")
+    assert "not to change any checklist until the implementation ends" in line and "counts as a failure" in line
+    readme = " ".join(README_MD.read_text(encoding="utf-8").split())
+    assert "實作結束前不要修改 checklist" in readme
+
+
 def test_command_list_names_the_checklist_flag():
     assert "[--ignore-checklists]" in text().split("## General rules")[0]
 

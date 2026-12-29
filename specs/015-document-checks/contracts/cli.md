@@ -42,7 +42,7 @@
 
 - 新的旗標 `--ignore-checklists`。
 - 階段為 `implement`、有未完成的 checklist 且沒有旗標：結束碼 1，`reason: checklists-open`，輸出 `spec` 與 `checklists`。
-  不建立嘗試紀錄、不切換分支、不寫入任何檔案。
+  不建立嘗試紀錄、不切換分支，也不改動專案的檔案；第一次執行時仍會建立不入庫的 `.specify/sdd-drive/`（`.gitignore` 與 `lock`）。
 - 檢查順序：既有的 `running`、`pending-finalize`、`not-next`、`dirty` 之後，切換分支之前。
 - 沒有未完成的 checklist 或不是 implement 階段時，旗標沒有作用。
 

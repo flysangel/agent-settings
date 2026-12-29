@@ -1289,17 +1289,44 @@ def generated(progress: dict) -> list[dict]:
     return [f for f in progress["target"]["features"] if f["existing_spec"] is None]
 
 
+FENCE_LINE = re.compile(r" {0,3}(`{3,}(?!.*`)|~{3,})(.*)")
+CLOSED_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+TITLE_SEPARATOR = re.compile(r"[:\uff1a]|\s[-\u2013\u2014]+\s")
+
+
+def titles(text: str) -> list[str]:
+    """The level-one headings outside comments and fenced code blocks, without their # signs."""
+    found, fence = [], None
+    for line in CLOSED_COMMENT.sub("", text).splitlines():
+        match = FENCE_LINE.fullmatch(line)
+        if fence is not None:
+            if match and match.group(1).startswith(fence) and not match.group(2).strip():
+                fence = None
+        elif match:
+            fence = match.group(1)
+        elif line.startswith("#") and not line.startswith("##"):
+            found.append(line.strip("# \t"))
+    return found
+
+
+def unfilled_title(title: str) -> bool:
+    """True when the marker stands where the name goes: as a whole part of the title, or anywhere in a title that has
+    no parts, unless it is quoted as code. "Feature Specification: Reject [FEATURE NAME]" is a finished title."""
+    parts = [part.strip() for part in TITLE_SEPARATOR.split(title)]
+    return any(marker in parts or len(parts) == 1 and marker in title.replace(f"`{marker}`", "")
+               for marker in TEMPLATE_MARKERS["spec"])
+
+
 def spec_unfilled(root: Path, folder: str) -> bool:
     """True when folder/spec.md exists but is blank or still the template: speckit-specify writes the template first.
 
-    Only a heading counts, so that a finished spec may mention the marker in its text.
+    Only titles count, so that a finished spec may mention the marker in its text, other headings and code blocks.
     """
     path = root / folder / "spec.md"
     if not path.is_file():
         return False
     text = path.read_bytes().decode("utf-8-sig", errors="replace")
-    return not text.strip() or any(line.startswith("#") and marker in line for line in text.splitlines()
-                                   for marker in TEMPLATE_MARKERS["spec"])
+    return not text.strip() or any(map(unfilled_title, titles(text)))
 
 
 def candidates_of(root: Path, progress: dict) -> tuple[list[str], list[str]]:
@@ -1317,6 +1344,18 @@ def candidates_of(root: Path, progress: dict) -> tuple[list[str], list[str]]:
             ready = (entry / "spec.md").is_file() and not spec_unfilled(root, folder)
             (candidates if ready else incomplete).append(folder)
     return candidates, incomplete
+
+
+def may_be_next(root: Path, progress: dict, folder: str) -> bool:
+    """False when folder is numbered before a spec this rebuild recorded: an earlier feature left it behind."""
+    mode = G().numbering(root)
+
+    def key(path: str):
+        return G()._sort_key(G().spec_number(path.split("/", 1)[1]), mode)
+
+    own = key(folder)
+    recorded = [key(f["spec_dir"]) for f in generated(progress) if f["spec_dir"] is not None]
+    return own is None or all(other is None or own > other for other in recorded)
 
 
 def focus_target(progress: dict) -> str | None:
@@ -1338,7 +1377,8 @@ def next_step(root: Path, progress: dict | None) -> dict:
     for feature in generated(progress):
         if feature["spec_dir"] is None:
             candidates, incomplete = candidates_of(root, progress)
-            unfilled = [folder for folder in incomplete if spec_unfilled(root, folder)]
+            unfilled = [folder for folder in incomplete
+                        if spec_unfilled(root, folder) and may_be_next(root, progress, folder)]
             return {"step": "claim" if candidates else "specify", "feature": feature["id"], "candidates": candidates,
                     "unfilled": unfilled}
         if not feature["reviewed"]:

@@ -2110,6 +2110,7 @@ def test_plan_input_conflict_writes_nothing(sdd_grill, grill_project):
 @pytest.mark.parametrize("dirs", [
     {**ALL_DIRS, "b": "specs/000-old"},  # existed before this batch
     {**ALL_DIRS, "b": "specs/001-a"},  # recorded by another feature
+    {**ALL_DIRS, "c": "specs/001-a"},  # recorded by another feature, which has no technical content
 ])
 def test_plan_input_never_writes_into_a_folder_that_is_not_a_new_spec(sdd_grill, grill_project, dirs):
     root = grill_project(specs={"000-old": "old\n"})
