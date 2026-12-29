@@ -3,7 +3,7 @@
 # dependencies = []
 # ///
 """Rebuild a new project from an old project's constitution and specs: check, files, show, save, preview, claim,
-verify, focus, clear.
+plan-input, verify, focus, clear.
 
 Usage:
     uv run sdd_rebuild.py check   [--old <dir>]                      new and old project, saved progress, next step
@@ -12,6 +12,7 @@ Usage:
     uv run sdd_rebuild.py save    [--refresh-source]                 validate the full progress read from stdin, save it
     uv run sdd_rebuild.py preview                                    check the saved progress by the rules of confirming
     uv run sdd_rebuild.py claim   <feature-id> [--dir <specs/name>]  record the spec folder just generated for a feature
+    uv run sdd_rebuild.py plan-input                                 write the technical content of each generated spec
     uv run sdd_rebuild.py verify                                     check the generated constitution and specs
     uv run sdd_rebuild.py focus                                      point .specify/feature.json at the first new spec
     uv run sdd_rebuild.py clear                                      remove the saved progress
@@ -40,14 +41,15 @@ EXIT_FAILED = 1
 # 2 is not used.
 EXIT_STATE = 3
 
-SCHEMA = 2
+SCHEMA = 3
+OUTDATED_SCHEMAS = (1, 2)
 TOOL = "sdd-rebuild"
 
-COMMANDS = ("check", "files", "show", "save", "preview", "claim", "verify", "focus", "clear")
+COMMANDS = ("check", "files", "show", "save", "preview", "claim", "plan-input", "verify", "focus", "clear")
 USAGE = (
     "usage: sdd_rebuild.py check [--old <dir>] | files [--old <dir>] [--scope <path>]... | "
     "show <path> [--old <dir>] [--lines a-b] | save [--refresh-source] | preview | claim <feature-id> [--dir <specs/name>] "
-    "| verify | focus | clear"
+    "| plan-input | verify | focus | clear"
 )
 
 OWN_DIR = ".specify/sdd-rebuild"
@@ -358,10 +360,16 @@ def inside(root: Path, target: str) -> bool:
     return True
 
 
-def is_planning(root: Path, path: str) -> bool:
-    """A file under specs/<name>/ (a folder that holds a spec.md) other than the spec.md itself."""
+def is_spec_document(path: str) -> bool:
+    """specs/<name>/spec.md or specs/<name>/plan-input.md."""
     parts = path.split("/")
-    if len(parts) < 3 or parts[0] != SPECS_DIR or (len(parts) == 3 and parts[2] == "spec.md"):
+    return len(parts) == 3 and parts[0] == SPECS_DIR and parts[2] in ("spec.md", G().PLAN_INPUT_NAME)
+
+
+def is_planning(root: Path, path: str) -> bool:
+    """A file under specs/<name>/ (a folder that holds a spec.md) other than its spec.md and plan-input.md."""
+    parts = path.split("/")
+    if len(parts) < 3 or parts[0] != SPECS_DIR or is_spec_document(path):
         return False
     return (root / SPECS_DIR / parts[1] / "spec.md").is_file()
 
@@ -421,9 +429,8 @@ def file_category(root: Path, path: str, listed: set[str] | None = None) -> tupl
 
 
 def always_read(path: str) -> bool:
-    """The constitution and every specs/<name>/spec.md, read whatever the scope."""
-    parts = path.split("/")
-    return path == CONSTITUTION_PATH or (len(parts) == 3 and parts[0] == SPECS_DIR and parts[2] == "spec.md")
+    """The constitution and every specs/<name>/spec.md and plan-input.md, read whatever the scope."""
+    return path == CONSTITUTION_PATH or is_spec_document(path)
 
 
 class Scan:
@@ -587,14 +594,18 @@ def inventory_of(scan: Scan) -> dict:
 def read_documents(old: Path) -> tuple[list[dict], list[dict]]:
     """(documents with their text, irregular files) of the old project; the single judgement of R2.
 
-    A canonical document is a regular UTF-8 file at the Spec Kit location that is not blank and not a template.
+    A canonical document is a regular UTF-8 file at the Spec Kit location that is not blank and not a template. A
+    plan-input.md counts also in a folder without a spec.md, so that no technical content is left out unnoticed.
     """
     candidates = [("constitution", CONSTITUTION_PATH)]
     specs = old / SPECS_DIR
     if specs.is_dir() and not specs.is_symlink():
         for entry in sorted(specs.iterdir(), key=lambda p: p.name):
-            if entry.is_dir() and not entry.is_symlink() and os.path.lexists(entry / "spec.md"):
-                candidates.append(("spec", f"{SPECS_DIR}/{entry.name}/spec.md"))
+            if not entry.is_dir() or entry.is_symlink():
+                continue
+            for kind, name in (("spec", "spec.md"), ("plan-input", G().PLAN_INPUT_NAME)):
+                if os.path.lexists(entry / name):
+                    candidates.append((kind, f"{SPECS_DIR}/{entry.name}/{name}"))
     documents, irregular = [], []
     for kind, rel in candidates:
         if not encodable(rel):
@@ -616,7 +627,7 @@ def read_documents(old: Path) -> tuple[list[dict], list[dict]]:
             continue
         if not text.strip():
             irregular.append({"path": rel, "why": "empty"})
-        elif any(marker in text for marker in TEMPLATE_MARKERS[kind]):
+        elif any(marker in text for marker in TEMPLATE_MARKERS.get(kind, ())):
             irregular.append({"path": rel, "why": "template"})
         else:
             masked, hits = mask_text(text)
@@ -796,11 +807,15 @@ DECISIONS = ("keep", "modify", "merge", "drop")
 DERIVED_STATUSES = ("evidenced", "pending", "confirmed", "dropped")
 DOUBT_KINDS = ("bug", "contradiction", "improvement", "unconfirmed")
 DOUBT_DECISIONS = ("include", "modify", "discard")
+TECHNICAL_FIELDS = ("id", "item", "constraint", "scope", "sources", "decision", "principle", "features")
+TECHNICAL_SCOPES = ("project", "feature")
+TECHNICAL_DECISIONS = ("carry", "drop")
+TECHNICAL_SOURCE_KINDS = ("spec", "plan-input")
 GENERATION_STATES = ("pending", "written", "reviewed", "not-needed")
 GENERATION_ORDER = {"pending": 0, "written": 1, "reviewed": 2, "not-needed": 0}
 SECTION_OF_KIND = {"principle": "principles", "governance": "governance", "feature": "features"}
 PROGRESS_FIELDS = ("schema", "tool", "old_project", "language", "phase", "stage", "scope", "items", "doubts",
-                   "constitution", "target", "generation")
+                   "technical", "constitution", "target", "generation")
 SCRIPT_FIELDS = ("source", "baseline", "saved_at", "fingerprint")
 STORED_ORDER = PROGRESS_FIELDS + SCRIPT_FIELDS
 
@@ -855,6 +870,62 @@ def _doubt(value, path: str) -> dict:
     return value
 
 
+def _technical(value, path: str) -> dict:
+    """One technical item: the rules that hold in every phase. Messages never repeat its text."""
+    value = _object(value, path, TECHNICAL_FIELDS)
+    _id(value["id"], _join(path, "id"))
+    text = _text(value["item"], _join(path, "item"))
+    if len(text.splitlines()) != 1 or text != text.strip():
+        raise Invalid(_join(path, "item"), "must be a single line without spaces around it")
+    _bool(value["constraint"], _join(path, "constraint"))
+    scope = _choice(value["scope"], _join(path, "scope"), TECHNICAL_SCOPES, nullable=True)
+    decision = _choice(value["decision"], _join(path, "decision"), TECHNICAL_DECISIONS, nullable=True)
+    if not value["constraint"] and scope != "feature" and not (decision == "drop" and scope is None):
+        raise Invalid(_join(path, "scope"), 'must be "feature" when the item is not a constraint')
+    sources = _paths(value["sources"], _join(path, "sources"), 1)
+    for index, source in enumerate(sources):
+        if source in sources[:index]:
+            raise Invalid(_join(_join(path, "sources"), index), "repeats a source of this item")
+    if value["principle"] is not None:
+        _id(value["principle"], _join(path, "principle"))
+        if scope != "project":
+            raise Invalid(_join(path, "principle"), 'must be null unless the scope is "project"')
+    features = _array(value["features"], _join(path, "features"))
+    if features and scope != "feature":
+        raise Invalid(_join(path, "features"), 'must be empty unless the scope is "feature"')
+    for index, feature in enumerate(features):
+        where = _join(_join(path, "features"), index)
+        if _id(feature, where) in features[:index]:
+            raise Invalid(where, "repeats a feature of this item")
+    return value
+
+
+def _technical_references(technical: list[dict], target: dict) -> None:
+    """ids are unique, every destination exists, and no feature gets the same item twice."""
+    principles = [p["id"] for p in target["principles"]]
+    features = [f["id"] for f in target["features"]]
+    ids: set[str] = set()
+    given: set[tuple[str, bool, str]] = set()
+    for number, entry in enumerate(technical):
+        where = f"technical[{number}]"
+        if entry["id"] in ids:
+            raise Invalid(f"{where}.id", f'"{entry["id"]}" is used twice')
+        ids.add(entry["id"])
+        if entry["principle"] is not None and entry["principle"] not in principles:
+            raise Invalid(f"{where}.principle", "must be the id of a principle of the target")
+        for index, feature in enumerate(entry["features"]):
+            if feature not in features:
+                raise Invalid(f"{where}.features[{index}]", "must be the id of a feature of the target")
+            key = (feature, entry["constraint"], entry["item"])
+            if key in given:
+                raise Invalid(f"{where}.item", "repeats an earlier item of the same feature")
+            given.add(key)
+
+
+def carried(progress: dict) -> list[dict]:
+    return [entry for entry in progress["technical"] if entry["decision"] == "carry"]
+
+
 def _target_entry(value, path: str, feature: bool) -> dict:
     fields = ("id", "title", "from", "changes")
     value = _object(value, path, fields, ("depends_on", "existing_spec", "spec_dir", "reviewed") if feature else ())
@@ -894,6 +965,7 @@ def validate_progress(data) -> dict:
     _paths(scope["paths"], "scope.paths")
     data["items"] = [_item(v, f"items[{i}]") for i, v in enumerate(_array(data["items"], "items"))]
     data["doubts"] = [_doubt(v, f"doubts[{i}]") for i, v in enumerate(_array(data["doubts"], "doubts"))]
+    data["technical"] = [_technical(v, f"technical[{i}]") for i, v in enumerate(_array(data["technical"], "technical"))]
     constitution = _object(data["constitution"], "constitution", ("action",))
     _choice(constitution["action"], "constitution.action", ACTIONS)
     target = _object(data["target"], "target", ("principles", "governance", "features"))
@@ -911,6 +983,7 @@ def validate_progress(data) -> dict:
         if name in doubt_ids[:number]:
             raise Invalid(f"doubts[{number}].id", f'"{name}" is used twice')
     kinds = {i["id"]: i["kind"] for i in data["items"]}
+    from_technical = {entry["principle"] for entry in carried(data)}
     seen: list[str] = []
     for section in ("principles", "governance", "features"):
         for number, entry in enumerate(target[section]):
@@ -918,9 +991,13 @@ def validate_progress(data) -> dict:
             if entry["id"] in seen:
                 raise Invalid(f"{where}.id", f'"{entry["id"]}" is used twice in the target')
             seen.append(entry["id"])
-            if not entry["from"] and (section != "governance" or data["phase"] != "confirmed"):
-                raise Invalid(f"{where}.from", "needs at least one item"
-                              if section != "governance" else "may be empty only for a governance rule added after confirmed")
+            sourceless = {"principles": entry["id"] in from_technical, "governance": data["phase"] == "confirmed",
+                          "features": False}[section]
+            if not entry["from"] and not sourceless:
+                raise Invalid(f"{where}.from", {
+                    "principles": "needs at least one item, or a carried technical item that names this principle",
+                    "governance": "may be empty only for a governance rule added after confirmed",
+                    "features": "needs at least one item"}[section])
             for index, source in enumerate(entry["from"]):
                 if source not in kinds:
                     raise Invalid(f"{where}.from[{index}]", f'"{source}" is not an item')
@@ -935,6 +1012,7 @@ def validate_progress(data) -> dict:
     for number, doubt in enumerate(data["doubts"]):
         if doubt["item"] is not None and doubt["item"] not in kinds:
             raise Invalid(f"doubts[{number}].item", f'"{doubt["item"]}" is not an item')
+    _technical_references(data["technical"], target)
     return data
 
 
@@ -952,7 +1030,7 @@ def source_shape_ok(source) -> bool:
     for doc in source["documents"]:
         if not isinstance(doc, dict) or set(doc) != {"path", "kind", "sha256", "text"}:
             return False
-        if doc["kind"] not in ("constitution", "spec") or path_problem(doc["path"]) \
+        if doc["kind"] not in ("constitution", "spec", "plan-input") or path_problem(doc["path"]) \
                 or not isinstance(doc["sha256"], str) or not HASH.fullmatch(doc["sha256"]) \
                 or not isinstance(doc["text"], str):
             return False
@@ -1009,7 +1087,7 @@ def load_progress(root: Path) -> tuple[str, dict | None]:
         data = json.loads(path.read_bytes().decode("utf-8"))
     except (OSError, ValueError):
         return "unreadable", None
-    if isinstance(data, dict) and data.get("schema") == 1:
+    if isinstance(data, dict) and data.get("schema") in OUTDATED_SCHEMAS:
         return "outdated", None
     try:
         if not isinstance(data, dict) or set(data) != set(STORED_ORDER):
@@ -1035,6 +1113,39 @@ def target_entries(progress: dict):
     for section in ("principles", "governance", "features"):
         for index, entry in enumerate(progress["target"][section]):
             yield section, index, entry
+
+
+def holds_plan_items(text: str) -> bool:
+    """True unless the snapshot text of an old plan-input.md certainly has no item.
+
+    A withheld line counts too: it may have been an item, or the end of a comment that now hides the items after it.
+    """
+    items, problem = G().parse_plan_input(text.encode("utf-8"))
+    return bool(items) or problem is not None or any(WITHHELD.match(line) for line in text.split("\n"))
+
+
+def technical_problems(progress: dict) -> list[tuple[str, str]]:
+    """(path, detail) of every technical item that is undecided or has no valid place to go."""
+    existing = {f["id"] for f in progress["target"]["features"] if f["existing_spec"] is not None}
+    problems = []
+    for i, entry in enumerate(progress["technical"]):
+        where, name = f"technical[{i}]", f'technical item "{entry["id"]}"'
+        if entry["decision"] is None:
+            problems.append((f"{where}.decision", f"{name} has no decision"))
+        elif entry["decision"] == "drop":
+            if entry["principle"] is not None or entry["features"]:
+                problems.append((where, f"{name} is dropped and has no principle or features"))
+        elif entry["scope"] is None:
+            problems.append((f"{where}.scope", f"{name} is carried but its scope is not decided"))
+        elif entry["scope"] == "project":
+            if entry["principle"] is None:
+                problems.append((f"{where}.principle", f"{name} applies to the whole project but names no principle"))
+        elif not entry["features"]:
+            problems.append((f"{where}.features", f"{name} is carried but names no feature"))
+        else:
+            problems.extend((f"{where}.features[{j}]", f"{name} cannot go to a feature that matches an existing spec")
+                            for j, feature in enumerate(entry["features"]) if feature in existing)
+    return problems
 
 
 def confirm_problems(progress: dict, snapshot: dict, root: Path | None) -> list[dict]:
@@ -1066,6 +1177,10 @@ def confirm_problems(progress: dict, snapshot: dict, root: Path | None) -> list[
                 included.add(doubt["target"])
         elif doubt["result"] is not None or doubt["target"] is not None:
             err("doubt-target", f"doubts[{i}]", f'doubt "{doubt["id"]}" is discarded and has no result or target')
+    for path, detail in technical_problems(progress):
+        err("technical", path, detail)
+    # Technical content merged into a principle changes that principle, as an included doubt does.
+    included.update(entry["principle"] for entry in carried(progress) if entry["principle"] is not None)
 
     documents = snapshot["documents"]
     feature_docs: dict[str, list[str]] = {}
@@ -1077,6 +1192,10 @@ def confirm_problems(progress: dict, snapshot: dict, root: Path | None) -> list[
             err("uncovered-document", "items", f'{doc["path"]} must belong to exactly one feature item')
     if any(d["kind"] == "constitution" for d in documents) and not any(i["kind"] in ("principle", "governance") for i in items):
         err("uncovered-document", "items", "the constitution has no principle or governance item")
+    listed = {source for entry in progress["technical"] for source in entry["sources"]}
+    for doc in documents:
+        if doc["kind"] == "plan-input" and doc["path"] not in listed and holds_plan_items(doc["text"]):
+            err("uncovered-document", "technical", f'{doc["path"]} must be a source of at least one technical item')
 
     used: dict[str, list[dict]] = {}
     for _, _, entry in target_entries(progress):
@@ -1124,6 +1243,8 @@ def confirm_problems(progress: dict, snapshot: dict, root: Path | None) -> list[
     existing_constitution = root is not None and G().constitution_state(root) == "written"
     allowed = ("keep", "amend") if existing_constitution and has_principles else \
         ("keep", "none") if not has_principles else ("create",)
+    if any(entry["scope"] == "project" for entry in carried(progress)):
+        allowed = ("amend",) if existing_constitution else ("create",)
     if progress["constitution"]["action"] not in allowed:
         err("constitution", "constitution.action", "must be " + " or ".join(allowed) + " for this project")
     if progress["language"] is None:
@@ -1140,6 +1261,12 @@ def summary_of_progress(progress: dict) -> dict:
     doubts["undecided"] = sum(1 for x in progress["doubts"] if x["decision"] is None)
     return {
         "kept": by["keep"], "modified": by["modify"], "merged": by["merge"], "dropped": by["drop"], "doubts": doubts,
+        "technical": {
+            "carried": [{k: t[k] for k in ("item", "constraint", "scope", "principle", "features")}
+                        for t in carried(progress)],
+            "dropped": [{k: t[k] for k in ("item", "sources")}
+                        for t in progress["technical"] if t["decision"] == "drop"],
+        },
         "constitution": progress["constitution"]["action"],
         "order": [{"id": f["id"], "title": f["title"], "from": f["from"], "depends_on": f["depends_on"],
                    "existing_spec": f["existing_spec"]} for f in progress["target"]["features"]],
@@ -1505,7 +1632,7 @@ def frozen_problem(root: Path, progress: dict, previous: dict) -> str | None:
     """The first field that a save of confirmed progress may not change, or None."""
     if progress["phase"] == "deciding":
         return "phase" if documents_generated(root, previous) else None
-    for key in ("language", "scope", "items", "doubts", "stage"):
+    for key in ("language", "scope", "items", "doubts", "technical", "stage"):
         if progress[key] != previous[key]:
             return key
     if frozen_part(progress["target"]) != frozen_part(previous["target"]):
@@ -1604,6 +1731,16 @@ def command_save(io: Io, options: dict) -> int:
         if item["document"] is not None and item["document"] not in known:
             return io.fail(f'items[{index}].document is not a document of the snapshot', "invalid",
                            path=f"items[{index}].document")
+    kinds = {d["path"]: d["kind"] for d in snapshot["documents"]}
+    for index, item in enumerate(progress["items"]):
+        if kinds.get(item["document"]) == "plan-input":
+            path = f"items[{index}].document"
+            return io.fail(f"{path} is technical content; record it in technical instead", "invalid", path=path)
+    for index, entry in enumerate(progress["technical"]):
+        for number, source in enumerate(entry["sources"]):
+            if kinds.get(source) not in TECHNICAL_SOURCE_KINDS:
+                path = f"technical[{index}].sources[{number}]"
+                return io.fail(f"{path} is not a spec or plan-input document of the snapshot", "invalid", path=path)
     old_evidence = evidence_paths(previous) if previous is not None else set()
     new_evidence = evidence_paths(progress) - old_evidence - known
     if new_evidence:
@@ -1654,7 +1791,7 @@ def command_preview(io: Io, options: dict) -> int:
     return io.emit(out)
 
 
-# ------------------------------------------------- claim, verify, focus
+# ------------------------------------- claim, plan-input, verify, focus
 
 def confirmed_progress(io: Io) -> tuple[dict | None, int | None]:
     state, progress = load_progress(io.root)
@@ -1717,6 +1854,43 @@ def command_claim(io: Io, options: dict) -> int:
     return io.emit({**out, "spec_dir": chosen})
 
 
+NO_SPEC_YET = 'feature "{}" has technical content but no generated, filled-in spec yet; nothing was written'
+NOT_OWN_SPEC = 'feature "{}" records {}, which is not a new spec of its own; nothing was written'
+PLAN_INPUT_CONFLICT = "a plan-input.md already exists and does not hold the confirmed items; nothing was written"
+
+
+def plan_items(progress: dict, feature: str) -> list[dict]:
+    """The carried items the plan of one feature gets, in the order they are written."""
+    return G().plan_items(carried(progress), feature)
+
+
+def command_plan_input(io: Io, options: dict) -> int:
+    root = io.root
+    if own_folder_state(root / OWN_DIR) == "conflict":
+        return io.fail(CONFLICT, "conflict")
+    progress, failure = confirmed_progress(io)
+    if progress is None:
+        return failure
+    before = (progress["baseline"] or {}).get("specs") or {}
+    folders = [f["spec_dir"] for f in progress["target"]["features"]]
+    expected: list[tuple[str, list[dict]]] = []
+    for feature in generated(progress):
+        items = plan_items(progress, feature["id"])
+        if not items:
+            continue
+        folder = feature["spec_dir"]
+        if folder is None or not (root / folder / "spec.md").is_file() or spec_unfilled(root, folder):
+            return io.fail(NO_SPEC_YET.format(feature["id"]), "spec-missing")
+        # The folder of a spec this rebuild did not generate, or that two features record, is never written to.
+        if f"{folder}/spec.md" in before or folders.count(folder) > 1:
+            return io.fail(NOT_OWN_SPEC.format(feature["id"], folder), "spec-missing")
+        expected.append((folder, items))
+    result = G().write_plan_inputs(root, expected)
+    if result["conflicts"]:
+        return io.fail(PLAN_INPUT_CONFLICT, "plan-input-conflict", conflicts=result["conflicts"])
+    return io.emit({"written": result["written"], "unchanged": result["unchanged"]})
+
+
 MISMATCH = "the generated documents do not match the confirmed summary"
 NOT_REGULAR = ".specify/feature.json is not a regular file; nothing was written"
 FOCUS_MISMATCH = MISMATCH + "; .specify/feature.json was not changed"
@@ -1735,6 +1909,10 @@ def verify_documents(root: Path, progress: dict) -> dict:
     }
     result = G().verify_generated(root, shaped)
     failures = list(result["failures"])
+    # A feature without its spec.md is already a failure of verify_generated.
+    failures.extend(G().plan_input_failures(root, [
+        (f["spec_dir"], plan_items(progress, f["id"])) for f in generated(progress)
+        if f["spec_dir"] is not None and (root / f["spec_dir"] / "spec.md").is_file()]))
     for feature in features:
         if feature["existing_spec"] is not None and not (root / feature["existing_spec"] / "spec.md").is_file():
             failures.append({"check": "existing-spec-missing", "detail": f'feature "{feature["id"]}" is matched to '
@@ -1756,7 +1934,8 @@ def verify_documents(root: Path, progress: dict) -> dict:
         "failures": failures,
         "constitution": result["constitution"],
         "specs": [{"feature": f["id"], "dir": dirs[f["id"]], "depends_on": [dirs.get(d) or d for d in f["depends_on"]],
-                   "existing": f["existing_spec"] is not None} for f in features],
+                   "existing": f["existing_spec"] is not None,
+                   "plan_input": plan_items(progress, f["id"]) if f["existing_spec"] is None else []} for f in features],
         "unexpected": [d for d in result["unexpected"] if d not in existing.values()],
     }
 
@@ -1804,8 +1983,8 @@ def command_clear(io: Io, options: dict) -> int:
 
 HANDLERS = {
     "check": command_check, "files": command_files, "show": command_show, "save": command_save,
-    "preview": command_preview, "claim": command_claim, "verify": command_verify, "focus": command_focus,
-    "clear": command_clear,
+    "preview": command_preview, "claim": command_claim, "plan-input": command_plan_input,
+    "verify": command_verify, "focus": command_focus, "clear": command_clear,
 }
 
 DEPENDENCY = "sdd-rebuild needs the sdd-grill skill installed next to it; missing: {}"

@@ -5,11 +5,12 @@
 """Keep the progress of an sdd-grill discussion and check what was generated from it.
 
 Usage:
-    uv run sdd_grill.py check     prerequisites, project state, saved progress and what changed
-    uv run sdd_grill.py save      validate the full progress read from stdin and save it
-    uv run sdd_grill.py verify    check the generated constitution and specs against the summary
-    uv run sdd_grill.py focus     point .specify/feature.json at the first spec of this batch
-    uv run sdd_grill.py clear     remove the saved progress
+    uv run sdd_grill.py check       prerequisites, project state, saved progress and what changed
+    uv run sdd_grill.py save        validate the full progress read from stdin and save it
+    uv run sdd_grill.py plan-input  write the technical content of each generated spec to its plan-input.md
+    uv run sdd_grill.py verify      check the generated constitution and specs against the summary
+    uv run sdd_grill.py focus       point .specify/feature.json at the first spec of this batch
+    uv run sdd_grill.py clear       remove the saved progress
 
 Run it from the root of the target project. Output is one JSON object on stdout.
 Nothing is loaded or run when this file is imported.
@@ -32,8 +33,8 @@ EXIT_FAILED = 1
 # 2 is reserved (it means "conflict" for the deploy tool); 4 is not used (no network).
 EXIT_NO_SPECKIT = 3
 
-COMMANDS = ("check", "save", "verify", "focus", "clear")
-USAGE = "usage: sdd_grill.py check|save|verify|focus|clear"
+COMMANDS = ("check", "save", "plan-input", "verify", "focus", "clear")
+USAGE = "usage: sdd_grill.py check|save|plan-input|verify|focus|clear"
 
 OWN_DIR = ".specify/sdd-grill"
 PROGRESS_NAME = "progress.json"
@@ -197,6 +198,152 @@ def find_secret(value, path: str = "") -> str | None:
     return None
 
 
+# ---------------------------------------------------------------- plan input
+
+# specs/<name>/plan-input.md: the technical content handed to the plan of one spec. sdd-rebuild and sdd-drive load
+# these very functions, so that all three scripts read the file the same way. An item is {"constraint", "text"};
+# a problem is {"code": "not-regular" | "encoding" | "line" | "secret", "line": number or None}.
+PLAN_INPUT_NAME = "plan-input.md"
+PLAN_INPUT_HEADER = """\
+<!-- Created by sdd-grill or sdd-rebuild; you may edit it. One item per line: "- [constraint] ..." must be followed by
+the plan, "- [not-a-constraint] ..." is only for its reference. Never write secret values here. -->
+
+# Plan input
+
+"""
+PLAN_ITEM = re.compile(r"[-*][ \t]+\[(not-a-)?constraint\][ \t]+(.*)", re.IGNORECASE | re.ASCII)
+PLAN_PROBLEMS = {
+    "not-regular": "is not a regular file",
+    "encoding": "is not UTF-8",
+    "line": "has a line that is not an item",
+    "secret": "holds something that looks like a secret",
+}
+
+
+def plan_label(item: dict) -> str:
+    return "constraint" if item["constraint"] else "not-a-constraint"
+
+
+def plan_item_hash(item: dict) -> str:
+    text = f"{plan_label(item)}\n{item['text']}"
+    return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def ordered_plan_items(items: list[dict]) -> list[dict]:
+    """The items as they are written: constraints first, otherwise in the given order, each one once."""
+    result: list[dict] = []
+    for constraint in (True, False):
+        for item in items:
+            entry = {"constraint": constraint, "text": item["text"]}
+            if item["constraint"] is constraint and entry not in result:
+                result.append(entry)
+    return result
+
+
+def render_plan_input(items: list[dict]) -> str:
+    return PLAN_INPUT_HEADER + "".join(f"- [{plan_label(i)}] {i['text']}\n" for i in ordered_plan_items(items))
+
+
+def parse_plan_input(data: bytes) -> tuple[list[dict], dict | None]:
+    """(items, None), or ([], problem). A secret anywhere, comments included, comes before a line that is no item."""
+    try:
+        lines = normalize_newlines(data).decode("utf-8-sig").split("\n")
+    except UnicodeDecodeError:
+        return [], {"code": "encoding", "line": None}
+    for number, line in enumerate(lines, 1):
+        if looks_like_secret(line):
+            return [], {"code": "secret", "line": number}
+    found: list[tuple[int, dict]] = []
+    bad: int | None = None
+    comment: int | None = None
+    current: dict | None = None  # the item a line right below may continue
+    for number, line in enumerate(lines, 1):
+        if comment is not None:
+            if "-->" in line:
+                comment = None
+            continue
+        if current is not None and line.startswith("  ") and line.strip():
+            current["text"] += " " + line.strip()
+            continue
+        current = None
+        if not line.strip() or line.startswith("#"):
+            continue
+        if line.startswith("<!--"):
+            if "-->" not in line:
+                comment = number
+            continue
+        match = PLAN_ITEM.fullmatch(line)
+        if match and match.group(2).strip():
+            current = {"constraint": match.group(1) is None, "text": match.group(2).strip()}
+            found.append((number, current))
+        elif bad is None:
+            bad = number
+    # A name and its value may be on two lines of one item; only the joined text shows that.
+    for number, item in found:
+        if looks_like_secret(item["text"]):
+            return [], {"code": "secret", "line": number}
+    if bad is None:
+        bad = comment
+    if bad is not None:
+        return [], {"code": "line", "line": bad}
+    items: list[dict] = []
+    for _, item in found:
+        if item not in items:
+            items.append(item)
+    return items, None
+
+
+def read_plan_input(folder: Path) -> tuple[list[dict], dict | None]:
+    """The items of the plan-input.md in a spec folder, or its problem. A missing file has no items."""
+    path = folder / PLAN_INPUT_NAME
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        return [], {"code": "not-regular", "line": None}
+    if not path.exists():
+        return [], None
+    return parse_plan_input(path.read_bytes())
+
+
+def plan_input_failures(root: Path, expected: list[tuple[str, list[dict]]]) -> list[dict]:
+    """Compare (spec folder, items) pairs with the files; every spec whose file differs is one failure."""
+    failures = []
+    for spec_dir, wanted in expected:
+        rel = f"{spec_dir}/{PLAN_INPUT_NAME}"
+        items, problem = read_plan_input(root / spec_dir)
+        if problem is not None:
+            where = f" (line {problem['line']})" if problem["line"] is not None else ""
+            detail = f"{rel} {PLAN_PROBLEMS[problem['code']]}{where}"
+        elif items == ordered_plan_items(wanted):
+            continue
+        elif not (root / rel).exists():
+            detail = f"{rel} does not exist"
+        else:
+            detail = f"{rel} does not hold the items of the confirmed summary"
+        failures.append({"check": "plan-input", "detail": detail})
+    return failures
+
+
+def write_plan_inputs(root: Path, expected: list[tuple[str, list[dict]]]) -> dict:
+    """Write the file of every (spec folder, items) pair that has items; when one conflicts, write none of them."""
+    result: dict[str, list[str]] = {"written": [], "unchanged": [], "conflicts": []}
+    pending = []
+    for spec_dir, wanted in expected:
+        if not wanted:
+            continue
+        rel = f"{spec_dir}/{PLAN_INPUT_NAME}"
+        path = root / rel
+        if not path.exists() and not path.is_symlink():
+            pending.append((rel, render_plan_input(wanted).encode("utf-8")))
+            continue
+        items, problem = read_plan_input(root / spec_dir)
+        same = problem is None and items == ordered_plan_items(wanted)
+        result["unchanged" if same else "conflicts"].append(rel)
+    if not result["conflicts"]:
+        for rel, data in pending:
+            atomic_write(root / rel, data)
+            result["written"].append(rel)
+    return result
+
+
 # ------------------------------------------------------------- project state
 
 SPECKIT_REQUIRED = (
@@ -264,19 +411,20 @@ def existing_specs(root: Path) -> list[dict]:
 
 # ------------------------------------------------------------------ progress
 
-SCHEMA = 1
+SCHEMA = 2
 TOOL = "sdd-grill"
 PHASES = ("discussing", "confirmed")
 STAGES = ("principles", "features", "feature", "summary")
 ACTIONS = ("create", "amend", "keep")
 STATUSES = ("pending", "discussing", "decided")
+SCOPES = ("project", "feature")
 FEATURE_ID = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 SPEC_DIR = re.compile(r"^specs/([^/\\]+)$")
 
 # Field order of progress.json; the last three are written by the script.
 PROGRESS_FIELDS = (
     "schema", "tool", "requirement", "language", "phase", "stage", "current_feature",
-    "constitution", "features", "deferred", "for_plan",
+    "constitution", "features", "deferred", "technical",
 )
 SCRIPT_FIELDS = ("saved_at", "fingerprint", "baseline")
 CONSTITUTION_FIELDS = ("action", "principles", "governance")
@@ -284,7 +432,7 @@ PRINCIPLE_FIELDS = ("title", "rules", "rationale")
 FEATURE_FIELDS = ("id", "title", "depends_on", "status", "decisions", "spec_dir")
 DECISION_FIELDS = ("topic", "decision")
 DEFERRED_FIELDS = ("item", "reason", "feature")
-FOR_PLAN_FIELDS = ("item", "feature")
+TECHNICAL_FIELDS = ("item", "constraint", "scope", "principle", "features")
 
 NOT_JSON = "progress is not valid JSON: {}"
 INVALID = "progress is invalid at {}: {}"
@@ -340,6 +488,14 @@ def _text(value, path: str, nullable: bool = False) -> str | None:
     return value
 
 
+def _line(value, path: str) -> str:
+    """A text that fits on one line of plan-input.md: no line break of any kind and no space around it."""
+    _text(value, path)
+    if len(value.splitlines()) != 1 or value != value.strip():
+        raise Invalid(path, "must be a single line without spaces around it")
+    return value
+
+
 def _choice(value, path: str, choices: tuple[str, ...]) -> str:
     if value not in choices or not isinstance(value, str):
         raise Invalid(path, "must be one of " + ", ".join(f'"{c}"' for c in choices))
@@ -361,8 +517,60 @@ def is_spec_dir_form(value: str) -> bool:
     return bool(match) and match.group(1) not in (".", "..")
 
 
+def _technical(value, ids: list[str]) -> list[dict]:
+    """The technical content: the rules that hold in every phase. Messages never repeat an item or a feature id."""
+    entries = []
+    seen: set[tuple[str, bool, str]] = set()
+    for i, item in enumerate(_array(value, "technical")):
+        path = f"technical[{i}]"
+        entry = _object(item, path, TECHNICAL_FIELDS)
+        text = _line(entry["item"], path + ".item")
+        constraint = entry["constraint"]
+        if not isinstance(constraint, bool):
+            raise Invalid(path + ".constraint", "must be true or false")
+        scope = entry["scope"]
+        if scope is not None:
+            _choice(scope, path + ".scope", SCOPES)
+        if not constraint and scope != "feature":
+            raise Invalid(path + ".scope", 'must be "feature" when the item is not a constraint')
+        principle = _text(entry["principle"], path + ".principle", nullable=True)
+        if principle is not None and scope != "project":
+            raise Invalid(path + ".principle", 'must be null unless the scope is "project"')
+        owners = _array(entry["features"], path + ".features")
+        if owners and scope != "feature":
+            raise Invalid(path + ".features", 'must be empty unless the scope is "feature"')
+        for j, owner in enumerate(owners):
+            owner_path = f"{path}.features[{j}]"
+            if _text(owner, owner_path) not in ids:
+                raise Invalid(owner_path, "must be the id of a feature")
+            if owner in owners[:j]:
+                raise Invalid(owner_path, "repeats a feature of this item")
+            if (owner, constraint, text) in seen:
+                raise Invalid(path + ".item", "repeats an earlier item of the same feature")
+            seen.add((owner, constraint, text))
+        entries.append(entry)
+    return entries
+
+
+def _technical_confirmed(entries: list[dict], constitution: dict) -> None:
+    """Once confirmed, every technical item has a place to go."""
+    titles = [principle["title"] for principle in constitution["principles"]]
+    for i, entry in enumerate(entries):
+        path = f"technical[{i}]"
+        if entry["scope"] is None:
+            raise Invalid(path + ".scope", 'must be set when the phase is "confirmed"')
+        if entry["scope"] == "feature":
+            if not entry["features"]:
+                raise Invalid(path + ".features", 'must name at least one feature when the phase is "confirmed"')
+            continue
+        if constitution["action"] == "keep":
+            raise Invalid("constitution.action", 'must not be "keep" when a technical item applies to the whole project')
+        if entry["principle"] not in titles:
+            raise Invalid(path + ".principle", "must be the title of a principle in constitution.principles")
+
+
 def validate_progress(data, root: Path) -> dict:
-    """Check the rules of data-model.md (1 to 7) and return the progress in field order, without script fields.
+    """Check the rules of data-model.md and return the progress in field order, without script fields.
 
     Raises Invalid with the path of the first field that breaks a rule.
     """
@@ -434,18 +642,18 @@ def validate_progress(data, root: Path) -> dict:
         features.append(entry)
     progress["features"] = features
 
-    for name, fields in (("deferred", DEFERRED_FIELDS), ("for_plan", FOR_PLAN_FIELDS)):
-        entries = []
-        for i, item in enumerate(_array(progress[name], name)):
-            path = f"{name}[{i}]"
-            entry = _object(item, path, fields)
-            for field in fields[:-1]:
-                _text(entry[field], f"{path}.{field}")
-            owner = _text(entry["feature"], path + ".feature", nullable=True)
-            if owner is not None and owner not in ids:
-                raise Invalid(path + ".feature", "must be null or the id of a feature")
-            entries.append(entry)
-        progress[name] = entries
+    deferred = []
+    for i, item in enumerate(_array(progress["deferred"], "deferred")):
+        path = f"deferred[{i}]"
+        entry = _object(item, path, DEFERRED_FIELDS)
+        _text(entry["item"], path + ".item")
+        _text(entry["reason"], path + ".reason")
+        owner = _text(entry["feature"], path + ".feature", nullable=True)
+        if owner is not None and owner not in ids:
+            raise Invalid(path + ".feature", "must be null or the id of a feature")
+        deferred.append(entry)
+    progress["deferred"] = deferred
+    progress["technical"] = _technical(progress["technical"], ids)
 
     current = progress["current_feature"]
     if stage == "feature":
@@ -462,6 +670,7 @@ def validate_progress(data, root: Path) -> dict:
                 raise Invalid(f"features[{i}].status", 'must be "decided" when the phase is "confirmed"')
         if progress["language"] is None:
             raise Invalid("language", 'must be set when the phase is "confirmed"')
+        _technical_confirmed(progress["technical"], constitution)
     return progress
 
 
@@ -585,6 +794,30 @@ def command_check(io: "Io") -> int:
     return io.emit(result)
 
 
+def command_plan_input(io: "Io") -> int:
+    root = io.root
+    progress = confirmed_progress(root)
+    if progress is None:
+        return io.fail(NOTHING_TO_WRITE)
+    baseline = progress["baseline"] or {"specs": {}}
+    expected: list[tuple[str, list[dict]]] = []
+    for entry in progress["features"]:
+        items = plan_items(progress["technical"], entry["id"])
+        if not items:
+            continue
+        spec_dir = entry["spec_dir"]
+        if spec_dir is None or not (root / spec_dir / "spec.md").is_file():
+            return io.fail(NO_SPEC_YET.format(entry["id"]))
+        # The folder of a spec this batch did not generate, or that two features record, is never written to.
+        if f"{spec_dir}/spec.md" in baseline["specs"] or spec_dir in (known for known, _ in expected):
+            return io.fail(NOT_OWN_SPEC.format(entry["id"], spec_dir))
+        expected.append((spec_dir, items))
+    result = write_plan_inputs(root, expected)
+    if result["conflicts"]:
+        return io.fail(PLAN_INPUT_CONFLICT, conflicts=result["conflicts"])
+    return io.emit({"written": result["written"], "unchanged": result["unchanged"]})
+
+
 def command_verify(io: "Io") -> int:
     progress = confirmed_progress(io.root)
     if progress is None:
@@ -687,6 +920,10 @@ def command_save(io: "Io") -> int:
 # ---------------------------------------------------------------- verification
 
 FEATURE_JSON_PATH = ".specify/feature.json"
+NOTHING_TO_WRITE = "there is no confirmed summary to write plan-input.md from"
+NO_SPEC_YET = 'feature "{}" has technical content but no generated spec yet; nothing was written'
+NOT_OWN_SPEC = 'feature "{}" records {}, which is not a new spec of its own; nothing was written'
+PLAN_INPUT_CONFLICT = "a plan-input.md already exists and does not hold the confirmed items; nothing was written"
 NOTHING_TO_VERIFY = "there is no confirmed summary to verify"
 NOTHING_TO_POINT_AT = "there is no confirmed summary to point at"
 MISMATCH = "the generated documents do not match the confirmed summary"
@@ -703,8 +940,18 @@ def _sort_key(number: str | None, mode: str):
     return number
 
 
+def plan_items(technical: list[dict], feature: str) -> list[dict]:
+    """The items the summary hands to the plan of one feature, in the order they are written."""
+    return ordered_plan_items(
+        [{"constraint": entry["constraint"], "text": entry["item"]} for entry in technical if feature in entry["features"]]
+    )
+
+
 def verify_generated(root: Path, progress: dict) -> dict:
-    """Check the generated documents against the confirmed progress; every failure is listed, in a fixed order."""
+    """Check the generated documents against the confirmed progress; every failure is listed, in a fixed order.
+
+    sdd-rebuild calls this with a structure of its own that has no "technical"; plan-input.md is then not checked here.
+    """
     baseline = progress["baseline"] or {"constitution": None, "specs": {}}
     features = progress["features"]
     action = progress["constitution"]["action"]
@@ -787,6 +1034,15 @@ def verify_generated(root: Path, progress: dict) -> dict:
             if target_key is None or not target_key < own:
                 fail("dependency-order", f'{entry["spec_dir"]} depends on {target}, which is not numbered before it')
 
+    technical = progress.get("technical")
+    if technical is not None:
+        # A feature without its spec.md is already a failure above.
+        failures.extend(plan_input_failures(root, [
+            (entry["spec_dir"], plan_items(technical, entry["id"]))
+            for entry in features
+            if entry["spec_dir"] is not None and (root / entry["spec_dir"] / "spec.md").is_file()
+        ]))
+
     recorded_dirs = {entry["spec_dir"] for entry in features if entry["spec_dir"]}
     unexpected = [
         f"{SPECS_DIR}/{name}"
@@ -802,6 +1058,7 @@ def verify_generated(root: Path, progress: dict) -> dict:
                 "feature": entry["id"],
                 "dir": entry["spec_dir"],
                 "depends_on": [dirs.get(dep) or dep for dep in entry["depends_on"]],
+                "plan_input": plan_items(technical or [], entry["id"]),
             }
             for entry in features
         ],
@@ -864,7 +1121,10 @@ def main(argv: list[str] | None = None, root: Path | None = None, stdin=None, st
         return io.fail(f"{argv[0]} failed: {error.strerror or error}")
 
 
-HANDLERS = {"check": command_check, "save": command_save, "verify": command_verify, "focus": command_focus, "clear": command_clear}
+HANDLERS = {
+    "check": command_check, "save": command_save, "plan-input": command_plan_input, "verify": command_verify,
+    "focus": command_focus, "clear": command_clear,
+}
 
 
 if __name__ == "__main__":

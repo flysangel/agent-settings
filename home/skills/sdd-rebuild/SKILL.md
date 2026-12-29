@@ -12,13 +12,17 @@ The maintainer is rebuilding an old project as a new one. The old project's own 
 not summarised into another file. Where the old project has none, or only some, the missing ones are derived from
 its documents, settings, tests and code, every statement with evidence.
 
+Specs say what is built and why, never with which technology. Technical content of the old specs and of their
+`specs/<name>/plan-input.md` is listed for the maintainer to carry over or drop; what is carried goes to the
+constitution or to a `plan-input.md` next to the new spec, which the plan is later made from.
+
 There are two projects. The **new project** is the current folder: everything is written here. The **old project**
 is the path the maintainer gives; it is read and never changed.
 
 You do the conversation and the judgement. A script (`scripts/sdd_rebuild.py`, run only as
 `uv run <this skill's folder>/scripts/sdd_rebuild.py <command>` from the new project's root) does everything that can
 be decided mechanically and prints one JSON object. Its commands: `check`, `files`, `show`, `save`, `preview`,
-`claim`, `verify`, `focus`, `clear`. Progress lives in `.specify/sdd-rebuild/progress.json`, which only `save` writes.
+`claim`, `plan-input`, `verify`, `focus`, `clear`. Progress lives in `.specify/sdd-rebuild/progress.json`, which only `save` writes.
 
 ## Rules for the whole run
 
@@ -26,12 +30,16 @@ be decided mechanically and prints one JSON object. Its commands: `check`, `file
 2. Read only files that `files` lists, one path at a time. Documents and files marked `masked` are read only with
    `show`. Never Grep or Glob inside the old project's folders.
 3. Never read or delete `.sdd-export/` or `.sdd-rebuild/lineage.json` of the old project; they are no longer used.
-4. Before the maintainer confirms the summary, do not call any `speckit-*` skill and do not run `claim` or `focus`.
-5. The constitution and the specs are produced only by Spec Kit (`speckit-constitution`, `speckit-specify`). The one
-   manual edit allowed is removing a statement that has no basis, and only in documents generated in this run.
+4. Before the maintainer confirms the summary, do not call any `speckit-*` skill and do not run `claim`,
+   `plan-input` or `focus`.
+5. The constitution and the specs are produced only by Spec Kit (`speckit-constitution`, `speckit-specify`). The only
+   manual edits allowed are removing a statement that has no basis and removing technical content from a spec, and
+   only in documents generated in this run. A `plan-input.md` is written only by the `plan-input` command.
 6. Ask with AskUserQuestion, one decision per question, the recommended option first with the reason. Use plain text
    only when that tool is not available.
-7. A secret value never appears in the conversation, the progress or a document; mention only the file and the line.
+7. A secret value never appears in the conversation, the progress (`technical` included) or a document; mention only
+   the file and the line. When technical content needs one, record only what is needed ("needs an API key for the
+   payment service, supplied by the maintainer at run time").
 8. Save after every decision with `save`. Never edit the progress file or `.specify/feature.json` by hand.
 9. Do not take in brand-new requirements: say that `/sdd-grill` handles them once the rebuild is finished.
 10. Do not commit or push the generated documents unless the maintainer, or the maintainer's global instructions, ask.
@@ -44,28 +52,42 @@ and say that no document was generated; running `/sdd-rebuild` again continues f
 ## Using the script
 
 Arguments: `check [--old <path>]`; `files [--old <path>] [--scope <path>]...`; `show <path> [--old <path>]
-[--lines <from>-<to>]`; `save [--refresh-source]`; `preview`; `claim <feature id> [--dir <specs/name>]`; `verify`;
-`focus`; `clear`. Without `--old` the script uses the old project in the saved progress.
+[--lines <from>-<to>]`; `save [--refresh-source]`; `preview`; `claim <feature id> [--dir <specs/name>]`;
+`plan-input`; `verify`; `focus`; `clear`. Without `--old` the script uses the old project in the saved progress.
 
 `save` reads the **whole** progress as one JSON object on stdin and replaces what was saved, so always send every
 field, not only the change. The script fills `source`, `baseline`, `saved_at` and `fingerprint`; do not send them.
 Unknown fields are refused. Send exactly these fields (a `null` where the value is not known yet):
 
-- `schema` (2), `tool` (`"sdd-rebuild"`), `old_project` (`old.path` from `check`), `language` (text, or `null` until
+- `schema` (3), `tool` (`"sdd-rebuild"`), `old_project` (`old.path` from `check`), `language` (text, or `null` until
   decided), `phase` (`deciding`, then `confirmed`), `stage` (`reading`, `items`, `summary`).
 - `scope`: `{derive, paths}`; `derive` false means only the canonical documents are used; `paths` are relative.
 - `items`: each has `id` (lowercase letters, digits and single hyphens, unique), `kind` (`principle`, `governance`,
-  `feature`), `title`, `origin` (`document`, `code`, `mixed`), `document` (canonical document path; `null` only when
-  `origin` is `code`), `derived`, `decision` (`null`, `keep`, `modify`, `merge`, `drop`) and `reason` (text or `null`).
+  `feature`), `title`, `origin` (`document`, `code`, `mixed`), `document` (path of the constitution or a `spec.md`,
+  never a `plan-input.md`; `null` only when `origin` is `code`), `derived`, `decision` (`null`, `keep`, `modify`, `merge`, `drop`) and `reason` (text or `null`).
   `derived` is empty when `origin` is `document`, otherwise it holds requirements `{text, evidence, status}` where
   `evidence` lists readable paths of the old project and `status` is `evidenced`, `pending`, `confirmed` or `dropped`.
 - `doubts`: each has `id`, `kind` (`bug`, `contradiction`, `improvement`, `unconfirmed`), `text`, `evidence` (at least
   one path), `item` (an item `id` or `null`), `decision` (`null`, `include`, `modify`, `discard`), `result` (the text
   taken in, else `null`) and `target` (the target entry it joins, else `null`).
+- `technical`: one object per technical item, `[]` when there is none. All eight fields are required:
+
+  | Field | Value |
+  |---|---|
+  | `technical[].id` | Unique among the technical items; same form as an item `id`. |
+  | `technical[].item` | The content, on a single line, without surrounding spaces. |
+  | `technical[].constraint` | `true` for a constraint, `false` for anything else. |
+  | `technical[].scope` | `"project"`, `"feature"`, or `null` while undecided. Always `"feature"` when `constraint` is `false`. |
+  | `technical[].sources` | Every old `spec.md` or `plan-input.md` that states it, at least one. |
+  | `technical[].decision` | `null`, `carry` or `drop`. |
+  | `technical[].principle` | Carried with scope `"project"`: the `id` of the entry in `target.principles` that holds it. Otherwise `null`. |
+  | `technical[].features` | Carried with scope `"feature"`: the `id`s of the entries in `target.features` it concerns, never one with an `existing_spec`. Otherwise `[]`. |
+
 - `constitution`: `{action}` with `create`, `amend`, `keep` or `none`.
-- `target`: `principles`, `governance` and `features`, each a list of `{id, title, from, changes}`; `changes` is the list of decided modifications as text. `from` lists the
-  `id`s of items of the same kind and is never empty, except for a governance rule the maintainer agreed to keep
-  after `confirmed` (Stage 7). A feature also has `depends_on` (earlier feature ids), `existing_spec` (a `specs/<name>`
+- `target`: `principles`, `governance` and `features`, each a list of `{id, title, from, changes}`; `changes` is the
+  list of decided modifications as text. `from` lists the `id`s of items of the same kind and is never empty, except
+  for a principle that a carried technical item points at with `principle`, and for a governance rule the maintainer
+  agreed to keep after `confirmed` (Stage 7). A feature also has `depends_on` (earlier feature ids), `existing_spec` (a `specs/<name>`
   of the new project or `null`), `spec_dir` (only `claim` changes it; send the saved value) and `reviewed`.
 - `generation`: `{constitution}` with `pending`, `written`, `reviewed` or `not-needed`; it is `not-needed` when the
   constitution action is `keep` or `none`.
@@ -76,7 +98,9 @@ Handle these `reason`s instead of stopping; any other one falls under rule 11.
   a decision. `secret`: remove the value from what you send, naming only the file and line. `frozen`: the decisions
   were confirmed; do not retry, tell the maintainer the field cannot change. `source`: the old project cannot be
   reached; ask the maintainer to restore it, then retry. `conflict` and `os-error`: report and stop.
-- `preview` `invalid`: fix each entry of `errors` by its `check`, save, preview again.
+- `preview` `invalid`: fix each entry of `errors` by its `check`, save, preview again. The check `technical` means a
+  technical item has no decision or no valid destination; `uncovered-document` also names an old `plan-input.md` that
+  is in no `sources`.
 - `files` or `show` `not-readable` or `usage`: say which path and the category, then pick another file or leave it
   out. `too-large` means the scope in use is too big: have the maintainer narrow it, try it with `files --scope`, then
   `save` it as `scope: {derive: true, paths: [...]}` and repeat the `show`; `files --scope` alone changes nothing for
@@ -84,11 +108,14 @@ Handle these `reason`s instead of stopping; any other one falls under rule 11.
 - `claim` `not-next`: run `check` and follow `next`. `none`: no finished spec was found, so run `check`; when
   `next.unfilled` names a folder, continue in it as Stage 8 says, otherwise run `speckit-specify` again.
   `ambiguous`: ask which candidate is the one just created, then `claim --dir`. `mismatch` and `secret`: report and stop.
-- `verify` or `focus` `mismatch-documents`: report the `failures` and stop.
+- `plan-input` `spec-missing`: a feature with technical content has no generated spec; run `check` and follow `next`,
+  or report and stop when `next` names no spec to generate. `plan-input-conflict`: see Stage 9.
+- `verify` or `focus` `mismatch-documents`: report the `failures` and stop. The check `plan-input` means a spec's
+  `plan-input.md` is missing, cannot be read, or differs from the summary; see Stage 9.
 
 `save --refresh-source` is for one case: `check` reports `source_changed` while the phase is still `deciding`. After the
 maintainer agrees, run it to take a new snapshot, reread the documents that changed, and set the `decision` of every
-affected item back to `null` so the maintainer decides it again. It cannot be used after confirmation: continue with
+affected item, technical items included, back to `null` so the maintainer decides it again. It cannot be used after confirmation: continue with
 the original snapshot, or, when no document has been generated yet and the maintainer agrees, go back to `deciding`.
 A `frozen` progress is handled the same way.
 
@@ -121,7 +148,15 @@ the `evidence` check use only the saved `scope`. Save again whenever the scope c
 
 Read each document with `show`. Every item a document marks as unconfirmed (`NEEDS CLARIFICATION`, or the same in its
 own language) becomes its own `unconfirmed` doubt, with the document as `evidence`; the maintainer decides each one in
-Stage 5 even when everything is kept, and none is taken as fact.
+Stage 5 even when everything is kept, and none is taken as fact. An open question about technology is not a doubt but
+a technical item.
+
+Collect all technical content of the old specs and of every old `plan-input.md` in `technical`: languages, frameworks,
+libraries, databases, hosting and similar matters. Judge by meaning, not by keyword: a technology that is itself the
+subject of a feature is part of its requirement. Merge identical items into one and record every document that states
+it in `sources`. Do not read an old `plan.md`: it is design, not the maintainer's constraints. Technical principles of
+the old constitution are ordinary `principle` items, not technical items. Where a line reads
+`[line N withheld: looks like a secret]`, record only what is needed, never the value.
 
 To derive, read documents, settings, tests and code structure, one file at a time from `files`, and propose candidate
 items. Write requirements only as current behaviour, each with evidence (file paths). A feature that has a canonical
@@ -148,20 +183,43 @@ new principle, governance rule or feature comes from which old items (`from`), w
 contradiction, quote both sides and ask which holds. Order the features so dependencies come first. A request that
 is not in the old project is not added; point to `/sdd-grill`.
 
+Then decide the technical content. When `technical` is empty, do not ask about it. Otherwise "keep everything" does not
+cover it: list all technical items with their sources first, then ask exactly one question: carry none over, or decide
+one by one. For none, set every `decision` to `drop`. For one by one, ask for each item whether to `carry` or `drop`
+it. Do not discuss or recommend a technology. Classify and place each carried item:
+
+- It is a constraint (`constraint` is `true`) only when the old document states it as something that must be followed;
+  an old `plan-input.md` already says so with `[constraint]` or `[not-a-constraint]`. A preference, or a technical
+  question without an answer, is not a constraint: never ask about its scope, and record it with `scope` `"feature"`
+  and every feature it concerns. The maintainer can correct that in the summary.
+- If the old document already says where a constraint applies, do not ask; one from an old `plan-input.md` applies to
+  that spec's feature. Otherwise save it with `scope` `null` and ask one question, only about that: the whole project,
+  or only this feature.
+- A constraint on the whole project (`scope` `"project"`) goes to `target.principles`, in a new principle (its `from`
+  may be empty) or one it belongs to, and `principle` holds that entry's `id`. An old item whose principle takes it in
+  is no longer `keep` but `modify`. The constitution action becomes `amend` when the new project has a constitution,
+  otherwise `create`, and `generation.constitution` is `pending`. If it conflicts with a principle, quote both sides
+  and ask which holds. If the new project's constitution already covers it, set it to `drop` and say why.
+- A constraint on one feature (`scope` `"feature"`) lists that feature in `features`. A feature that is dropped or
+  matched to an existing spec cannot receive technical content: say so when asking about the item, and offer only the
+  constitution, a feature that will be generated, or `drop`.
+
 ## Stage 6 — Summary and confirmation
 
 Decide `language` before asking for confirmation, because the constitution and the specs are both generated in it.
 
 Run `preview`, fix what it reports, then present kept, modified, merged and dropped items, the conclusion of each
-doubt, the source of each item (document or code), the constitution action and the order of the specs. After the
+doubt, the source of each item (document or code), the constitution action and the order of the specs. From
+`summary.technical`, also present each item in `carried` (whether it is a constraint, and where it goes: which
+principle of the constitution, or the plan of which features) and each item in `dropped` with its sources. After the
 maintainer confirms, `save` with phase `confirmed`; the script then freezes the decisions.
 
 ## Stage 7 — Constitution
 
 Give `speckit-constitution` only the confirmed principles and governance rules. The content of each `target` entry is
 all of: the passage of each `from` item in the old constitution (from `show`; a derived item has none), the `derived`
-requirements of those items whose `status` is not `dropped`, the entry's `changes`, and the `result` of every doubt
-whose `target` is this entry. Where a change or a `result` differs from the old text, it replaces that text. Afterwards
+requirements of those items whose `status` is not `dropped`, the entry's `changes`, the `result` of every doubt whose
+`target` is this entry, and the `item` of every carried technical item whose `principle` is this entry. Where a change or a `result` differs from the old text, it replaces that text. Afterwards
 compare both ways: every confirmed rule is present, and any extra rule is removed or first asked about; a rule kept
 with the maintainer's consent is added to `target.governance` with `from: []`. A rule that was already in the new
 project's constitution is not an extra rule and MUST NOT be removed; only a rule this run added without a basis is
@@ -180,10 +238,12 @@ the feature, which is all of:
 - the feature's `changes`;
 - the `result` of every doubt whose `target` is this feature.
 
-Where a change or a `result` differs from the old text, it replaces that text. Then call `speckit-specify` with all of
-that content (no number is specified; references to an old spec number are replaced by the new spec or the feature
-name; technical details of the old spec are not added), run `claim <feature id>`, compare both ways with the confirmed
-content, then save `reviewed`. Generated specs are written in the decided language (Traditional Chinese by default,
+Where a change or a `result` differs from the old text, it replaces that text. Take out all technical content, carried
+or dropped: never pass any to `speckit-specify`. Then call `speckit-specify` with all of the remaining content (no
+number is specified; references to an old spec number are replaced by the new spec or the feature name), and say that
+technical content is kept elsewhere and that the spec must not contain any, nor list it as left for the plan. If it
+asks about technology, answer that it is not decided in the spec. Run `claim <feature id>`, compare both ways with the
+confirmed content, remove any technical content from the spec, then save `reviewed`. Generated specs are written in the decided language (Traditional Chinese by default,
 normative words in English; follow the language of existing documents in the new project). No file path or code of the
 old project goes into a spec. When generation fails, list what was and was not generated, do not write anything by
 hand, and say that running `/sdd-rebuild` again continues.
@@ -201,7 +261,23 @@ compare again. Do not save `reviewed` until nothing is missing.
 
 ## Stage 9 — Finish
 
-Run `focus`; on `mismatch-documents` report the failures and stop. Otherwise list the location and order of every
-spec, any new requirements left for `/sdd-grill`, and, when there is no constitution, the suggestion to create one with
-`/sdd-grill`. Then run `clear`. Tell the maintainer the next step is `/sdd-drive`, and stop; do not start
-implementing.
+When every spec is reviewed (`next.step` is `focus` or `clear`), run these four commands in this order, each only if
+the previous one succeeded. After an interruption, start again from the first.
+
+1. `plan-input` writes `plan-input.md` for each spec that has technical content. Run it even when there is none (it
+   then writes nothing); files that are already right are listed in `unchanged`.
+2. `verify` checks the documents against the confirmed summary.
+3. `focus` points `.specify/feature.json` at the first new spec.
+4. `clear` removes the progress.
+
+On `plan-input-conflict`, nothing was written: report the paths in `conflicts`. Do not overwrite or delete those files,
+do not run the later commands, and stop; the progress is kept. Ask the maintainer to move them out of the spec folder
+and run `/sdd-rebuild` again, which writes the confirmed content. Do the same when `verify` reports the check
+`plan-input` for a file that differs or cannot be read; if the file is only missing, running `/sdd-rebuild` again
+writes it. On `mismatch-documents` report the failures and stop.
+
+Then report the location and order of every spec, any new requirements left for `/sdd-grill`, and, when there is no
+constitution, the suggestion to create one with `/sdd-grill`. From `specs[].plan_input` of `verify`, list what each
+spec hands to its plan: every item, and whether it is a constraint. Tell the maintainer the next step is `/sdd-drive`,
+which uses each `plan-input.md` automatically; with `/speckit-plan`, the maintainer has to give the spec's
+`plan-input.md` as input. Then stop; do not start implementing.

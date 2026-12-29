@@ -147,6 +147,55 @@ def test_every_canonical_spec_is_readable_whatever_is_excluded(sdd_rebuild, tmp_
         assert shown.code == 0 and shown.out["from"] == "old"
 
 
+PLAN_INPUT = "# Plan input\n\n- [constraint] Use only the standard library\n"
+
+
+@pytest.mark.parametrize("git,ignore", [(False, ""), (True, ""), (True, "specs/\n")])
+def test_every_old_plan_input_is_a_readable_document(sdd_rebuild, tmp_path, git, ignore):
+    folders = ("001-alpha", "build", "050-no-spec")
+    old = make_rebuild_old(tmp_path, git=git, specs={"001-alpha": SPEC, "build": SPEC}, extra={
+        ".gitignore": ignore, "src/a.py": "a\n", "specs/001-alpha/plan.md": "# plan\n",
+        **{f"specs/{name}/plan-input.md": PLAN_INPUT for name in folders}})
+    new = make_rebuild_new(tmp_path)
+    before = tree_snapshot(old, ())
+    wanted = {f"specs/{name}/plan-input.md" for name in folders}
+    checked = run_rebuild(sdd_rebuild, new, "check", "--old", str(old))
+    assert {d["path"] for d in checked.out["old"]["documents"] if d["kind"] == "plan-input"} == wanted
+    for scope in ((), ("--scope", "src")):
+        listed = run_rebuild(sdd_rebuild, new, "files", "--old", str(old), *scope)
+        paths = {f["path"] for f in listed.out["files"]}
+        assert wanted <= paths and "specs/001-alpha/plan.md" not in paths
+    for path in sorted(wanted):
+        shown = run_rebuild(sdd_rebuild, new, "show", path, "--old", str(old))
+        assert shown.code == 0 and shown.out["from"] == "old" and shown.out["text"] == PLAN_INPUT
+    assert run_rebuild(sdd_rebuild, new, "save", stdin=keep_all_progress(old, ["001-alpha", "build"])).code == 0
+    kept = run_rebuild(sdd_rebuild, new, "show", "specs/build/plan-input.md")
+    assert kept.out["from"] == "snapshot" and kept.out["text"] == PLAN_INPUT
+    assert tree_snapshot(old, ()) == before
+
+
+def test_irregular_plan_inputs_are_listed_with_a_reason(sdd_rebuild, tmp_path):
+    old = make_rebuild_old(tmp_path, specs={"001-a": SPEC, "002-b": SPEC}, extra={
+        "specs/001-a/plan-input.md": " \n", "specs/002-b/plan-input.md": b"\xff\xfe bad"})
+    (old / "specs" / "003-c" / "plan-input.md").mkdir(parents=True)
+    new = make_rebuild_new(tmp_path)
+    out = run_rebuild(sdd_rebuild, new, "check", "--old", str(old)).out["old"]
+    assert {i["path"]: i["why"] for i in out["irregular"]} == {
+        "specs/001-a/plan-input.md": "empty", "specs/002-b/plan-input.md": "encoding",
+        "specs/003-c/plan-input.md": "not-regular"}
+    assert not any(d["kind"] == "plan-input" for d in out["documents"])
+
+
+def test_a_secret_line_of_an_old_plan_input_is_withheld(sdd_rebuild, tmp_path):
+    old = make_rebuild_old(tmp_path, specs={"001-a": SPEC}, extra={
+        "specs/001-a/plan-input.md": f"- [constraint] {fake_secret_line()}\n"})
+    new = make_rebuild_new(tmp_path)
+    checked = run_rebuild(sdd_rebuild, new, "check", "--old", str(old))
+    assert next(d for d in checked.out["old"]["documents"] if d["kind"] == "plan-input")["masked"] is True
+    shown = run_rebuild(sdd_rebuild, new, "show", "specs/001-a/plan-input.md", "--old", str(old))
+    assert shown.out["withheld"] == [1] and "FAKEvalue123" not in shown.raw.decode()
+
+
 def link(path: Path, target: str) -> None:
     """A relative symbolic link to a file; the test is skipped where the platform does not allow one."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -204,6 +253,17 @@ def test_a_link_to_a_readable_file_stays_readable_and_one_to_outside_does_not(sd
     paths = [f["path"] for f in run_rebuild(sdd_rebuild, new, "files", "--old", str(old)).out["files"]]
     assert "good.txt" in paths and "rules.txt" in paths and "bad.txt" not in paths
     assert run_rebuild(sdd_rebuild, new, "show", "good.txt", "--old", str(old)).out["text"] == "a\n"
+
+
+def test_a_linked_plan_input_is_not_a_document(sdd_rebuild, tmp_path):
+    old = make_rebuild_old(tmp_path, specs={"001-a": SPEC})
+    (tmp_path / "outside.md").write_text(PLAN_INPUT)
+    link(old / "specs" / "001-a" / "plan-input.md", "../../../outside.md")
+    new = make_rebuild_new(tmp_path)
+    out = run_rebuild(sdd_rebuild, new, "check", "--old", str(old)).out["old"]
+    assert out["irregular"] == [{"path": "specs/001-a/plan-input.md", "why": "not-regular"}]
+    shown = run_rebuild(sdd_rebuild, new, "show", "specs/001-a/plan-input.md", "--old", str(old))
+    assert shown.out["reason"] == "not-readable"
 
 
 def test_a_link_to_a_file_git_ignores_is_ignored(sdd_rebuild, tmp_path):

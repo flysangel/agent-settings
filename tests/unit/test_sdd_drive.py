@@ -429,7 +429,7 @@ def test_output_is_one_utf8_json_object_with_lf_and_indent_two(drive_module, tmp
     assert text == json.dumps(json.loads(text), ensure_ascii=False, indent=2) + "\n"
     assert list(result.json) == ["speckit", "missing", "claude", "git", "branch", "own_dir", "running",
                                  "running_attempt", "driver", "last_attempt", "pending_finalize", "dirty", "leftovers",
-                                 "specs", "next"]
+                                 "specs", "plan_inputs", "next"]
 
 
 def test_non_ascii_is_kept_as_is(drive_module, tmp_path):
@@ -1197,9 +1197,9 @@ def test_status_prerequisite_order(m, tmp_path, monkeypatch):
     plain.mkdir()
     result = drive(m, plain, "status")
     assert (result.code, result.json["reason"], result.json["speckit"]) == (3, "speckit-missing", "missing")
-    assert list(result.json)[:15] == ["speckit", "missing", "claude", "git", "branch", "own_dir", "running",
+    assert list(result.json)[:16] == ["speckit", "missing", "claude", "git", "branch", "own_dir", "running",
                                       "running_attempt", "driver", "last_attempt", "pending_finalize", "dirty",
-                                      "leftovers", "specs", "next"]
+                                      "leftovers", "specs", "plan_inputs", "next"]
 
     partial = make_project(tmp_path, "partial", skills=("speckit-plan",))
     result = drive(m, partial, "status")
@@ -1303,7 +1303,8 @@ def test_last_attempt_and_running_attempt(m, tmp_path):
     with hold_lock(root):
         data = status(m, root)
     assert data["last_attempt"] == {"spec": "001-alpha", "phase": "plan", "outcome": "interrupted", "auto": False,
-                                    "limit": None, "auto_resume": None, "ended_at": T1, "batches": [], "unbatched": None}
+                                    "limit": None, "auto_resume": None, "ended_at": T1, "batches": [], "unbatched": None,
+                                    "plan_input": []}
     assert data["running_attempt"] == {"spec": "001-alpha", "phase": "plan", "model": "opus", "started_at": T1,
                                        "limit": None, "auto_resume": None}
     assert data["next"]["action"] == "wait" and data["next"]["spec"] == "001-alpha"
@@ -1616,8 +1617,8 @@ def test_watch_output_fields(m, tmp_path, monkeypatch):
     assert list(view) == ["spec", "phase", "outcome", "auto", "counts_as_failure", "model", "model_used", "reason",
                           "session_id", "resume", "resume_failed", "duration_seconds", "summary", "failure", "detail",
                           "limit", "convergence", "findings", "findings_total", "auto_resume", "permission_denials",
-                          "batches", "unbatched"]
-    assert (view["batches"], view["unbatched"]) == ([], None)
+                          "batches", "unbatched", "plan_input"]
+    assert (view["batches"], view["unbatched"], view["plan_input"]) == ([], None, [])
     assert view["permission_denials"] == ["WebFetch"]
     assert isinstance(view["duration_seconds"], int) and view["reason"] == "Design."
     assert data["state_after"] == {"state": "planned", "next_phase": "tasks", "tasks_total": 0, "tasks_open": 0}
@@ -2432,7 +2433,7 @@ def test_finalize_records_interrupted_with_the_fingerprint(m, tmp_path):
     assert result.code == 0, result.describe()
     data = result.json
     assert list(data) == ["spec", "phase", "model", "started_at", "outcome", "auto_resume", "state_after", "batches",
-                          "unbatched"]
+                          "unbatched", "plan_input"]
     assert (data["batches"], data["unbatched"]) == ([], None)
     assert (data["spec"], data["phase"], data["model"], data["started_at"], data["outcome"]) == (
         "001-alpha", "plan", "opus", T0, "interrupted")

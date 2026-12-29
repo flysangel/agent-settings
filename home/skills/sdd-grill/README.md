@@ -26,16 +26,44 @@
    能查到的事自己查，不問你。
 2. 依序追問：先 constitution 的**原則**，再**功能清單**與相依關係，然後**逐一**討論每個功能的使用情境、範圍與邊界情況。
    每則訊息只有一題，以 `AskUserQuestion` 呈現，建議排第一並附理由；含糊的回答會繼續追問，矛盾會被指出；
-   語言、框架、資料庫等技術選型只記為「留給 plan」。
-3. 全部有結論或已延後時，呈現摘要：已決定、已延後與原因、留給 plan、依相依排列的功能順序。
+   不討論也不推薦技術，你提到的技術內容依[下一節](#技術內容)記錄。
+3. 全部有結論或已延後時，呈現摘要：已決定、已延後與原因、每項技術內容（是否為限制與去處）、依相依排列的功能順序。
    **你確認之前，constitution 與 `specs/` 不會有任何寫入。**
 4. 確認後依序以 Skill 工具呼叫 `speckit-constitution`（只在需要新建或你同意修訂時）與 `speckit-specify`（一次一個功能，
    被依賴的在前），所以 spec 的編號就是建議的施工順序，並接在既有 spec 之後。產生後逐條比對摘要，
-   多出的規則移除或先問你。
-5. 執行 `verify` 檢查結果、`focus` 指向第一份新 spec、`clear` 清除進度，列出每份 spec 的位置、相依與建議順序。
-   下一步是由你輸入 `/sdd-drive`，也可以依序用原生的 `/speckit-plan`。sdd-grill 在這裡停止。
+   多出的規則移除或先問你，spec 中的技術內容一律移除。
+5. 執行 `plan-input` 寫出各 spec 的 `plan-input.md`、`verify` 檢查結果、`focus` 指向第一份新 spec、`clear` 清除進度，
+   列出每份 spec 的位置、相依、要交給 plan 的內容與建議順序。下一步是由你輸入 `/sdd-drive`（自動使用 `plan-input.md`），
+   也可以依序用原生的 `/speckit-plan`（要自己把該檔作為輸入）。sdd-grill 在這裡停止。
    需求只涉及原則、沒有任何功能時，只建立或修訂 constitution，不產生 spec，`.specify/feature.json` 不變；
    下一步是檢查既有 spec 是否需要依新原則調整。
+
+## 技術內容
+
+spec 只寫「做什麼」與「為什麼」。你提到的技術內容分成**限制**（說死、必須遵守）與**非限制**（偏好或還沒有答案的問題），
+不寫進 `spec.md`：
+
+| 內容 | 去處 |
+|---|---|
+| 整個專案的限制 | constitution 的原則 |
+| 單一功能的限制、非限制 | `specs/<name>/plan-input.md`，與 spec 一起 commit |
+
+限制沒說明範圍時只問一題：整個專案，還是這個功能；非限制不發問。批次中沒有任何功能時，非限制沒有地方保存，
+只列在「已延後」。
+
+`plan-input.md` 可以直接修改（內容不得含密碼、金鑰、權杖等機密值）：
+
+```markdown
+<!-- 說明文字 -->
+# Plan input
+
+- [constraint] 只使用標準函式庫
+- [not-a-constraint] 偏好單一執行檔
+```
+
+一行一項，以 `[constraint]` 或 `[not-a-constraint]` 開頭；縮排兩個以上空白的下一行接續該項。
+可以有空白行、`#` 標題與 `<!-- -->` 註解；其他任何一行都是問題，會讓 `/sdd-drive` 停下來。
+檔案已存在且內容不同時，sdd-grill 不覆蓋它，回報後停止。
 
 ## 進度
 
@@ -45,6 +73,7 @@
 - 中途結束、產生失敗或檢查不通過時保留進度，再次執行 `/sdd-grill` 會從上次的地方接續；文件成功產生後清除。
   確認摘要之後接續時，同樣可以選擇重新開始：只清除進度，已產生的 constitution 與 spec 原樣保留給你處理。
   檢查不通過的原因若是既有 spec 或 constitution 在期間被修改，重跑也會停在同一處：把它還原後再執行，或選擇重新開始。
+- 這次更新前存下的進度無法接續（顯示為無法讀取）；部署更新前，先完成或放棄進行中的討論。
 - 不記錄機密：Claude 只記下「需要什麼」，腳本也會拒絕寫入看起來像密碼、金鑰、權杖的值（樣式比對，無法涵蓋所有情況）。
   進度檔被手動加入這類內容時，腳本把它當成無法讀取、不顯示內容；請自行移除後重新執行，或選擇重新開始（會刪除該檔）。
 - 「專案在上次討論之後有變更」只看三件事：constitution、每份 `spec.md` 的內容，以及 git 的 `HEAD`。
@@ -67,6 +96,6 @@
 
 ## 腳本
 
-`scripts/sdd_grill.py` 有五個指令：`check`、`save`、`verify`、`focus`、`clear`，輸出一律是 stdout 上的一份 JSON。
-結束碼：0 成功；1 輸入無效、檢查不通過或資料夾衝突；3 Spec Kit 未導入或不完整（只有 `check`）。
-介面細節見 `specs/005-sdd-grill/contracts/cli.md`。
+`scripts/sdd_grill.py` 有六個指令：`check`、`save`、`plan-input`、`verify`、`focus`、`clear`，輸出一律是 stdout 上的一份 JSON。
+結束碼：0 成功；1 輸入無效、檢查不通過、`plan-input.md` 或資料夾衝突；3 Spec Kit 未導入或不完整（只有 `check`）。
+介面細節見 `specs/005-sdd-grill/contracts/cli.md` 與 `specs/014-tech-placement/contracts/cli.md`。
