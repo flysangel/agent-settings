@@ -246,3 +246,9 @@ description: "012 sdd-rebuild 以舊專案的 constitution 與 spec 重生：任
 ## Phase 12: Convergence
 
 - [X] T063 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 補完 T059 未涵蓋的路徑，讓所有指令遇到不是有效 UTF-8 的名稱時仍輸出一個 UTF-8 JSON 物件：`read_documents` 遇到名稱不是有效 UTF-8 的 `specs/<資料夾>/spec.md` 時不列為正規文件，改以可編碼的路徑列入 `irregular`（`why` 用既有的 `encoding`）；`show` 的路徑參數與 `--old` 不是有效 UTF-8 時以既有的 `reason` 拒絕，輸出中的路徑與 `error` 都能編碼。目前 `check`、`files`（含 `specs/002-\xff/spec.md` 的舊專案，有 git 與沒有 git 皆然）、`show` 與 `check --old` 在 `dumps` 以 `UnicodeEncodeError` 中斷，沒有 JSON 也沒有 `reason`。在 `tests/unit/test_sdd_rebuild_scan.py` 加入測試（平台無法建立這種檔名時略過） per contracts/cli.md 共同規則、FR-001、T059 (partial)
+
+---
+
+## Phase 13: Convergence
+
+- [ ] T064 在 `home/skills/sdd-rebuild/scripts/sdd_rebuild.py` 與 `home/skills/sdd-rebuild/SKILL.md` 補上 `speckit-specify` 中途中斷的處理：它先把範本寫入 `spec.md` 再填內容，若在兩者之間中斷，留下的 `spec.md` 仍是未填寫的範本（含 `[FEATURE NAME]`）或空白，不可視為已產生。`check` 的 `next` 不可因此要求 `claim`，`claim` 不可記錄它（以既有的 reason 拒絕，並讓輸出看得出是哪個資料夾，例如列入 `incomplete`），已記錄的 spec 若是未填寫的範本或空白，`verify`、`focus` MUST 回報失敗；目前 `next` 為 `claim`、`claim` 成功，標為 `reviewed` 後 `verify` 與 `focus` 也通過。SKILL.md 階段 8 明寫接續方式：以 `speckit-specify` 支援的 `SPECIFY_FEATURE_DIRECTORY` 指定同一個資料夾重新產生，不手動補寫，也不另外產生重複的資料夾；比對後發現缺少確認過的內容時用同樣方式處理，補齊前不存 `reviewed`。在 `tests/unit/test_sdd_rebuild.py` 與 `tests/unit/test_sdd_rebuild_skill.py` 加入測試，並同步更新 `contracts/cli.md` per FR-022、SC-003 (partial)
