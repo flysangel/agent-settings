@@ -743,6 +743,66 @@ def test_interrupted_run_continues_with_claim_not_a_second_specify(sdd_rebuild, 
     assert out["changed"] == ["specs"]
 
 
+SPEC_TEMPLATE = "# Feature Specification: [FEATURE NAME]\n\n## Requirements\n\n- **FR-001**: System MUST [capability]\n"
+UNFILLED = pytest.mark.parametrize("unfilled", [SPEC_TEMPLATE, SPEC_TEMPLATE.replace("\n", "\r\n"), " \n\n", "\ufeff"],
+                                   ids=["template", "template-crlf", "blank", "bom-only"])
+
+
+@UNFILLED
+def test_an_unfilled_spec_is_not_generated_and_continues_in_the_same_folder(sdd_rebuild, pair, unfilled):
+    old, new = pair
+    progress = confirmed(start(sdd_rebuild, old, new))
+    save(sdd_rebuild, new, progress)
+    simulate_constitution(new)
+    progress["generation"]["constitution"] = "reviewed"
+    save(sdd_rebuild, new, progress)
+    write_tree(new, {"specs/000-notes/notes.md": "# n\n"})
+    folder = simulate_specify(new, "alpha", unfilled)
+    step = run_rebuild(sdd_rebuild, new, "check").out["next"]
+    assert step == {"step": "specify", "feature": "001-alpha", "candidates": [], "unfilled": [folder]}
+    before = tree_snapshot(new, ())
+    refused = run_rebuild(sdd_rebuild, new, "claim", "001-alpha")
+    assert refused.code == 1 and refused.out["reason"] == "none"
+    assert refused.out["incomplete"] == ["specs/000-notes", folder]
+    chosen = run_rebuild(sdd_rebuild, new, "claim", "001-alpha", "--dir", folder)
+    assert chosen.code == 1 and chosen.out["reason"] == "usage" and folder in chosen.out["incomplete"]
+    assert tree_snapshot(new, ()) == before
+    # filled in at the same place, it can be claimed; the marker may appear in the text of a finished spec
+    write_tree(new, {f"{folder}/spec.md": SPECS["001-alpha"] + "- FR-002: It MUST reject `[FEATURE NAME]`.\n"})
+    assert run_rebuild(sdd_rebuild, new, "check").out["next"]["step"] == "claim"
+    assert run_rebuild(sdd_rebuild, new, "claim", "001-alpha").out["spec_dir"] == folder
+
+
+@UNFILLED
+def test_verify_and_focus_refuse_a_recorded_spec_that_is_unfilled(sdd_rebuild, pair, unfilled):
+    old, new = pair
+    _, dirs = full_run(sdd_rebuild, old, new)
+    write_tree(new, {f"{dirs['002-beta']}/spec.md": unfilled})
+    before = tree_snapshot(new, ())
+    for command in ("verify", "focus"):
+        result = run_rebuild(sdd_rebuild, new, command)
+        assert result.code == 1 and result.out["reason"] == "mismatch-documents"
+        assert [f["check"] for f in result.out["failures"]] == ["spec-unfilled"]
+        assert dirs["002-beta"] in result.out["failures"][0]["detail"]
+    assert tree_snapshot(new, ()) == before
+
+
+def test_an_unfilled_spec_still_blocks_going_back(sdd_rebuild, pair):
+    old, new = pair
+    progress = start(sdd_rebuild, old, new)
+    save(sdd_rebuild, new, confirmed(progress))
+    simulate_specify(new, "alpha", SPEC_TEMPLATE)
+    assert save(sdd_rebuild, new, progress).out["reason"] == "frozen"
+
+
+def test_an_unfilled_existing_spec_cannot_be_matched(sdd_rebuild, tmp_path):
+    old = make_rebuild_old(tmp_path, specs=SPECS)
+    new = make_rebuild_new(tmp_path, specs={"010-existing": SPEC_TEMPLATE})
+    progress = keep_all_progress(old, ["001-alpha", "002-beta", "003-gamma"])
+    progress["target"]["features"][0]["existing_spec"] = "specs/010-existing"
+    assert confirm_errors(sdd_rebuild, new, progress)[1] == {"existing-spec"}
+
+
 def test_no_lineage_is_written_anywhere(sdd_rebuild, tmp_path):
     old = make_rebuild_old(tmp_path, specs=SPECS)
     new = make_rebuild_new(tmp_path)

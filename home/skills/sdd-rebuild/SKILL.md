@@ -81,7 +81,8 @@ Handle these `reason`s instead of stopping; any other one falls under rule 11.
   out. `too-large` means the scope in use is too big: have the maintainer narrow it, try it with `files --scope`, then
   `save` it as `scope: {derive: true, paths: [...]}` and repeat the `show`; `files --scope` alone changes nothing for
   `show` or for the `evidence` check of `save`, which use only the saved `scope`.
-- `claim` `not-next`: run `check` and follow `next`. `none`: no new folder was made, so run `speckit-specify` again.
+- `claim` `not-next`: run `check` and follow `next`. `none`: no finished spec was found, so run `check`; when
+  `next.unfilled` names a folder, continue in it as Stage 8 says, otherwise run `speckit-specify` again.
   `ambiguous`: ask which candidate is the one just created, then `claim --dir`. `mismatch` and `secret`: report and stop.
 - `verify` or `focus` `mismatch-documents`: report the `failures` and stop.
 
@@ -186,6 +187,17 @@ content, then save `reviewed`. Generated specs are written in the decided langua
 normative words in English; follow the language of existing documents in the new project). No file path or code of the
 old project goes into a spec. When generation fails, list what was and was not generated, do not write anything by
 hand, and say that running `/sdd-rebuild` again continues.
+
+`speckit-specify` writes the template to `spec.md` first and fills it in afterwards, so an interruption can leave a
+`spec.md` that is blank or still the template. That is not a generated spec: `next` stays `specify` and
+`next.unfilled` lists the folder (`claim` lists it in `incomplete`). Regenerate it in the same folder: call
+`speckit-specify` again with the whole confirmed content and `SPECIFY_FEATURE_DIRECTORY=specs/<name>` naming that
+folder, then `claim`. Never fill it in by hand and never let a second folder be created for the same feature. When
+`next.unfilled` has more than one folder, ask the maintainer which one belongs to this feature.
+
+Do the same when the comparison finds that confirmed content is missing, or that a claimed `spec.md` is blank or still
+the template: regenerate with `SPECIFY_FEATURE_DIRECTORY` set to the recorded `spec_dir`, do not `claim` it again, and
+compare again. Do not save `reviewed` until nothing is missing.
 
 ## Stage 9 — Finish
 

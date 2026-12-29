@@ -1114,9 +1114,10 @@ def confirm_problems(progress: dict, snapshot: dict, root: Path | None) -> list[
         existing = feature["existing_spec"]
         if existing is None:
             continue
-        found = root is not None and (root / existing / "spec.md").is_file()
+        found = root is not None and (root / existing / "spec.md").is_file() and not spec_unfilled(root, existing)
         if not found or existing in existing_seen:
-            err("existing-spec", f"target.features[{i}].existing_spec", f"{existing} is not an existing spec of the new project or is used twice")
+            err("existing-spec", f"target.features[{i}].existing_spec",
+                f"{existing} is not an existing, filled-in spec of the new project or is used twice")
         existing_seen.append(existing)
 
     has_principles = bool(target["principles"])
@@ -1153,8 +1154,21 @@ def generated(progress: dict) -> list[dict]:
     return [f for f in progress["target"]["features"] if f["existing_spec"] is None]
 
 
+def spec_unfilled(root: Path, folder: str) -> bool:
+    """True when folder/spec.md exists but is blank or still the template: speckit-specify writes the template first.
+
+    Only a heading counts, so that a finished spec may mention the marker in its text.
+    """
+    path = root / folder / "spec.md"
+    if not path.is_file():
+        return False
+    text = path.read_bytes().decode("utf-8-sig", errors="replace")
+    return not text.strip() or any(line.startswith("#") and marker in line for line in text.splitlines()
+                                   for marker in TEMPLATE_MARKERS["spec"])
+
+
 def candidates_of(root: Path, progress: dict) -> tuple[list[str], list[str]]:
-    """New spec folders a claim may record, and new folders without a spec.md."""
+    """New spec folders a claim may record, and new folders whose spec.md is missing or not filled in."""
     baseline = (progress.get("baseline") or {}).get("specs") or {}
     recorded = {f.get("spec_dir") for f in progress["target"]["features"]} | \
                {f.get("existing_spec") for f in progress["target"]["features"]}
@@ -1165,7 +1179,8 @@ def candidates_of(root: Path, progress: dict) -> tuple[list[str], list[str]]:
             folder = f"{SPECS_DIR}/{entry.name}"
             if entry.is_symlink() or not entry.is_dir() or f"{folder}/spec.md" in baseline or folder in recorded:
                 continue
-            (candidates if (entry / "spec.md").is_file() else incomplete).append(folder)
+            ready = (entry / "spec.md").is_file() and not spec_unfilled(root, folder)
+            (candidates if ready else incomplete).append(folder)
     return candidates, incomplete
 
 
@@ -1175,7 +1190,7 @@ def focus_target(progress: dict) -> str | None:
 
 
 def next_step(root: Path, progress: dict | None) -> dict:
-    step = {"step": "start", "feature": None, "candidates": []}
+    step = {"step": "start", "feature": None, "candidates": [], "unfilled": []}
     if progress is None:
         return step
     if progress["phase"] == "deciding":
@@ -1187,10 +1202,10 @@ def next_step(root: Path, progress: dict | None) -> dict:
         return {**step, "step": "review-constitution"}
     for feature in generated(progress):
         if feature["spec_dir"] is None:
-            candidates, _ = candidates_of(root, progress)
-            if candidates:
-                return {"step": "claim", "feature": feature["id"], "candidates": candidates}
-            return {**step, "step": "specify", "feature": feature["id"]}
+            candidates, incomplete = candidates_of(root, progress)
+            unfilled = [folder for folder in incomplete if spec_unfilled(root, folder)]
+            return {"step": "claim" if candidates else "specify", "feature": feature["id"], "candidates": candidates,
+                    "unfilled": unfilled}
         if not feature["reviewed"]:
             return {**step, "step": "review", "feature": feature["id"]}
     target = focus_target(progress)
@@ -1481,7 +1496,9 @@ def documents_generated(root: Path, previous: dict) -> bool:
     baseline = previous["baseline"]
     if baseline is not None and G().fingerprint(root)["constitution"] != baseline["constitution"]:
         return True
-    return bool(candidates_of(root, previous)[0])
+    # An unfilled spec.md counts too: confirming again would put it in the baseline and it could never be claimed.
+    candidates, incomplete = candidates_of(root, previous)
+    return bool(candidates) or any(spec_unfilled(root, folder) for folder in incomplete)
 
 
 def frozen_problem(root: Path, progress: dict, previous: dict) -> str | None:
@@ -1648,7 +1665,7 @@ def confirmed_progress(io: Io) -> tuple[dict | None, int | None]:
 
 NOT_NEXT = "{} is not the next feature whose spec is to be generated"
 CLAIM_ERRORS = {
-    "none": "no new spec folder with a spec.md was found; speckit-specify did not generate the spec",
+    "none": "no new spec folder with a filled-in spec.md was found; speckit-specify did not generate the spec",
     "ambiguous": "more than one new spec folder was found; choose one with --dir after the maintainer confirms",
     "mismatch": "the new spec folder is not the one .specify/feature.json points at; confirm it and use --dir",
 }
@@ -1722,6 +1739,11 @@ def verify_documents(root: Path, progress: dict) -> dict:
         if feature["existing_spec"] is not None and not (root / feature["existing_spec"] / "spec.md").is_file():
             failures.append({"check": "existing-spec-missing", "detail": f'feature "{feature["id"]}" is matched to '
                              f'{feature["existing_spec"]}, but its spec.md does not exist'})
+    for feature in features:
+        folder = feature["spec_dir"] or feature["existing_spec"]
+        if folder is not None and spec_unfilled(root, folder):
+            failures.append({"check": "spec-unfilled", "detail": f'feature "{feature["id"]}" records {folder}, but '
+                             f"{folder}/spec.md is blank or still the unfilled template"})
     if progress["generation"]["constitution"] not in ("reviewed", "not-needed"):
         failures.append({"check": "not-reviewed", "detail": "the constitution was not compared with the summary yet"})
     for feature in features:

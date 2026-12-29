@@ -324,3 +324,16 @@ def test_constitution_language_is_decided_before_confirmation():
     seven = section(body, "## Stage 7", "## Stage 8")
     assert "`language`" in six and "before" in six
     assert "decided language" in seven and "Traditional Chinese" in seven
+
+
+def test_stage_8_regenerates_an_unfilled_or_incomplete_spec_in_the_same_folder():
+    body = text(SKILL_MD)
+    eight = section(body, "## Stage 8", "## Stage 9")
+    for words in ("still the template", "`next.unfilled`", "`incomplete`", "SPECIFY_FEATURE_DIRECTORY", "same folder",
+                  "by hand", "second folder", "content is missing", "Do not save `reviewed` until"):
+        assert words in eight, words
+    using = section(body, "## Using the script", "## Stage 1")
+    assert "`next.unfilled`" in using and "Stage 8" in using
+    contract = text(CLI_MD)
+    for words in ("`unfilled`", "`incomplete`", "`spec-unfilled`"):
+        assert words in contract, words

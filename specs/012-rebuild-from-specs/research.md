@@ -111,3 +111,13 @@
 - **Rationale**: 在單一輸出點處理，任何指令都不會因名稱而沒有 JSON；參數本身無法使用，不是舊專案不存在，所以 `--old` 用 `usage`，
   不用 `old-missing`。
 - **Alternatives considered**: 每個指令各自處理（容易遺漏）；新增 reason（contract 已有的足夠）。
+
+## R14 `speckit-specify` 中途中斷留下的範本（T064）
+
+- **Decision**: `spec.md` 是空白，或有標題行仍含 `[FEATURE NAME]` 時，視為未填寫。`check` 停在 `specify` 並以 `next.unfilled` 列出資料夾；
+  `claim` 沿用 `none`、`usage`，資料夾列入 `incomplete`；`verify`、`focus` 回報 `spec-unfilled`。接續時以 `SPECIFY_FEATURE_DIRECTORY`
+  指定同一個資料夾重新產生。`existing_spec` 指向未填寫的 spec 時，確認前就以 `existing-spec` 拒絕。
+- **Rationale**: 只看標題行，已完成的 spec 才能在內文提到這個標記。`incomplete` 也包含原本就沒有 `spec.md` 的資料夾（例如筆記），
+  不可拿來重新產生，所以 `next` 另用 `unfilled`。未填寫的 `spec.md` 仍會阻止退回 `deciding`，否則再次確認會把它記進 `baseline`，
+  之後無法 `claim`。確認後決定已凍結且既有 spec 不可改動，所以對應到未填寫的既有 spec 要在確認前擋下。
+- **Alternatives considered**: 刪除未填寫的資料夾再重新產生（違反原則 III，也可能刪到維護者的檔案）；新增 `claim` 的 reason（既有的足夠）。

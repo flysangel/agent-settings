@@ -104,7 +104,7 @@
 | `disposition` | `keep`：恰好在一個 `target` 項目，且 `from` 只有它、`changes` 為空；`modify`：在一個以上 `target` 項目，且有 `changes`、`dropped` 的需求或納入的疑點；`merge`：恰好在一個 `target` 項目，`from` 至少兩個；`drop`：不在任何 `from` | FR-011 |
 | `doubt-target` | `include`、`modify` 的疑點有 `result` 且 `target` 存在 | FR-007 |
 | `order` | 有 `existing_spec` 的功能排在最前；相依的功能在前 | FR-014 |
-| `existing-spec` | `existing_spec` 存在於新專案，且不重複 | FR-017 |
+| `existing-spec` | `existing_spec` 存在於新專案、不是空白或未填寫的範本，且不重複 | FR-017 |
 | `constitution` | 新專案已有 constitution 時只能 `keep` 或 `amend`；`target` 沒有原則時只能 `keep` 或 `none`；其他情況為 `create` | FR-017 |
 | `language` | 不為 `null` | FR-024 |
 | `empty` | `target.features` 至少一項 | FR-010 |
@@ -125,4 +125,5 @@
   只有 `generation`、`reviewed` 可以往前，`spec_dir` 只由 `claim` 改變。例外：`target.governance` 可在後面新增
   經維護者同意保留的規則，其 `from` 為 `[]`（FR-015 的「先經維護者同意才保留」）。
 - 尚未產生任何文件時，可以退回 `deciding`；之後不行。「已產生」包含尚未記錄在進度中的文件：constitution 與 `baseline` 不同，
-  或有尚未 `claim` 的新 spec 資料夾（含 `spec.md`）。
+  或有尚未 `claim` 的新 spec 資料夾（含 `spec.md`，即使仍是空白或未填寫的範本）。
+- `spec.md` 是空白或未填寫的範本時不算已產生：停在 `specify`，在同一個資料夾重新產生後才能 `claim`。
