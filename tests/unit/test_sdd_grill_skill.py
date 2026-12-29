@@ -1,7 +1,8 @@
 """Structure and content tests for home/skills/sdd-grill/.
 
 The contract is specs/005-sdd-grill/contracts/skill.md, specs/014-tech-placement/contracts/skill.md for
-technical content, and specs/015-document-checks/contracts/skill.md for governance rules and the sync report.
+technical content, and specs/015-document-checks/contracts/skill.md for governance rules, the sync report and
+the quality checklist.
 The checks look for key phrases and the order of sections; they prove that the required instructions are
 present, not that Claude follows them.
 """
@@ -633,6 +634,55 @@ def test_final_report_lists_the_sync_report():
     has_all(finish[split:], "main points of the sync report")
 
 
+# ----------------------------------- quality checklist (015 contracts/skill.md)
+
+
+def quality_rule() -> str:
+    generate = section(GENERATE)
+    return generate[generate.index("- if you changed the spec, its quality checklist") : generate.index("4. **then go to")]
+
+
+def test_changed_spec_gets_its_quality_checklist_rechecked():
+    rule = quality_rule()
+
+    has_all(rule, "`checklists/requirements.md`", "every item", "final version", "before moving to the next feature")
+    has_all(rule, "re-validate spec quality checklist", ".claude/skills/speckit-clarify/skill.md")
+    has_all(rule, "only toggle the markers whose state changed", "change nothing else")
+    generate = section(GENERATE)
+    assert generate.index("compare it with the summary. spec kit fills in") < generate.index(rule)
+    assert generate.index("remove any technical content from the spec") < generate.index(rule)
+
+
+def test_quality_recheck_has_limits():
+    rule = quality_rule()
+
+    has_all(rule, "do not change the spec again", "if you did not change the spec, do not re-check")
+    has_all(rule, "never invoke `speckit-specify` or `speckit-clarify` just for this", "do not create it")
+
+
+def test_allowed_manual_edits_include_the_quality_markers():
+    generate = section(GENERATE)
+
+    has_all(generate[generate.index("the only edits you make yourself") :], "toggling the markers")
+
+
+def test_resume_confirmed_repeats_the_check_of_the_last_recorded_spec():
+    confirmed = confirmed_branch(section(RESUME))
+    cont = confirmed[confirmed.index("**continue**") : confirmed.index("**start over**")]
+
+    has_all(cont, "last recorded spec", "for that spec only", "repeat the comparison", "quality checklist once")
+    has_all(cont, "even if you change nothing")
+    assert cont.index("last recorded spec") < cont.index("not generated yet; if none are missing")
+
+
+def test_final_report_lists_open_quality_items():
+    finish = section(FINISH)
+    report = finish[finish.index("when `feature_directory` is a folder") : finish.index("when `feature_directory` is `null`")]
+
+    has_all(report, "items that still fail", "`open`", "`quality`", "`/sdd-drive` will stop before implementing")
+    has_all(report, "when `quality` is `null`", "no readable quality checklist", "never affects `ok`")
+
+
 # ------------------------------------------------------- folder and README
 
 
@@ -683,6 +733,13 @@ def test_readme_covers_governance_rules_and_the_sync_report():
     readme = text(README_MD)
 
     for needle in ("修訂程序", "版本規則", "遵循檢查", "建議值", "同步報告", "Sync Impact Report"):
+        assert needle in readme, needle
+
+
+def test_readme_covers_the_quality_checklist():
+    readme = text(README_MD)
+
+    for needle in ("重新檢查品質", "checklists/requirements.md", "仍不通過的項目"):
         assert needle in readme, needle
 
 

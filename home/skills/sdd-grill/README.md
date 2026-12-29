@@ -32,9 +32,12 @@
    **你確認之前，constitution 與 `specs/` 不會有任何寫入。**
 4. 確認後依序以 Skill 工具呼叫 `speckit-constitution`（只在需要新建或你同意修訂時）與 `speckit-specify`（一次一個功能，
    被依賴的在前），所以 spec 的編號就是建議的施工順序，並接在既有 spec 之後。產生後逐條比對摘要，
-   沒有依據的規則移除或先問你，spec 中的技術內容一律移除。
+   沒有依據的規則移除或先問你，spec 中的技術內容一律移除。修改過 spec 就依最後版本重新檢查品質，
+   更新該 spec 的 `checklists/requirements.md`（只切換有變的勾選標記；檔案不存在時不建立）；沒有修改就不重新檢查，
+   只有中斷後接續時，會對最後一份已記錄的 spec 重做一次比對與檢查。
 5. 執行 `plan-input` 寫出各 spec 的 `plan-input.md`、`verify` 檢查結果、`focus` 指向第一份新 spec、`clear` 清除進度，
-   列出每份 spec 的位置、相依、要交給 plan 的內容與建議順序。下一步是由你輸入 `/sdd-drive`（自動使用 `plan-input.md`），
+   列出每份 spec 的位置、相依、要交給 plan 的內容、品質檢查仍不通過的項目與建議順序。
+   品質檢查不通過不算失敗，但 `/sdd-drive` 會在實作該 spec 前因此停止。下一步是由你輸入 `/sdd-drive`（自動使用 `plan-input.md`），
    也可以依序用原生的 `/speckit-plan`（要自己把該檔作為輸入）。sdd-grill 在這裡停止。
    需求只涉及原則、沒有任何功能時，只建立或修訂 constitution，不產生 spec，`.specify/feature.json` 不變；
    下一步是檢查既有 spec 是否需要依新原則調整。

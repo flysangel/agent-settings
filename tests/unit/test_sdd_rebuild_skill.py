@@ -459,3 +459,41 @@ def test_readme_explains_suggested_governance_and_the_sync_report():
     body = text(README_MD)
     for words in ("修訂程序", "版本規則", "遵循檢查", "建議值", "不會另外發問", "同步報告", "commit 前"):
         assert words in body, words
+
+
+# ------------------------- quality checklist (specs/015-document-checks/contracts/skill.md)
+
+
+def test_rule_5_allows_toggling_the_quality_checklist_markers():
+    rules = section(text(SKILL_MD), "## Rules for the whole run", "## Using the script")
+    assert "toggling the markers of a spec's `checklists/requirements.md`" in rules
+
+
+def test_stage_8_rechecks_the_quality_of_a_changed_spec_before_reviewed():
+    eight = section(text(SKILL_MD), "## Stage 8", "## Stage 9")
+    for words in ("If you changed `spec.md`", "every item", "`checklists/requirements.md`", "final version",
+                  "`speckit-clarify` has for re-validating", "only the markers whose state changed",
+                  "change nothing else", "do not change the spec again", "If you changed nothing, do not re-check",
+                  "Never call `speckit-specify` or `speckit-clarify` just for this", "do not create it"):
+        assert words in eight, words
+    assert eight.index("re-check its quality checklist") < eight.index("only then save `reviewed`")
+
+
+def test_stage_8_rechecks_once_after_an_interruption():
+    eight = section(text(SKILL_MD), "## Stage 8", "## Stage 9")
+    for words in ("After an interruption", "not `reviewed` is compared again", "re-checked once"):
+        assert words in eight, words
+
+
+def test_stage_9_reports_open_quality_items_from_verify():
+    nine = section(text(SKILL_MD), "## Stage 9")
+    report = nine[nine.index("`specs[].quality`"):]
+    for words in ("`open` items", "each generated spec", "`/sdd-drive` will stop before implementing", "`null`",
+                  "no readable quality checklist", "matched to an existing spec"):
+        assert words in report, words
+
+
+def test_readme_explains_the_quality_recheck():
+    body = text(README_MD)
+    for words in ("重新檢查品質", "`checklists/requirements.md`", "只回報", "品質檢查不通過的項目", "實作該份 spec 前停止"):
+        assert words in body, words

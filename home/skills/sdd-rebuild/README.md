@@ -27,7 +27,10 @@
    技術內容另外決定（見[下一節](#技術內容)）。
 4. 確認摘要後，才經 `speckit-constitution` 與 `speckit-specify` 在新專案產生文件；確認前新專案的
    constitution 與 `specs/` 都不會改變。
+   比對後修改過 spec 時，會依最後版本重新檢查品質，只更新 `checklists/requirements.md` 的勾選標記；
+   仍不通過的只回報，不會為此再改 spec。
 5. 結束時列出每份 spec 的位置、順序與要交給 plan 的內容，以及 constitution 同步報告的重點；下一步是 `/sdd-drive`。
+   品質檢查不通過的項目也會列出，`/sdd-drive` 會因它們在實作該份 spec 前停止；沒有可讀取的品質檢查檔案時會說明。
 
 ## 治理條文與同步報告
 

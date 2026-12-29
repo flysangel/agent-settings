@@ -152,6 +152,12 @@ resuming is that the maintainer never has to answer a decided question twice.
        `constitution`, handle rules without a basis exactly as step 2 says.
 
      Recording a rule the maintainer agreed to keep does not change a confirmed decision; it adds one they just made.
+
+     If any feature has a `spec_dir`, the session may have ended before the last recorded spec (the last feature in
+     the list with a `spec_dir`) was compared or its quality checklist updated, and nothing shows whether it was. So
+     for that spec only, repeat the comparison in step 3 of "Generating the documents" and re-check its quality
+     checklist once, even if you change nothing in the spec this time.
+
      Then save, and continue with the specs that are not generated yet; if none are missing, go straight to
      "Finishing".
    - **Start over**: run `uv run "${CLAUDE_SKILL_DIR}/scripts/sdd_grill.py" clear`. It removes only the saved
@@ -411,12 +417,21 @@ resumed from the right place.
      them as to be confirmed when the section must not be empty. Do not present guesses as decisions.
    - Also remove any technical content from the spec, including anything listed as left for the plan. Judge by
      meaning, not by keyword: a technology that is itself the subject of the feature is part of the requirement.
+   - If you changed the spec, its quality checklist, `checklists/requirements.md` in the spec folder, may no longer be
+     right. Before moving to the next feature, re-evaluate every item against the final version of the spec (also when
+     `speckit-specify` had to run again for it), following the step "Re-validate Spec Quality Checklist" in
+     `.claude/skills/speckit-clarify/SKILL.md`: only toggle the markers whose state changed, and change nothing else
+     in the file. Do not change the spec again for items that still fail; they are only reported in "Finishing". If
+     you did not change the spec, do not re-check. Never invoke `speckit-specify` or `speckit-clarify` just for this.
+     If the file does not exist, do not create it; the final report says so.
 4. **Then go to "Finishing".**
 
 What you never do while generating:
 
 - Never write the constitution or a spec by hand, and never create a spec folder yourself. If a Spec Kit skill does
-  not produce its document, that is a failure (see below), not a gap for you to fill.
+  not produce its document, that is a failure (see below), not a gap for you to fill. The only edits you make yourself
+  are the ones described above: removing the sync report, removing content without a basis (or marking it as to be
+  confirmed), removing technical content from a spec, and toggling the markers of a spec's quality checklist.
 - Never write or edit a `plan-input.md` yourself. Only the script's `plan-input` command writes it.
 - Never choose spec numbers or folder names. `speckit-specify` numbers each spec after the existing ones; calling it
   one feature at a time in dependency order is what makes the numbers follow the order of work.
@@ -520,6 +535,9 @@ When `feature_directory` is a folder, report, using `verify`'s `specs` list:
 - each spec's folder, what it depends on, and the suggested order of work (the order of the list);
 - what each spec hands to its plan: every item of its `plan_input`, and whether it is a constraint (`plan_input` is
   empty when there is nothing, and then there is no `plan-input.md`);
+- the quality checklist items that still fail, per spec, from `open` in its `quality`, saying that `/sdd-drive` will
+  stop before implementing that spec because of them. When `quality` is `null`, say that the spec has no readable
+  quality checklist. Neither is a failure: `quality` never affects `ok`;
 - whether the constitution was created, amended, or kept, and the main points of the sync report if there was one
   (version change, principles and sections changed, open TODOs);
 - that `.specify/feature.json` now points at the `feature_directory` from `focus`;

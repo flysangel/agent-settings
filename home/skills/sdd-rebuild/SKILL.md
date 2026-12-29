@@ -33,9 +33,10 @@ be decided mechanically and prints one JSON object. Its commands: `check`, `file
 4. Before the maintainer confirms the summary, do not call any `speckit-*` skill and do not run `claim`,
    `plan-input` or `focus`.
 5. The constitution and the specs are produced only by Spec Kit (`speckit-constitution`, `speckit-specify`). The only
-   manual edits allowed are removing a statement that has no basis, removing technical content from a spec and
-   removing the Sync Impact Report from the constitution (Stage 7), and only in documents generated or amended in this
-   run. A `plan-input.md` is written only by the `plan-input` command.
+   manual edits allowed are removing a statement that has no basis, removing technical content from a spec,
+   removing the Sync Impact Report from the constitution (Stage 7) and toggling the markers of a spec's
+   `checklists/requirements.md` (Stage 8), and only in documents generated or amended in this run. A `plan-input.md` is
+   written only by the `plan-input` command.
 6. Ask with AskUserQuestion, one decision per question, the recommended option first with the reason. Use plain text
    only when that tool is not available.
 7. A secret value never appears in the conversation, the progress (`technical` included) or a document; mention only
@@ -272,10 +273,19 @@ or dropped: never pass any to `speckit-specify`. Then call `speckit-specify` wit
 number is specified; references to an old spec number are replaced by the new spec or the feature name), and say that
 technical content is kept elsewhere and that the spec must not contain any, nor list it as left for the plan. If it
 asks about technology, answer that it is not decided in the spec. Run `claim <feature id>`, compare both ways with the
-confirmed content, remove any technical content from the spec, then save `reviewed`. Generated specs are written in the decided language (Traditional Chinese by default,
-normative words in English; follow the language of existing documents in the new project). No file path or code of the
-old project goes into a spec. When generation fails, list what was and was not generated, do not write anything by
-hand, and say that running `/sdd-rebuild` again continues.
+confirmed content, remove any statement without a basis, remove any technical content from the spec, re-check its
+quality checklist as described next, and only then save `reviewed`. Generated specs are written in the decided language
+(Traditional Chinese by default, normative words in English; follow the language of existing documents in the new
+project). No file path or code of the old project goes into a spec. When generation fails, list what was and was not
+generated, do not write anything by hand, and say that running `/sdd-rebuild` again continues.
+
+If you changed `spec.md` after the comparison, re-evaluate every item of that spec's `checklists/requirements.md`
+against the final version, by the rule `speckit-clarify` has for re-validating the spec quality checklist: toggle only
+the markers whose state changed and change nothing else in the file. Items that still fail are only reported (Stage 9);
+do not change the spec again for them. If you changed nothing, do not re-check. After an interruption, a spec that is
+not `reviewed` is compared again and, since it may have been changed before the interruption, re-checked once even if
+you change nothing now. Never call `speckit-specify` or `speckit-clarify` just for this check. When the checklist does
+not exist, do not create it; say so in the final report.
 
 `speckit-specify` writes the template to `spec.md` first and fills it in afterwards, so an interruption can leave a
 `spec.md` that is blank or still the template. That is not a generated spec: `next` stays `specify` and
@@ -310,6 +320,9 @@ report the failures and stop.
 Then report the location and order of every spec, the main points of each Sync Impact Report (version change, and
 principles and sections added, changed or removed), any new requirements left for `/sdd-grill`, and, when there is no
 constitution, the suggestion to create one with `/sdd-grill`. From `specs[].plan_input` of `verify`, list what each
-spec hands to its plan: every item, and whether it is a constraint. Tell the maintainer the next step is `/sdd-drive`,
-which uses each `plan-input.md` automatically; with `/speckit-plan`, the maintainer has to give the spec's
-`plan-input.md` as input. Then stop; do not start implementing.
+spec hands to its plan: every item, and whether it is a constraint. From `specs[].quality`, list the `open` items of
+each generated spec and say that `/sdd-drive` will stop before implementing that spec because of them; when it is
+`null` for a generated spec, say that the spec has no readable quality checklist. Leave out features matched to an
+existing spec, where it is always `null`. Tell the maintainer the next step is `/sdd-drive`, which uses each
+`plan-input.md` automatically; with `/speckit-plan`, the maintainer has to give the spec's `plan-input.md` as input.
+Then stop; do not start implementing.
