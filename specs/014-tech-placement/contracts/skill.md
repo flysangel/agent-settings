@@ -21,7 +21,7 @@
 4. 摘要列出沿用（是否為限制、去處）與不沿用的項目。
 5. constitution 的內容包含以 `principle` 指向該原則的技術內容。
 6. 產生 spec 時不傳技術內容；移除技術內容是允許的手動修改。原本「直接略去技術細節」的指示刪除。
-7. 收尾順序為 `plan-input`、`focus`、`clear`；最後列出每份 spec 要交給 plan 的內容。
+7. 收尾順序為 `plan-input`、`verify`、`focus`、`clear`；最後依 `verify` 列出每份 spec 要交給 plan 的內容。
 
 ## sdd-drive SKILL.md（英文）
 

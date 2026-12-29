@@ -44,7 +44,7 @@
 **推導**
 
 - `current`：檔案目前的項目。
-- `unapplied` = `current` 中雜湊不在 `applied` 與 `kept` 的項目；只對已有 plan 的 spec 計算。
+- `unapplied` = `current` 中雜湊不在 `applied` 與 `kept` 的項目；只對已有 plan 且不在等待接續 plan 階段（research.md R10）的 spec 計算。
 - 沒有該 spec 的紀錄：兩組都視為空的。例外：紀錄檔不存在且該 spec 屬於 `state.baseline` 時，視為全部已套用。
 
 **狀態轉換**
