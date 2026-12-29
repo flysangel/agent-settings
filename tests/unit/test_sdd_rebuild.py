@@ -606,6 +606,80 @@ def test_governance_without_a_source_is_rejected_in_the_confirming_save(sdd_rebu
     assert save(sdd_rebuild, new, sneaked).code == 0
 
 
+def suggested(rule_id="amendments", **fields):
+    return {"id": rule_id, "title": "Amendments", "from": [], "changes": ["The maintainer approves every change."],
+            **fields}
+
+
+def with_governance(progress, *rules):
+    progress = copy.deepcopy(progress)
+    progress["target"]["governance"].extend(rules)
+    return progress
+
+
+def test_suggested_governance_is_shown_and_then_confirmed(sdd_rebuild, pair):
+    old, new = pair
+    progress = start(sdd_rebuild, old, new)
+    assert run_rebuild(sdd_rebuild, new, "preview").out["summary"]["suggested_governance"] == []
+    progress = with_governance(progress, suggested())
+    assert save(sdd_rebuild, new, progress).code == 0
+    preview = run_rebuild(sdd_rebuild, new, "preview")
+    assert preview.code == 0
+    assert preview.out["summary"]["suggested_governance"] == [
+        {"id": "amendments", "title": "Amendments", "changes": ["The maintainer approves every change."]}]
+    assert save(sdd_rebuild, new, confirmed(progress)).code == 0
+    stored = json.loads((new / ".specify/sdd-rebuild/progress.json").read_text(encoding="utf-8"))
+    assert stored["schema"] == 3 and stored["target"]["governance"] == [suggested()]
+    # Confirmed: it stays as it is, and only appending is possible.
+    changed = confirmed(progress)
+    changed["target"]["governance"][0]["changes"] = ["Anyone may change it."]
+    removed = confirmed(progress)
+    removed["target"]["governance"] = []
+    for refused in (changed, removed):
+        result = save(sdd_rebuild, new, refused)
+        assert (result.out["reason"], result.out["path"]) == ("frozen", "target.governance")
+    assert save(sdd_rebuild, new, with_governance(confirmed(progress), suggested("late", changes=[]))).code == 0
+
+
+def test_governance_with_a_source_is_not_a_suggestion(sdd_rebuild, pair):
+    old, new = pair
+    progress = keep_all_progress(old, ["001-alpha", "002-beta", "003-gamma"])
+    progress["items"].append({"id": "rules", "kind": "governance", "title": "Rules", "origin": "document",
+                              "document": ".specify/memory/constitution.md", "derived": [], "decision": "keep"})
+    progress = with_governance(progress, {"id": "rules", "title": "Rules", "from": ["rules"], "changes": []})
+    assert save(sdd_rebuild, new, progress).code == 0
+    assert run_rebuild(sdd_rebuild, new, "preview").out["summary"]["suggested_governance"] == []
+
+
+@pytest.mark.parametrize("before", [
+    None, [], [suggested(changes=["Another text."])], [suggested(title="Another title")], [suggested("other-id")]])
+def test_a_suggestion_the_summary_did_not_show_cannot_be_confirmed(sdd_rebuild, pair, before):
+    old, new = pair
+    progress = keep_all_progress(old, ["001-alpha", "002-beta", "003-gamma"])
+    if before is not None:
+        assert save(sdd_rebuild, new, with_governance(progress, *before)).code == 0
+    snapshot = tree_snapshot(new, ())
+    result = save(sdd_rebuild, new, confirmed(with_governance(progress, suggested())))
+    assert (result.code, result.out["reason"], result.out["path"]) == (1, "invalid", "target.governance[0].from")
+    assert tree_snapshot(new, ()) == snapshot
+
+
+@pytest.mark.parametrize("action", ["keep", "none"])
+def test_no_suggestion_when_the_constitution_does_not_change(sdd_rebuild, tmp_path, action):
+    old = make_rebuild_old(tmp_path, constitution=None, specs=SPECS)
+    new = make_rebuild_new(tmp_path)
+    plain = keep_all_progress(old, list(SPECS), constitution=False)
+    plain["constitution"] = {"action": action}
+    progress = with_governance(plain, suggested())
+    assert save(sdd_rebuild, new, progress).code == 0
+    preview = run_rebuild(sdd_rebuild, new, "preview")
+    assert preview.code == 1
+    assert [(e["check"], e["path"]) for e in preview.out["errors"]] == [("suggested-governance", "target.governance[0]")]
+    assert confirm_errors(sdd_rebuild, new, progress)[1] == {"suggested-governance"}
+    assert save(sdd_rebuild, new, plain).code == 0
+    assert save(sdd_rebuild, new, confirmed(plain)).code == 0
+
+
 # ------------------------------------------------------ claim and the rest
 
 
@@ -723,6 +797,30 @@ def test_verify_detects_changed_documents_and_unreviewed(sdd_rebuild, tmp_path):
     feature_json = new / ".specify/feature.json"
     assert run_rebuild(sdd_rebuild, new, "focus").out["reason"] == "mismatch-documents"
     assert not feature_json.exists()
+
+
+REPORT = "<!--\nSync Impact Report\nVersion change: 1.0.0 → 1.1.0\n-->\n\n"
+
+
+def test_verify_finds_a_sync_report_until_it_is_removed(sdd_rebuild, tmp_path):
+    old = make_rebuild_old(tmp_path, specs=SPECS)
+    new = make_rebuild_new(tmp_path)
+    full_run(sdd_rebuild, old, new)
+    simulate_constitution(new, REPORT + WRITTEN_CONSTITUTION)
+    for command in ("verify", "focus"):
+        result = run_rebuild(sdd_rebuild, new, command)
+        assert result.out["reason"] == "mismatch-documents"
+        assert [f["check"] for f in result.out["failures"]] == ["sync-report"]
+    simulate_constitution(new)
+    assert run_rebuild(sdd_rebuild, new, "verify").code == 0
+
+
+def test_verify_ignores_a_sync_report_when_there_is_no_constitution_to_generate(sdd_rebuild, tmp_path):
+    old = make_rebuild_old(tmp_path, constitution=None, specs=SPECS)
+    new = make_rebuild_new(tmp_path, constitution=REPORT + WRITTEN_CONSTITUTION)
+    assert save(sdd_rebuild, new, confirmed(keep_all_progress(old, list(SPECS), constitution=False))).code == 0
+    checks = {f["check"] for f in run_rebuild(sdd_rebuild, new, "verify").out["failures"]}
+    assert "sync-report" not in checks and "constitution-changed" not in checks
 
 
 def test_focus_refuses_irregular_feature_json(sdd_rebuild, tmp_path):

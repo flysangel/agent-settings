@@ -991,12 +991,13 @@ def validate_progress(data) -> dict:
             if entry["id"] in seen:
                 raise Invalid(f"{where}.id", f'"{entry["id"]}" is used twice in the target')
             seen.append(entry["id"])
-            sourceless = {"principles": entry["id"] in from_technical, "governance": data["phase"] == "confirmed",
+            sourceless = {"principles": entry["id"] in from_technical, "governance": data["phase"] == "confirmed" or bool(entry["changes"]),
                           "features": False}[section]
             if not entry["from"] and not sourceless:
                 raise Invalid(f"{where}.from", {
                     "principles": "needs at least one item, or a carried technical item that names this principle",
-                    "governance": "may be empty only for a governance rule added after confirmed",
+                    "governance": "may be empty only for a suggested rule that has its text in changes, "
+                                  "or a rule added after confirmed",
                     "features": "needs at least one item"}[section])
             for index, source in enumerate(entry["from"]):
                 if source not in kinds:
@@ -1247,6 +1248,11 @@ def confirm_problems(progress: dict, snapshot: dict, root: Path | None) -> list[
         allowed = ("amend",) if existing_constitution else ("create",)
     if progress["constitution"]["action"] not in allowed:
         err("constitution", "constitution.action", "must be " + " or ".join(allowed) + " for this project")
+    if progress["constitution"]["action"] in ("keep", "none"):
+        for i, rule in enumerate(target["governance"]):
+            if not rule["from"]:
+                err("suggested-governance", f"target.governance[{i}]",
+                    f'the suggested rule "{rule["id"]}" cannot be added: the constitution is not created or amended')
     if progress["language"] is None:
         err("language", "language", "the language of the documents is not decided")
     if not features:
@@ -1268,6 +1274,8 @@ def summary_of_progress(progress: dict) -> dict:
                         for t in progress["technical"] if t["decision"] == "drop"],
         },
         "constitution": progress["constitution"]["action"],
+        "suggested_governance": [{k: g[k] for k in ("id", "title", "changes")}
+                                 for g in progress["target"]["governance"] if not g["from"]],
         "order": [{"id": f["id"], "title": f["title"], "from": f["from"], "depends_on": f["depends_on"],
                    "existing_spec": f["existing_spec"]} for f in progress["target"]["features"]],
         "scope": progress["scope"], "language": progress["language"],
@@ -1755,10 +1763,12 @@ def command_save(io: Io, options: dict) -> int:
                 return io.fail(f"the evidence {path} is not a readable file of the old project", "invalid",
                                path="evidence", file=path)
     if confirming and (previous is None or previous["phase"] != "confirmed"):
+        shown = previous["target"]["governance"] if previous is not None else []
         for index, rule in enumerate(progress["target"]["governance"]):
-            if not rule["from"]:  # the maintainer never saw it in the summary
+            if not rule["from"] and not (rule["changes"] and rule in shown):  # never seen in the summary
                 error = Invalid(f"target.governance[{index}].from",
-                                "may be empty only for a governance rule added after the summary was confirmed")
+                                "may be empty only for a suggested rule the saved progress already holds unchanged, "
+                                "or a rule added after the summary was confirmed")
                 return io.fail(str(error), "invalid", path=error.path)
         errors = confirm_problems(progress, snapshot, root)
         if errors:
