@@ -135,13 +135,14 @@ STAGE1_ROWS = [
     (("claude-missing",), True), (("conflict",), True), (("state-unreadable",), True),
     (("running: true", "`running` or `resuming`"), False), (("running: true", "driver.phase: waiting"), False),
     (("only a launch",), False), (("last_attempt.auto",), False), (("next.action: finalize",), False),
-    (("dirty",), True), (("next.action: plan-input",), True), (("next.action: none",), True),
+    (("dirty",), True), (("next.action: plan-input",), True),
+    (("next.checklists",), True), (("next.action: none",), True),
     (("git: false",), False), (("`run`, `resume` or `test`",), False),
 ]
 
 
-def test_stage_1_covers_the_17_results():
-    assert len(rows("Stage 1")) == 17
+def test_stage_1_covers_the_18_results():
+    assert len(rows("Stage 1")) == 18
     for keys, stops in STAGE1_ROWS:
         line = row("Stage 1", *keys)
         if stops:
@@ -206,13 +207,13 @@ STAGE3_ROWS = [
     ("auto: true", "`succeeded`"), ("auto: true", "something else"), ("outcome: api-error",),
     ("outcome: interrupted",), ("outcome: launch-failed",), ("resume_failed: true",), ("permission_denials",),
     ("reason: secret",), ("reason: running",), ("pending-finalize", "not-next"), ("reason: dirty",),
-    ("branch-diverged",), ("speckit-missing", "state-unreadable"), ("os-error",), ("printed no JSON",),
+    ("checklists-open",), ("branch-diverged",), ("speckit-missing", "state-unreadable"), ("os-error",), ("printed no JSON",),
     ("stopped by a usage limit",), ("disappeared",),
 ]
 
 
-def test_stage_3_has_the_29_results():
-    assert len(rows("Stage 3:")) == 29
+def test_stage_3_has_the_30_results():
+    assert len(rows("Stage 3:")) == 30
     assert len([r for r in rows("Stage 3:") if r.split("|")[1].strip() == "`outcome: succeeded`"]) == 1
     for keys in STAGE3_ROWS:
         row("Stage 3:", *keys)
@@ -554,6 +555,61 @@ def test_skipped_changed_may_come_from_the_technical_items():
 def test_state_unreadable_explains_what_clear_does_to_kept_plans():
     line = row("Stage 1", "state-unreadable")
     assert "decisions to keep a plan" in line and "`plan-inputs.json`" in line and "may stop once more" in line
+
+
+# ============================================== spec 015: checklists (its contracts/skill.md, sdd-drive points 1-7)
+
+
+def test_checklists_row_is_between_dirty_and_run():
+    keys = [r.split("|")[1] for r in rows("Stage 1")]
+    positions = [next(i for i, key in enumerate(keys) if word in key)
+                 for word in ("dirty", "next.checklists", "`run`, `resume` or `test`")]
+    assert positions == sorted(positions)
+
+
+def test_checklists_row_lists_the_files_and_both_choices():
+    line = row("Stage 1", "next.checklists")
+    for word in ("not a failure", "every entry", "`path`", "`open`", "cannot be read", "checks off the items, commits",
+                 "`/sdd-drive` again", "Continue anyway", "`--ignore-checklists`", "rule 15", "only this once", "Stop."):
+        assert word in line, word
+
+
+def test_rule_15_leaves_the_checklists_to_the_maintainer():
+    body = rule(15)
+    for word in ("never edit them or check off an item", "never decide yourself to continue",
+                 "after seeing the list you reported", "explicitly said", "run `status`", "report the new list and stop",
+                 "that one spec in this one `/sdd-drive`", "`resume_failed`", "never holds for another spec",
+                 "types `/sdd-drive` again it is void", "automatic resume", "needs no flag"):
+        assert word in body, word
+
+
+def test_stage_3_looks_at_the_checklists_before_every_run():
+    body = flat(section("Stage 3:").split("| `run` result")[0])
+    for word in ("Before every `run`", "`next.checklists`", "do not `run`", "when rule 15 allows it, add"):
+        assert word in body, word
+    refused = row("Stage 3:", "checklists-open")
+    for word in ("not a failure", "`checklists`", "Stage 1", "Never add the flag on your own", "Stop."):
+        assert word in refused, word
+    assert "--ignore-checklists" in row("Stage 3:", "resume_failed: true")
+
+
+def test_checklists_are_protected_and_in_the_final_report():
+    assert "checklist" in row("Stage 3:", "outcome: verify-failed")
+    body = flat(section("Stage 5"))
+    assert "unfinished checklists" in body and "chose to continue with unchecked items" in body
+
+
+def test_command_list_names_the_checklist_flag():
+    assert "[--ignore-checklists]" in text().split("## General rules")[0]
+
+
+def test_readme_explains_the_checklists():
+    readme = README_MD.read_text(encoding="utf-8")
+    start = readme.index("## 實作前的 checklist")
+    block = readme[start:readme.index("\n## ", start)]
+    for word in ("停止", "未完成數量", "不算失敗", "不會替你勾選", "審完", "仍要繼續", "只有一次有效", "再停止一次",
+                 "自動接續", "不重新停止"):
+        assert word in block, word
 
 
 # ============================================== T057 walkthrough findings
