@@ -78,10 +78,12 @@
 ### `run`、`watch` 的 `attempts[]`
 
 新增 `plan_input`：plan 階段為交給它的項目 `[{"constraint", "text"}]`（可能為空），其他階段為 null。
+`status` 的 `last_attempt` 與 `finalize` 的輸出也有同樣的欄位。內容來自 `.specify/sdd-drive/plan-handover.json`，
+它無法讀取時為 null（research.md R14）。
 
 ### 其他
 
 - `brief`：見 [skill.md](./skill.md)。沒有 `plan-input.md` 的 spec，輸出與本功能之前逐字相同。
 - 受保護檔案加入每份 spec 的 `plan-input.md`。
 - `plan-inputs.json` 無法讀取：`reason: state-unreadable`，`detail` 以 `plan-inputs.json` 開頭；訊息改為指向 `.specify/sdd-drive/`，不只 `state.json`。
-- `clear`：保留可讀取的 `plan-inputs.json`，否則移除。
+- `clear`：保留可讀取的 `plan-inputs.json`，否則移除；`plan-handover.json` 一律移除。

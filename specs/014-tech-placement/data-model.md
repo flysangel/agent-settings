@@ -45,12 +45,14 @@
 
 - `current`：檔案目前的項目。
 - `unapplied` = `current` 中雜湊不在 `applied` 與 `kept` 的項目；只對已有 plan 且不在等待接續 plan 階段（research.md R10）的 spec 計算。
-- 沒有該 spec 的紀錄：兩組都視為空的。例外：紀錄檔不存在且該 spec 屬於 `state.baseline` 時，視為全部已套用。
+- 沒有該 spec 的紀錄：兩組都視為空的。例外：紀錄檔不存在且該 spec 屬於 `state.baseline` 時，視為全部已套用；
+  基準之後又開始過 plan 的 spec 不適用這個例外（research.md R14）。
 
 **狀態轉換**
 
 | 事件 | 結果 |
 |---|---|
+| plan 子 session 開始 | 移除該 spec 的紀錄：舊 plan 收到的項目不能說明新的 plan |
 | plan 子 session 回報完成且 plan.md 已填寫 | `applied` = 該次開始時的項目，`kept` = 空；沒有項目且沒有紀錄時不寫 |
 | 維護者修改或新增項目 | `unapplied` 不為空，`next.action` 為 `plan-input` |
 | `keep-plan` | `unapplied` 併入 `kept` |

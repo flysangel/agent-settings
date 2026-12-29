@@ -129,6 +129,7 @@ implement 依工作性質（機械性的修改用 `sonnet`，需要新設計或�
   `state.json` 是每次嘗試的結果、測試紀錄、失敗次數、可接續的 session 與既有的基準清單；`batches.json` 是平行執行的每一批；子 session 的完整輸出不保存，機密值會被取代。
 - 同一資料夾的 `plan-inputs.json` 記錄每份 spec 的 plan 已套用、以及你決定維持原樣的項目，只存雜湊、不含內容。
   它是本機紀錄、不 commit。`clear` 在它可讀取時保留，無法讀取時移除（之後可能再停一次）。
+- `plan-handover.json` 是最近一次執行交給 plan 的項目，供回報使用；同樣是本機紀錄，`clear` 會移除。
 - 要重設紀錄時請說「清除紀錄」，由腳本的 `clear` 處理；**不要手動刪除這個資料夾**：手動刪除會讓下一次執行重新認定既有的基準，
   可能把本 skill 做過的 spec 誤當成不需要檢查。`clear` 之後沒有任何 spec 是既有的基準，已完成的 spec 會各再測試與對照檢查一次。
 - 本 skill 不讀取、不修改 `.specify/sdd-drive-state.json`（另一個工具的檔案）與 `.specify/.gitignore`。
