@@ -28,7 +28,7 @@ description: "Task list for 015-document-checks"
 
 **Purpose**: 另外兩支腳本都依賴的共用函式（plan.md 實作順序的限制第 1 點）
 
-- [ ] T001 在 `home/skills/sdd-grill/scripts/sdd_grill.py` 新增 `checklist_items(text)`、`has_sync_report(text)`、`quality_of(root, spec_dir)`（contracts/cli.md「共用函式」；規則依 data-model.md 第 2、3、5 節，欄位 `quality.total`、`quality.open`；讀檔沿用 `normalize_newlines`，像機密的項目文字以固定文字取代），並新增 `tests/unit/test_sdd_checklists.py`：`[ ]`／`[x]`／`[X]` 與行首縮排、非項目行、CRLF、兩種同步報告判斷條件（含翻譯後只剩版本變更行、`->` 與 `v` 前綴）、一般開頭註解與內文註解不誤判、`requirements.md` 不存在或不可讀時 `quality_of` 回傳 null、機密過濾
+- [X] T001 在 `home/skills/sdd-grill/scripts/sdd_grill.py` 新增 `checklist_items(text)`、`has_sync_report(text)`、`quality_of(root, spec_dir)`（contracts/cli.md「共用函式」；規則依 data-model.md 第 2、3、5 節，欄位 `quality.total`、`quality.open`；讀檔沿用 `normalize_newlines`，像機密的項目文字以固定文字取代），並新增 `tests/unit/test_sdd_checklists.py`：`[ ]`／`[x]`／`[X]` 與行首縮排、非項目行、CRLF、兩種同步報告判斷條件（含翻譯後只剩版本變更行、`->` 與 `v` 前綴）、一般開頭註解與內文註解不誤判、`requirements.md` 不存在或不可讀時 `quality_of` 回傳 null、機密過濾
 
 **Checkpoint**: 共用函式可供使用
 

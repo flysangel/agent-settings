@@ -344,6 +344,54 @@ def write_plan_inputs(root: Path, expected: list[tuple[str, list[dict]]]) -> dic
     return result
 
 
+# ------------------------------------------------- checklists and sync report
+
+# sdd-rebuild and sdd-drive use these very functions, so that every skill counts a checklist the same way, which is
+# also how speckit-implement counts it (specs/015-document-checks/data-model.md).
+QUALITY_CHECKLIST = "checklists/requirements.md"
+HIDDEN_ITEM = "(an item that looks like a secret is not shown)"
+CHECKLIST_ITEM = re.compile(r"\s*- \[([ xX])\](.*)")
+LINE_BREAK = re.compile(r"\r\n|\r|\n")
+
+HTML_COMMENT = re.compile(r"<!--(.*?)(?:-->|\Z)", re.DOTALL)
+LEADING_COMMENT = re.compile(r"\s*<!--(.*?)(?:-->|\Z)", re.DOTALL)
+SYNC_REPORT_TITLE = re.compile(r"sync impact report", re.IGNORECASE)
+# The version change every report has ("1.1.0 → 1.2.0"); it is still there when the title was translated.
+VERSION_CHANGE = re.compile(r"(?:→|->)\s*v?\d+\.\d+\.\d+", re.IGNORECASE)
+
+
+def checklist_items(text: str) -> list[tuple[bool, str]]:
+    """The (checked, text) of every checklist item, in order."""
+    matches = (CHECKLIST_ITEM.match(line) for line in LINE_BREAK.split(text))
+    return [(match.group(1) != " ", match.group(2).strip()) for match in matches if match]
+
+
+def has_sync_report(text: str) -> bool:
+    """A constitution still holds the Sync Impact Report that speckit-constitution puts in a comment."""
+    if any(SYNC_REPORT_TITLE.search(body) for body in HTML_COMMENT.findall(text)):
+        return True
+    text = text.removeprefix("\ufeff")
+    position = 0
+    while match := LEADING_COMMENT.match(text, position):
+        if VERSION_CHANGE.search(match.group(1)):
+            return True
+        position = match.end()
+    return False
+
+
+def quality_of(root: Path, spec_dir: str) -> dict | None:
+    """What the quality checklist of a spec says: {"total", "open": [item text]}; None when it cannot be read."""
+    try:
+        data = (root / spec_dir / QUALITY_CHECKLIST).read_bytes()
+        items = checklist_items(normalize_newlines(data).decode("utf-8-sig"))
+    except (OSError, UnicodeDecodeError):
+        return None
+    return {
+        "total": len(items),
+        "open": [HIDDEN_ITEM if looks_like_secret(text) else text for checked, text in items if not checked],
+    }
+
+
 # ------------------------------------------------------------- project state
 
 SPECKIT_REQUIRED = (
