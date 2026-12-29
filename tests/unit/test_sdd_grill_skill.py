@@ -1,7 +1,8 @@
 """Structure and content tests for home/skills/sdd-grill/.
 
-The contract is specs/005-sdd-grill/contracts/skill.md. The checks look for key phrases and the order
-of sections; they prove that the required instructions are present, not that Claude follows them.
+The contract is specs/005-sdd-grill/contracts/skill.md, and specs/014-tech-placement/contracts/skill.md for
+technical content. The checks look for key phrases and the order of sections; they prove that the required
+instructions are present, not that Claude follows them.
 """
 
 from __future__ import annotations
@@ -86,6 +87,7 @@ def test_script_is_english_without_paths_or_emails():
 
 CHECK = 'uv run "${CLAUDE_SKILL_DIR}/scripts/sdd_grill.py" check'
 SAVE = 'uv run "${CLAUDE_SKILL_DIR}/scripts/sdd_grill.py" save'
+PLAN_INPUT = 'uv run "${CLAUDE_SKILL_DIR}/scripts/sdd_grill.py" plan-input'
 VERIFY = 'uv run "${CLAUDE_SKILL_DIR}/scripts/sdd_grill.py" verify'
 FOCUS = 'uv run "${CLAUDE_SKILL_DIR}/scripts/sdd_grill.py" focus'
 CLEAR = 'uv run "${CLAUDE_SKILL_DIR}/scripts/sdd_grill.py" clear'
@@ -245,8 +247,8 @@ def test_rules_for_questioning():
     has_any(rules, "contradict", "conflicts with an earlier")
     has_all(rules, "both sides")
     has_any(rules, "amend the principle", "change the principle", "revise the principle")
-    # FR-008
-    has_all(rules, "for_plan")
+    # FR-008, as replaced by 014 (see the tests for technical content)
+    has_all(rules, "`technical`")
     has_any(rules, "technology", "framework", "database")
     # FR-009
     has_any(rules, "secret", "password")
@@ -283,7 +285,7 @@ def test_saving_progress():
 def test_summary_and_confirmation():
     summary = section(SUMMARY)
 
-    has_all(summary, "decided", "deferred", "reason", "left for the plan", "order", "depend")
+    has_all(summary, "decided", "deferred", "reason", "technical content", "order", "depend")
     has_all(summary, "one question", "confirm", "again")
     has_any(summary, "do not write or change", "must not write or change", "nothing is written to")
     has_all(summary, "constitution", "spec")
@@ -349,9 +351,10 @@ def test_failure_gives_a_way_out_of_failures_that_stay():
 def test_finishing():
     finish = section(FINISH)
 
-    for command in (VERIFY, FOCUS, CLEAR):
-        assert command.lower() in finish
-    assert finish.index(VERIFY.lower()) < finish.index(FOCUS.lower()) < finish.index(CLEAR.lower())
+    commands = [command.lower() for command in (PLAN_INPUT, VERIFY, FOCUS, CLEAR)]
+    has_all(finish, *commands)
+    positions = [finish.index(command) for command in commands]
+    assert positions == sorted(positions)
     has_all(finish, "feature_directory", "feature.json", "/sdd-drive", "/speckit-plan", "depend", "order")
     has_all(finish, "stop", "plan", "tasks", "implement", "push")
     has_any(finish, "do not push", "never push")
@@ -473,6 +476,84 @@ def test_existing_project_instructions():
     has_all(generate, "existing spec")
     has_any(generate, "never overwrite", "never overwritten", "do not overwrite", "not overwritten")
     has_any(generate, "after the existing ones", "after existing specs")
+
+
+# ------------------------------------- technical content (014 contracts/skill.md)
+
+
+def technical_rule() -> str:
+    rules = section(RULES)
+    return rules[rules.index("**record technical content") : rules.index("**never record secrets")]
+
+
+def test_technical_content_is_classified():
+    has_all(technical_rule(), "must be followed", "preference", "without an answer", "is not a constraint")
+
+
+def test_only_the_scope_of_a_constraint_is_asked():
+    rule = technical_rule()
+
+    has_all(rule, "already said where a constraint applies, do not ask", "ask one question", "never ask about it")
+    has_all(rule, "the whole project, or only this feature", "do not discuss or recommend")
+
+
+def test_project_constraints_become_principles():
+    rule = technical_rule()
+
+    has_all(rule, "`constitution.principles`", "`principle`", '`"amend"`', "handle it as a contradiction")
+    has_all(rule, "already covers it", "do not record it")
+
+
+def test_open_technical_questions_are_not_deferred():
+    has_all(section(RULES), "`deferred` is only for matters that are not technical", "batch without features")
+    has_all(section(ORDER), "move them from `technical` to `deferred`", "not be saved in any file")
+
+
+def test_summary_lists_technical_content_with_its_destination():
+    has_all(section(SUMMARY), "whether it is a constraint", "which principle", "the plan of which features")
+
+
+def test_specs_are_generated_without_technical_content():
+    generate = section(GENERATE)
+
+    has_all(generate, "do not pass any item of `technical`", "nor list it as left for the plan")
+    has_all(generate, "remove any technical content from the spec")
+    has_all(generate, "never write or edit a `plan-input.md` yourself")
+
+
+def test_plan_input_conflict_overwrites_nothing():
+    has_all(section(FINISH), "`conflicts`", "report those paths", "when something fails")
+    has_all(section(FAILURE), "plan-input.md", "do not overwrite or delete it", "move it out")
+
+
+def test_plan_input_failure_of_verify_is_explained_and_resumable():
+    has_all(section(FINISH), "| `plan-input` |")
+    confirmed = confirmed_branch(section(RESUME))
+    interrupted = confirmed[: confirmed.index("any other failure")]
+    has_all(interrupted, "`plan-input`")
+
+
+def test_finishing_lists_what_each_spec_hands_to_its_plan():
+    has_all(section(FINISH), "`plan_input`", "uses each `plan-input.md` automatically", "`plan-input.md` as input")
+
+
+def test_progress_fields_are_schema_2():
+    saving = section(SAVING)
+
+    has_all(saving, "| `schema` | `2` |")
+    for field in ("item", "constraint", "scope", "principle", "features"):
+        has_all(saving, f"| `technical[].{field}` |")
+    assert "for_plan" not in text(SKILL_MD)
+
+
+def test_resume_shows_technical_content_and_keeps_its_scope():
+    has_all(section(RESUME), "`technical` items", "scope of technical items", "`scope` is `null`")
+
+
+def test_secrets_rule_covers_technical_content():
+    rules = section(RULES)
+
+    has_all(rules[rules.index("**never record secrets") :], "`technical` included")
 
 
 # ------------------------------------------------------- folder and README

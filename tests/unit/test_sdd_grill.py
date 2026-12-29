@@ -1,6 +1,7 @@
 """Unit tests for home/skills/sdd-grill/scripts/sdd_grill.py.
 
-The contracts are specs/005-sdd-grill/contracts/cli.md and specs/005-sdd-grill/data-model.md.
+The contracts are specs/005-sdd-grill/contracts/cli.md and specs/005-sdd-grill/data-model.md; the technical content
+follows specs/014-tech-placement/data-model.md.
 Every test runs in a temporary directory; HOME and USERPROFILE point at a temporary directory too.
 """
 
@@ -41,7 +42,7 @@ def sha(text: str) -> str:
 
 def minimal_progress(**changes) -> dict:
     progress = {
-        "schema": 1,
+        "schema": 2,
         "tool": "sdd-grill",
         "requirement": "A small tool that tracks expenses.",
         "language": None,
@@ -51,10 +52,14 @@ def minimal_progress(**changes) -> dict:
         "constitution": {"action": "create", "principles": [], "governance": []},
         "features": [],
         "deferred": [],
-        "for_plan": [],
+        "technical": [],
     }
     progress.update(changes)
     return progress
+
+
+def technical(item: str = "Use PostgreSQL", constraint=True, scope=None, principle=None, features=()) -> dict:
+    return {"item": item, "constraint": constraint, "scope": scope, "principle": principle, "features": list(features)}
 
 
 def feature(fid: str, depends_on=(), status="decided", spec_dir=None) -> dict:
@@ -572,7 +577,7 @@ def _with(path: str, value):
         current_feature="a",
         features=[feature("a", status="discussing"), feature("b", ["a"], status="pending")],
         deferred=[{"item": "export", "reason": "later", "feature": "b"}],
-        for_plan=[{"item": "database", "feature": None}],
+        technical=[technical(), technical("Prefer SQLite", False, "feature", features=["a", "b"])],
     )
     target = progress
     keys = re.findall(r"[^.\[\]]+", path)
@@ -598,9 +603,10 @@ _REMOVE = object()
     [
         ("extra", 1, "extra"),
         ("requirement", _REMOVE, "requirement"),
-        ("schema", 2, "schema"),
+        ("schema", 1, "schema"),
+        ("schema", 3, "schema"),
         ("schema", True, "schema"),
-        ("schema", "1", "schema"),
+        ("schema", "2", "schema"),
         ("tool", "sdd-rebuild", "tool"),
         ("requirement", "", "requirement"),
         ("requirement", "   ", "requirement"),
@@ -629,8 +635,37 @@ _REMOVE = object()
         ("features[0].spec_dir", "specs/001-a", "features[0].spec_dir"),
         ("deferred[0].feature", "zzz", "deferred[0].feature"),
         ("deferred[0].reason", "", "deferred[0].reason"),
-        ("for_plan[0].feature", "zzz", "for_plan[0].feature"),
-        ("for_plan[0].extra", 1, "for_plan[0].extra"),
+        ("for_plan", [], "for_plan"),
+        ("technical", _REMOVE, "technical"),
+        ("technical", {}, "technical"),
+        ("technical[0]", "Use PostgreSQL", "technical[0]"),
+        ("technical[0].extra", 1, "technical[0].extra"),
+        ("technical[0].principle", _REMOVE, "technical[0].principle"),
+        ("technical[0].item", None, "technical[0].item"),
+        ("technical[0].item", " ", "technical[0].item"),
+        ("technical[0].item", " padded", "technical[0].item"),
+        ("technical[0].item", "padded ", "technical[0].item"),
+        ("technical[0].item", "ends with a break\n", "technical[0].item"),
+        ("technical[0].item", "two\nlines", "technical[0].item"),
+        ("technical[0].item", "two\rlines", "technical[0].item"),
+        ("technical[0].item", "two\u2028lines", "technical[0].item"),
+        ("technical[0].constraint", 1, "technical[0].constraint"),
+        ("technical[0].constraint", None, "technical[0].constraint"),
+        ("technical[0].constraint", "true", "technical[0].constraint"),
+        ("technical[0].scope", "spec", "technical[0].scope"),
+        ("technical[0].scope", ["project"], "technical[0].scope"),
+        ("technical[0].principle", "Keep it small", "technical[0].principle"),
+        ("technical[0].features", None, "technical[0].features"),
+        ("technical[0].features", ["a"], "technical[0].features"),
+        ("technical[0]", technical(scope="project", features=["a"]), "technical[0].features"),
+        ("technical[0]", technical(scope="project", principle=""), "technical[0].principle"),
+        ("technical[1].scope", None, "technical[1].scope"),
+        ("technical[1].scope", "project", "technical[1].scope"),
+        ("technical[1].principle", "Keep it small", "technical[1].principle"),
+        ("technical[1].features", ["a", "zzz"], "technical[1].features[1]"),
+        ("technical[1].features", [3], "technical[1].features[0]"),
+        ("technical[1].features", ["a", "b", "a"], "technical[1].features[2]"),
+        ("technical[0]", technical("Prefer SQLite", False, "feature", features=["b"]), "technical[1].item"),
     ],
 )
 def test_save_rejects_invalid_progress(sdd_grill, grill_project, path, value, expected_path):
@@ -640,6 +675,47 @@ def test_save_rejects_invalid_progress(sdd_grill, grill_project, path, value, ex
 
     assert result.code == 1, result.out
     assert result.out["error"].startswith(f"progress is invalid at {expected_path}: "), result.out["error"]
+    assert not (root / OWN).exists()
+
+
+def test_save_accepts_technical_content_that_is_not_placed_yet(sdd_grill, grill_project):
+    root = grill_project()
+    entries = [
+        technical("Use PostgreSQL"),
+        technical("Run on Linux", scope="project"),
+        technical("Keep Python 3.11", scope="project", principle="A principle not written yet"),
+        technical("Use a queue", scope="feature"),
+        technical("Prefer SQLite", False, "feature", features=["a"]),
+        # The same text is another item under another label or for another feature.
+        technical("Prefer SQLite", True, "feature", features=["a"]),
+        technical("Prefer SQLite", False, "feature", features=["b"]),
+    ]
+    progress = minimal_progress(
+        features=[feature("a"), feature("b")], technical=[dict(reversed(list(entry.items()))) for entry in entries]
+    )
+
+    result = save(sdd_grill, root, progress)
+
+    assert result.code == 0, result.out
+    stored = read_progress(root)["technical"]
+    assert stored == entries
+    assert all(list(entry) == ["item", "constraint", "scope", "principle", "features"] for entry in stored)
+    assert run_grill(sdd_grill, root, "check").out["saved"]["technical"] == entries
+
+
+def test_technical_messages_do_not_repeat_a_secret(sdd_grill, grill_project):
+    secret = "ghp_" + "Zq7FakeTech" * 2
+    cases = [
+        ([technical(f"Use {secret}")], "progress at technical[0].item looks like a secret; "),
+        ([technical(f"Use {secret}", scope="feature", features=["a"])] * 2, "progress is invalid at technical[1].item: "),
+        ([technical(scope="feature", features=[secret])], "progress is invalid at technical[0].features[0]: "),
+    ]
+    root = grill_project()
+    for entries, message in cases:
+        result = save(sdd_grill, root, minimal_progress(features=[feature("a")], technical=entries))
+        assert result.code == 1
+        assert result.out["error"].startswith(message), message
+        assert secret not in result.raw.decode("utf-8") and secret not in result.err
     assert not (root / OWN).exists()
 
 
@@ -735,6 +811,29 @@ def test_confirmed_requires_summary_decided_and_language(sdd_grill, grill_projec
         assert result.code == 1
         assert result.out["error"].startswith(f"progress is invalid at {path}: "), result.out["error"]
     assert not (root / OWN).exists()
+
+
+def test_confirmed_requires_a_place_for_every_technical_item(sdd_grill, grill_project):
+    root = grill_project()
+    in_principle = technical(scope="project", principle="Keep it small")
+    cases = [
+        ("create", technical(), "technical[1].scope"),
+        ("create", technical(scope="project"), "technical[1].principle"),
+        ("create", technical(scope="project", principle="Another title"), "technical[1].principle"),
+        ("create", technical(scope="feature"), "technical[1].features"),
+        ("keep", in_principle, "constitution.action"),
+    ]
+    placed = technical("Prefer SQLite", False, "feature", features=["a"])
+    for action, entry, path in cases:
+        result = save(sdd_grill, root, confirmed_progress([feature("a")], action, technical=[placed, entry]))
+        assert result.code == 1
+        assert result.out["error"].startswith(f"progress is invalid at {path}: "), result.out["error"]
+    assert not (root / OWN).exists()
+
+    for action in ("create", "amend"):
+        result = save(sdd_grill, root, confirmed_progress([feature("a")], action, technical=[placed, in_principle]))
+        assert result.code == 0, result.out
+    assert save(sdd_grill, root, confirmed_progress([feature("a")], "keep", technical=[placed])).code == 0
 
 
 def test_first_confirmed_save_records_the_baseline(sdd_grill, grill_project):
@@ -1284,7 +1383,7 @@ def test_check_ignores_head_outside_git(sdd_grill, grill_project, monkeypatch):
     "content",
     [
         b"{not json",
-        json.dumps(minimal_progress(schema=2)).encode(),
+        json.dumps(minimal_progress(schema=3)).encode(),
         json.dumps(minimal_progress(tool="other")).encode(),
         json.dumps(minimal_progress(stage="nowhere")).encode(),
         json.dumps(minimal_progress()).encode(),  # no fingerprint
@@ -1303,6 +1402,24 @@ def test_check_reports_unreadable_progress(sdd_grill, grill_project, content):
     assert result.out["progress"] == "unreadable"
     assert result.out["saved"] is None and result.out["changed"] == []
     assert snapshot(root) == before
+
+
+def test_check_reports_a_progress_of_schema_1_as_unreadable(sdd_grill, grill_project):
+    root = grill_project()
+    assert save(sdd_grill, root, minimal_progress(features=[feature("a")])).code == 0
+    # The complete file the previous version wrote, script fields included.
+    old = read_progress(root)
+    del old["technical"]
+    old["schema"] = 1
+    old["for_plan"] = [{"item": "database", "feature": None}, {"item": "queue", "feature": "a"}]
+    (root / PROGRESS).write_bytes((json.dumps(old, indent=2) + "\n").encode("utf-8"))
+    before = snapshot(root)
+
+    result = run_grill(sdd_grill, root, "check")
+
+    assert (result.code, result.out["progress"], result.out["saved"]) == (0, "unreadable", None)
+    assert snapshot(root) == before
+    assert run_grill(sdd_grill, root, "clear").out == {"cleared": True}
 
 
 def test_check_reports_a_conflict(sdd_grill, grill_project):

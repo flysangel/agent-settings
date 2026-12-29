@@ -410,19 +410,20 @@ def existing_specs(root: Path) -> list[dict]:
 
 # ------------------------------------------------------------------ progress
 
-SCHEMA = 1
+SCHEMA = 2
 TOOL = "sdd-grill"
 PHASES = ("discussing", "confirmed")
 STAGES = ("principles", "features", "feature", "summary")
 ACTIONS = ("create", "amend", "keep")
 STATUSES = ("pending", "discussing", "decided")
+SCOPES = ("project", "feature")
 FEATURE_ID = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 SPEC_DIR = re.compile(r"^specs/([^/\\]+)$")
 
 # Field order of progress.json; the last three are written by the script.
 PROGRESS_FIELDS = (
     "schema", "tool", "requirement", "language", "phase", "stage", "current_feature",
-    "constitution", "features", "deferred", "for_plan",
+    "constitution", "features", "deferred", "technical",
 )
 SCRIPT_FIELDS = ("saved_at", "fingerprint", "baseline")
 CONSTITUTION_FIELDS = ("action", "principles", "governance")
@@ -430,7 +431,7 @@ PRINCIPLE_FIELDS = ("title", "rules", "rationale")
 FEATURE_FIELDS = ("id", "title", "depends_on", "status", "decisions", "spec_dir")
 DECISION_FIELDS = ("topic", "decision")
 DEFERRED_FIELDS = ("item", "reason", "feature")
-FOR_PLAN_FIELDS = ("item", "feature")
+TECHNICAL_FIELDS = ("item", "constraint", "scope", "principle", "features")
 
 NOT_JSON = "progress is not valid JSON: {}"
 INVALID = "progress is invalid at {}: {}"
@@ -486,6 +487,14 @@ def _text(value, path: str, nullable: bool = False) -> str | None:
     return value
 
 
+def _line(value, path: str) -> str:
+    """A text that fits on one line of plan-input.md: no line break of any kind and no space around it."""
+    _text(value, path)
+    if len(value.splitlines()) != 1 or value != value.strip():
+        raise Invalid(path, "must be a single line without spaces around it")
+    return value
+
+
 def _choice(value, path: str, choices: tuple[str, ...]) -> str:
     if value not in choices or not isinstance(value, str):
         raise Invalid(path, "must be one of " + ", ".join(f'"{c}"' for c in choices))
@@ -507,8 +516,60 @@ def is_spec_dir_form(value: str) -> bool:
     return bool(match) and match.group(1) not in (".", "..")
 
 
+def _technical(value, ids: list[str]) -> list[dict]:
+    """The technical content: the rules that hold in every phase. Messages never repeat an item or a feature id."""
+    entries = []
+    seen: set[tuple[str, bool, str]] = set()
+    for i, item in enumerate(_array(value, "technical")):
+        path = f"technical[{i}]"
+        entry = _object(item, path, TECHNICAL_FIELDS)
+        text = _line(entry["item"], path + ".item")
+        constraint = entry["constraint"]
+        if not isinstance(constraint, bool):
+            raise Invalid(path + ".constraint", "must be true or false")
+        scope = entry["scope"]
+        if scope is not None:
+            _choice(scope, path + ".scope", SCOPES)
+        if not constraint and scope != "feature":
+            raise Invalid(path + ".scope", 'must be "feature" when the item is not a constraint')
+        principle = _text(entry["principle"], path + ".principle", nullable=True)
+        if principle is not None and scope != "project":
+            raise Invalid(path + ".principle", 'must be null unless the scope is "project"')
+        owners = _array(entry["features"], path + ".features")
+        if owners and scope != "feature":
+            raise Invalid(path + ".features", 'must be empty unless the scope is "feature"')
+        for j, owner in enumerate(owners):
+            owner_path = f"{path}.features[{j}]"
+            if _text(owner, owner_path) not in ids:
+                raise Invalid(owner_path, "must be the id of a feature")
+            if owner in owners[:j]:
+                raise Invalid(owner_path, "repeats a feature of this item")
+            if (owner, constraint, text) in seen:
+                raise Invalid(path + ".item", "repeats an earlier item of the same feature")
+            seen.add((owner, constraint, text))
+        entries.append(entry)
+    return entries
+
+
+def _technical_confirmed(entries: list[dict], constitution: dict) -> None:
+    """Once confirmed, every technical item has a place to go."""
+    titles = [principle["title"] for principle in constitution["principles"]]
+    for i, entry in enumerate(entries):
+        path = f"technical[{i}]"
+        if entry["scope"] is None:
+            raise Invalid(path + ".scope", 'must be set when the phase is "confirmed"')
+        if entry["scope"] == "feature":
+            if not entry["features"]:
+                raise Invalid(path + ".features", 'must name at least one feature when the phase is "confirmed"')
+            continue
+        if constitution["action"] == "keep":
+            raise Invalid("constitution.action", 'must not be "keep" when a technical item applies to the whole project')
+        if entry["principle"] not in titles:
+            raise Invalid(path + ".principle", "must be the title of a principle in constitution.principles")
+
+
 def validate_progress(data, root: Path) -> dict:
-    """Check the rules of data-model.md (1 to 7) and return the progress in field order, without script fields.
+    """Check the rules of data-model.md and return the progress in field order, without script fields.
 
     Raises Invalid with the path of the first field that breaks a rule.
     """
@@ -580,18 +641,18 @@ def validate_progress(data, root: Path) -> dict:
         features.append(entry)
     progress["features"] = features
 
-    for name, fields in (("deferred", DEFERRED_FIELDS), ("for_plan", FOR_PLAN_FIELDS)):
-        entries = []
-        for i, item in enumerate(_array(progress[name], name)):
-            path = f"{name}[{i}]"
-            entry = _object(item, path, fields)
-            for field in fields[:-1]:
-                _text(entry[field], f"{path}.{field}")
-            owner = _text(entry["feature"], path + ".feature", nullable=True)
-            if owner is not None and owner not in ids:
-                raise Invalid(path + ".feature", "must be null or the id of a feature")
-            entries.append(entry)
-        progress[name] = entries
+    deferred = []
+    for i, item in enumerate(_array(progress["deferred"], "deferred")):
+        path = f"deferred[{i}]"
+        entry = _object(item, path, DEFERRED_FIELDS)
+        _text(entry["item"], path + ".item")
+        _text(entry["reason"], path + ".reason")
+        owner = _text(entry["feature"], path + ".feature", nullable=True)
+        if owner is not None and owner not in ids:
+            raise Invalid(path + ".feature", "must be null or the id of a feature")
+        deferred.append(entry)
+    progress["deferred"] = deferred
+    progress["technical"] = _technical(progress["technical"], ids)
 
     current = progress["current_feature"]
     if stage == "feature":
@@ -608,6 +669,7 @@ def validate_progress(data, root: Path) -> dict:
                 raise Invalid(f"features[{i}].status", 'must be "decided" when the phase is "confirmed"')
         if progress["language"] is None:
             raise Invalid("language", 'must be set when the phase is "confirmed"')
+        _technical_confirmed(progress["technical"], constitution)
     return progress
 
 
