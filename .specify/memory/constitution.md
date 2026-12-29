@@ -15,8 +15,11 @@ claude-settings 是個人化的 Claude Code 設定：全域 CLAUDE.md、一行�
 - `.specify/feature.json` 是 Spec Kit 用來記錄目前處理哪個功能的本機狀態檔，不入庫，Spec Kit 每次切換功能都會改寫它。
   本專案的工具可以改寫它的 `feature_directory` 來切換目前的功能；這是使用 Spec Kit 提供的切換機制，不算修改。
   這個例外只限於這個狀態檔，不延伸到 Spec Kit 的範本、腳本、設定與 `speckit-*` skill。
+- 本專案的 skill 產生的文件 MUST 符合 Spec Kit 對該文件的內容規定；spec MUST NOT 含技術內容。
+- 刻意與 Spec Kit 的規定不同時，MUST 寫明理由。
 
 理由：專案要能持續更新 Spec Kit，不修改上游檔案才不會在更新時產生衝突或遺失修改。
+只規定不修改檔案，沒有約束產生的文件內容，技術限制曾因此寫進 spec 而沒有被檢查出來。
 
 ### II. Windows 與 Linux 完全對等
 
@@ -63,5 +66,7 @@ claude-settings 是個人化的 Claude Code 設定：全域 CLAUDE.md、一行�
 
 - 本 constitution 優先於其他開發慣例。
 - 修訂 MUST 經維護者確認，並更新版本號。
+- 遵循檢查：每份 plan MUST 對照本 constitution 的原則；實作後的對照檢查 MUST 把違反原則之處列為待修正的工作。
+- 版本規則：移除或改變原則時升主版號；新增原則或規則時升次版號；文字修正時升修訂號。
 
-**Version**: 1.1.0 | **Ratified**: 2026-11-19 | **Last Amended**: 2026-12-15
+**Version**: 1.2.0 | **Ratified**: 2026-11-19 | **Last Amended**: 2026-12-29

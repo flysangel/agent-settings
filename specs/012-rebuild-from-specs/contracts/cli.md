@@ -29,7 +29,8 @@ uv run sdd_rebuild.py clear
 `text` 省略）、`changed`（中斷期間新專案的變動）、`source_changed`（與快照不同或消失的舊文件）、`next`。
 
 `next.step`：`start`、`decide`、`constitution`、`review-constitution`、`specify`、`claim`、`review`、`focus`、`clear`；
-針對功能的步驟附 `feature`，`claim` 附 `candidates`。
+針對功能的步驟附 `feature`，`claim` 附 `candidates`。`specify` 與 `claim` 另附 `unfilled`：`spec.md` 是空白或未填寫範本的新資料夾
+（`speckit-specify` 中途中斷所留下）。它們不算已產生，不會列入 `candidates`，也不會使 `next` 成為 `claim`。
 
 | reason | 離開碼 | 情況 |
 |---|---|---|
@@ -74,20 +75,22 @@ uv run sdd_rebuild.py clear
 
 ## claim
 
-需要已確認的進度。記錄 `speckit-specify` 剛為該功能建立的資料夾。
+需要已確認的進度。記錄 `speckit-specify` 剛為該功能建立的資料夾。輸出 `feature`、`spec_dir`、`feature_directory`、`candidates`、
+`incomplete`（沒有 `spec.md`，或 `spec.md` 是空白或未填寫範本的新資料夾）。`incomplete` 的資料夾不可記錄，以 `--dir` 指定時為 `usage`。
 
 | reason（離開碼 1） | 情況 |
 |---|---|
 | `no-progress` | 沒有已確認的進度 |
 | `not-next` | 不是下一個要產生的功能 |
-| `none` | 沒有新的 spec 資料夾 |
+| `none` | 沒有已填寫的新 spec 資料夾；未完成的列在 `incomplete` |
 | `ambiguous` | 有多個候選，需以 `--dir` 指定 |
 | `mismatch` | 候選不是 `feature.json` 指向的資料夾 |
 | `secret` | 資料夾名稱符合機密樣式，無法記錄 |
 
 ## verify 與 focus
 
-`verify` 唯讀，檢查：既有的 constitution 與 spec 未被改動、每個功能都有 spec、編號遞增且符合相依、全部比對過。
+`verify` 唯讀，檢查：既有的 constitution 與 spec 未被改動、每個功能都有 spec、spec 不是空白或未填寫的範本（`spec-unfilled`）、
+編號遞增且符合相依、全部比對過。
 輸出 `ok`、`failures`、`constitution`、`specs`（依順序的功能與位置）、`unexpected`。不符時為 `mismatch-documents`（1）。
 
 `focus` 先做相同的檢查，通過才把 `feature.json` 的 `feature_directory` 指向這次產生的第一份 spec；
