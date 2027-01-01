@@ -13,6 +13,22 @@ job is to run it once and report what it printed.
 
 Arguments: `$ARGUMENTS`
 
+If that line is not an actual argument, take the text after the command in the
+maintainer's message.
+
+## Agent differences
+
+Use the column of the agent that is running this skill.
+
+| Item | Claude | agy |
+|---|---|---|
+| Asking a question | `AskUserQuestion` | `ask_question`, one question per call, the recommended option first and starting with `(Recommended)`, with the reason written in the option text |
+
+Ask one question at a time, with your recommendation. When the question tool does not
+exist, is denied, fails or returns an empty answer, ask the same question in plain text,
+in the same form, and wait. An empty answer is not an answer: never treat it as consent,
+confirmation or acceptance of the recommendation.
+
 ## 1. Pick the command
 
 - No argument: run `uv run "${CLAUDE_SKILL_DIR}/scripts/sdd_init.py" init`

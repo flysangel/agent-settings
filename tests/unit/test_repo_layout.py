@@ -48,15 +48,35 @@ def test_installing_this_repo_without_agy_writes_exactly_the_claude_folder(env):
     assert not (env.home / ".gemini").exists()
 
 
-def test_installing_this_repo_with_agy_writes_the_plugin_and_the_shared_preferences(env):
+def skills_for_agy(env) -> dict[str, bytes]:
+    """The skills of this repo as agy gets them, keyed by their path in agy's target."""
+    expected = {}
+    for rel, data in source_files(env, REPO_ROOT / "claude" / "skills").items():
+        parts = rel.split("/")
+        if len(parts) == 2 and parts[1] == "SKILL.md":
+            folder = (env.agy_target / "plugins" / "agent-settings" / "skills" / parts[0]).as_posix()
+            data, removed = re.subn(rb"^disable-model-invocation: true\r?\n", b"", data, count=1, flags=re.MULTILINE)
+            assert removed <= 1
+            data = data.replace(b"${CLAUDE_SKILL_DIR}", folder.encode("utf-8"))
+            assert b"${CLAUDE_" not in data
+        expected[f"plugins/agent-settings/skills/{rel}"] = data
+    return expected
+
+
+def test_installing_this_repo_with_agy_writes_the_plugin_the_shared_preferences_and_the_skills(env):
     env.install_agy()
     assert env.deploy.main([], target=env.target) == 0
 
     plugins = source_files(env, REPO_ROOT / "agy" / "plugins")
     expected = {f"plugins/{rel}": data for rel, data in plugins.items()}
     expected["plugins/agent-settings/rules/AGENTS.md"] = (REPO_ROOT / "claude" / "CLAUDE.md").read_bytes()
+    skills = skills_for_agy(env)
+    assert "plugins/agent-settings/skills/sdd-drive/SKILL.md" in skills
+    expected.update(skills)
     # Exact equality: neither agy/README.md nor anything of orca/ is installed.
     assert installed_files(env.agy_target) == expected
+    # The Claude part is not rewritten.
+    assert installed_files(env.target) == source_files(env, REPO_ROOT / "claude")
 
 
 OLD_NAME = re.compile(r"claude[-_]settings", re.IGNORECASE)

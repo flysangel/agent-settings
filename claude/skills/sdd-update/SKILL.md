@@ -12,7 +12,22 @@ Kit for Claude only also gets agy, even when it is already at the latest release
 agy does not need to be installed. All decisions are made by the script; your job is to
 run it once and report what it printed.
 
+## Agent differences
+
+Use the column of the agent that is running this skill.
+
+| Item | Claude | agy |
+|---|---|---|
+| Asking a question | `AskUserQuestion` | `ask_question`, one question per call, the recommended option first and starting with `(Recommended)`, with the reason written in the option text |
+
+Ask one question at a time, with your recommendation. When the question tool does not exist, is denied, fails or
+returns an empty answer, ask the same question in plain text, in the same form, and wait. An empty answer is not an
+answer: never treat it as consent, confirmation or acceptance of the recommendation.
+
 Arguments: `$ARGUMENTS`
+
+If the line above is not an actual argument, take the text after the command in the
+maintainer's message.
 
 ## 1. Check the arguments
 

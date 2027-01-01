@@ -24,6 +24,18 @@ constitution or to a `plan-input.md` next to the spec, which the plan is later m
 You do the conversation. A small script does everything that has to be exact: checking the project, saving the
 discussion so it can be resumed, writing the `plan-input.md` files, and checking the generated files afterwards.
 
+## Agent differences
+
+Use the column of the agent that is running this skill.
+
+| Item | Claude | agy |
+|---|---|---|
+| `--agent` value | `claude` | `agy` |
+| Asking a question | `AskUserQuestion` | `ask_question`, one question per call, the recommended option first and starting with `(Recommended)`, with the reason written in the option text |
+| Using a `speckit-*` skill | Invoke it with the Skill tool | Read `.agents/skills/<name>/SKILL.md` of the project in full and follow all of it, taking what you would pass to the skill as its user input |
+| Your Spec Kit skill folder | `.claude/skills/` | `.agents/skills/` |
+| Saving progress | Pass the JSON to `save` in a here-document (the Bash tool; on Windows it runs Git Bash) | Write the JSON to `.specify/sdd-grill/draft.json` with the file writing tool, then run `save --draft` |
+
 ## The script
 
 Run it from the project's root directory (the directory this session works in):
@@ -32,10 +44,12 @@ Run it from the project's root directory (the directory this session works in):
 uv run "${CLAUDE_SKILL_DIR}/scripts/sdd_grill.py" <command>
 ```
 
+In `check --agent <agent>`, `<agent>` is the `--agent` value in "Agent differences".
+
 | Command | What it does |
 |---|---|
-| `check` | Reads the project: is Spec Kit there, is there a constitution, which specs exist, is there saved progress and what changed since. Writes nothing. |
-| `save` | Reads the full progress as JSON on stdin, validates it, and writes `.specify/sdd-grill/progress.json`. |
+| `check --agent <agent>` | Reads the project: is Spec Kit there for this agent, is there a constitution, which specs exist, is there saved progress and what changed since. Writes nothing. |
+| `save [--draft]` | Reads the full progress as JSON on stdin (with `--draft`, from `.specify/sdd-grill/draft.json`, which it then deletes), validates it, and writes `.specify/sdd-grill/progress.json`. |
 | `plan-input` | After generation, writes the technical content of each feature to `plan-input.md` in its spec folder. |
 | `verify` | After `plan-input`, checks the constitution, the new specs and their `plan-input.md` against the confirmed summary. Writes nothing. |
 | `focus` | After `verify` passes, points `.specify/feature.json` at the first new spec. |
@@ -50,7 +64,7 @@ the progress never shows up in `git status` and is never committed.
 
 ## Start
 
-1. Run `uv run "${CLAUDE_SKILL_DIR}/scripts/sdd_grill.py" check` before you ask the maintainer anything. It is
+1. Run `uv run "${CLAUDE_SKILL_DIR}/scripts/sdd_grill.py" check --agent <agent>` before you ask the maintainer anything. It is
    read-only, and its answer decides whether you can continue at all.
 2. If the command itself cannot run because `uv` is not installed (for example "command not found"), tell the
    maintainer that sdd-grill needs `uv`, and stop. Do not try to work around it, for example by keeping the progress
@@ -59,9 +73,14 @@ the progress never shows up in `git status` and is never committed.
    - `speckit` is `"missing"`: the project has no `.specify/` folder. Tell the maintainer that Spec Kit is not set up
      and ask them to run `/sdd-init` and then `/sdd-grill` again.
    - `speckit` is `"incomplete"`: `.specify/` exists, but files that Spec Kit needs to generate a constitution and
-     specs are missing, which may mean Spec Kit changed incompatibly. Report this and list the paths in `missing`.
+     specs are missing. Look at `reason`:
+     - `"agent-missing"`: only the Spec Kit skills of the agent running this skill are missing. List the paths in
+       `missing` and ask the maintainer to run `/sdd-update`. Do not run `/sdd-update` yourself, and do not copy the
+       other agent's files or read its skills instead.
+     - `"speckit-incomplete"`: files that both agents share are missing, which may mean Spec Kit changed
+       incompatibly. Report this and list the paths in `missing`.
 
-   In both cases stop there, without asking any question about the requirement. Do not run `/sdd-init` yourself, and
+   In all these cases stop there, without asking any question about the requirement. Do not run `/sdd-init` yourself, and
    do not create or change anything in `.specify/` or in the `speckit-*` skills to make it work: those files belong
    to Spec Kit and are only ever produced by its official tools.
 4. Look at `progress`:
@@ -186,11 +205,13 @@ These rules apply to every question you ask, in every part of the discussion.
   that would change what gets built or how it is judged. Do not work through a fixed list of questions or a generic
   checklist: every question must be traceable to something specific in the requirement or the project, so that the
   maintainer can see why you are asking it.
-- **One question per message, with a recommendation.** Ask with the `AskUserQuestion` tool, one question per call.
-  Put your recommended answer as the first option, mark it "(Recommended)", and give the reason in its description;
-  the other options should be real alternatives. If `AskUserQuestion` is not available (it is not in your tools, the
-  call is refused, or it fails), ask in plain text instead, with the same shape: still one question, your
-  recommendation first with its reason, the alternatives after it, and then wait for the answer.
+- **One question per message, with a recommendation.** Ask with the question tool, as the "Asking a question" row of
+  "Agent differences" says. Put your recommended answer as the first option, mark it "(Recommended)", and give the
+  reason; the other options should be real alternatives.
+
+  Ask one question at a time, with your recommendation. When the question tool does not exist, is denied, fails or
+  returns an empty answer, ask the same question in plain text, in the same form, and wait. An empty answer is not an
+  answer: never treat it as consent, confirmation or acceptance of the recommendation.
 - **Do not accept vague answers.** If an answer does not let you judge whether a concrete approach would satisfy it
   ("it should be fast", "keep it simple", "secure enough"), keep asking until it does: fast for which action, how
   fast, measured how. Offer a concrete recommended value each time.
@@ -270,14 +291,24 @@ confirmed.
 After every decision, save the full progress: after each answered question, each deferral, each item added to
 `technical`, and each change of stage. The maintainer may leave at any moment, and anything not saved is lost.
 
-Pass the whole progress as JSON on stdin, every time (the script replaces the file; it does not merge). Use the Bash
-tool (on Windows it runs Git Bash) with a quoted here-document, so that nothing in the JSON is expanded by the shell:
+Pass the whole progress as JSON every time (the script replaces the file; it does not merge), in the way the
+"Saving progress" row of "Agent differences" says for you.
+
+With a here-document, the JSON goes to stdin. Quote the delimiter, so that the shell expands nothing in the JSON:
 
 ```text
 uv run "${CLAUDE_SKILL_DIR}/scripts/sdd_grill.py" save <<'SDD_GRILL_PROGRESS'
 { ...the full progress... }
 SDD_GRILL_PROGRESS
 ```
+
+With a draft file, write the full progress to `.specify/sdd-grill/draft.json` (not through a shell command), then run:
+
+```text
+uv run "${CLAUDE_SKILL_DIR}/scripts/sdd_grill.py" save --draft
+```
+
+The script deletes the draft after reading it, also when the save fails, so write it again before every attempt.
 
 The progress has exactly these fields; all strings must be non-empty, and no other fields are allowed:
 
@@ -317,8 +348,8 @@ On success the output is `{"saved": ".specify/sdd-grill/progress.json", ...}`. I
 - `.specify/sdd-grill/ holds files sdd-grill did not create; ...`: tell the maintainer, as in "Start", and stop.
 
 If you cannot get a save to succeed, tell the maintainer what the error says and stop rather than continue with
-progress that is not saved. Write the progress only through `save`: never create, edit or delete files in
-`.specify/sdd-grill/` in any other way, because the script is what keeps that folder valid and out of git.
+progress that is not saved. Write the progress only through `save`: apart from writing the draft file for
+`save --draft`, never create, edit or delete files in `.specify/sdd-grill/` in any other way, because the script is what keeps that folder valid and out of git.
 
 ## Summary and confirmation
 
@@ -333,8 +364,8 @@ When every open point is decided or deferred, set `stage` to `"summary"` and sav
 
 Judge by meaning, not by keyword, whether the decided rules cover each one; for `"amend"`, the existing constitution
 counts too. For only the missing ones, draft a suggested rule in the documents' language, based on what
-`.claude/skills/speckit-constitution/SKILL.md` and `.specify/templates/constitution-template.md` in the project say
-about governance. Leave existing rules as they are. Do not ask about them separately: the summary is where the
+`speckit-constitution/SKILL.md` in your Spec Kit skill folder and `.specify/templates/constitution-template.md` in the
+project say about governance. Leave existing rules as they are. Do not ask about them separately: the summary is where the
 maintainer sees and decides on them.
 
 - Do not save a suggestion before it is confirmed, or a resumed discussion would take it for a decision.
@@ -371,8 +402,8 @@ resumed from the right place.
    in the confirmed summary to `constitution.governance`; from now on they are confirmed rules like any other. The
    first confirmed save outputs `"baseline": true`: the script has recorded the current constitution and existing
    specs, so that `verify` can later prove they were not touched.
-2. **The constitution**, only when `constitution.action` is `"create"` or `"amend"`. Invoke the `speckit-constitution`
-   skill with the Skill tool. As its argument, give the confirmed principles (title, rules, rationale) and governance
+2. **The constitution**, only when `constitution.action` is `"create"` or `"amend"`. Use the `speckit-constitution`
+   skill, as the "Using a `speckit-*` skill" row says. As its argument, give the confirmed principles (title, rules, rationale) and governance
    rules in full, in the documents' language, and tell it to use only these and not to infer other principles from
    the repository. For `"amend"`, give only the additions and changes and say that everything else stays as it is.
 
@@ -397,8 +428,8 @@ resumed from the right place.
    Spec Kit's own bookkeeping (the version line and dates) is not a rule; leave it. Then save again, unchanged apart
    from the rules the maintainer kept, so the saved progress reflects the new constitution.
    When the action is `keep`, do not invoke `speckit-constitution` at all: the existing constitution is not changed.
-3. **The specs**, one at a time, in the order of `features`. For each feature, invoke the `speckit-specify` skill with
-   the Skill tool. As its argument, describe that feature only, from the summary: its title, usage scenarios, scope
+3. **The specs**, one at a time, in the order of `features`. For each feature, use the `speckit-specify` skill, as the
+   "Using a `speckit-*` skill" row says. As its argument, describe that feature only, from the summary: its title, usage scenarios, scope
    and edge cases, what it depends on (by name, and by spec folder for features already generated or existing specs),
    and its deferred items with their reasons. Ask for the deferred items to be written in the spec's Assumptions
    section. Deferred items that belong to the whole project (`feature` is `null`) go with every spec they affect, or
@@ -420,7 +451,7 @@ resumed from the right place.
    - If you changed the spec, its quality checklist, `checklists/requirements.md` in the spec folder, may no longer be
      right. Before moving to the next feature, re-evaluate every item against the final version of the spec (also when
      `speckit-specify` had to run again for it), following the step "Re-validate Spec Quality Checklist" in
-     `.claude/skills/speckit-clarify/SKILL.md`: only toggle the markers whose state changed, and change nothing else
+     `speckit-clarify/SKILL.md` in your Spec Kit skill folder: only toggle the markers whose state changed, and change nothing else
      in the file. Do not change the spec again for items that still fail; they are only reported in "Finishing". If
      you did not change the spec, do not re-check. Never invoke `speckit-specify` or `speckit-clarify` just for this.
      If the file does not exist, do not create it; the final report says so.

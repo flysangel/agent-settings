@@ -1,8 +1,9 @@
-"""Unit tests for the agy part of tools/deploy.py (spec 017)."""
+"""Unit tests for the agy part of tools/deploy.py (specs 017 and 020)."""
 
 from __future__ import annotations
 
 import json
+import os
 import shutil
 
 import pytest
@@ -16,9 +17,15 @@ SKIPPED = "skipped   agy (no agy command on PATH; install agy, then run this aga
 UP_TO_DATE = "Already up to date."
 
 # Every file deployed to agy, relative to the target folder. The rules are the shared preferences.
+# The skills of DEFAULT_SOURCE have nothing to rewrite, so they arrive unchanged.
 AGY_FILES = {
     **{f"plugins/{rel}": content.encode("utf-8") for rel, content in DEFAULT_AGY_SOURCE.items()},
     RULES: DEFAULT_SOURCE["CLAUDE.md"].encode("utf-8"),
+    **{
+        f"{PLUGIN}/{rel}": content.encode("utf-8")
+        for rel, content in DEFAULT_SOURCE.items()
+        if rel.startswith("skills/")
+    },
 }
 
 
@@ -290,7 +297,7 @@ def test_a_foreign_file_in_one_part_blocks_both(env, existing, conflicts):
 def test_a_manual_edit_in_one_part_blocks_both(env, edited, conflicts, args):
     install_both(env)
     write_tree(env.home, {rel: "edited by hand\n" for rel in edited})
-    write_tree(env.source, {"skills/sdd-init/SKILL.md": "v2\n"})
+    write_tree(env.source, {"skills/sdd-init/SKILL.md": "---\nname: sdd-init\n---\nv2\n"})
     write_tree(env.agy_source, {"agent-settings/hooks.json": '{"v2": {}}\n'})
     before = snapshot(env.home, with_mtime=True)
 
@@ -552,3 +559,152 @@ def test_remove_without_a_backup_leaves_what_replaced_the_files(env, blocked, ex
     assert not env.target.exists()
     assert deployed_to_agy(env) == {left: b"mine\n"}
     assert not env.agy_state.exists()
+
+
+# ------------------------------------------------------- spec 020: the skills in agy
+
+SKILL = "skills/sdd-demo/SKILL.md"
+AGY_SKILL = f"{PLUGIN}/{SKILL}"
+# The body repeats the frontmatter line, which stays there.
+DEMO = (
+    "---\n"
+    "name: sdd-demo\n"
+    "disable-model-invocation: true\n"
+    'argument-hint: "<path>"\n'
+    "---\n"
+    "# 示範\n"
+    'uv run "${CLAUDE_SKILL_DIR}/scripts/demo.py" check\n'
+    "disable-model-invocation: true\n"
+    'uv run "${CLAUDE_SKILL_DIR}/scripts/demo.py" save'
+)
+
+
+def rewritten_demo(env) -> bytes:
+    folder = (env.agy_target / PLUGIN / "skills" / "sdd-demo").as_posix()
+    return (
+        "---\n"
+        "name: sdd-demo\n"
+        'argument-hint: "<path>"\n'
+        "---\n"
+        "# 示範\n"
+        f'uv run "{folder}/scripts/demo.py" check\n'
+        "disable-model-invocation: true\n"
+        f'uv run "{folder}/scripts/demo.py" save'
+    ).encode("utf-8")
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_only_skill_md_is_rewritten_for_agy(env, newline):
+    source = DEMO.replace("\n", newline).encode("utf-8")
+    script = b'print("${CLAUDE_SKILL_DIR}")\r\n\xff'
+    other = "---\ndisable-model-invocation: true\n---\n${CLAUDE_SKILL_DIR}\n".encode("utf-8")
+    write_tree(env.source, {
+        SKILL: source,
+        "skills/sdd-demo/scripts/demo.py": script,
+        "skills/sdd-demo/README.md": other,
+        "skills/sdd-demo/docs/SKILL.md": other,
+        "skills/sdd-demo/__pycache__/demo.pyc": b"cache",
+        "skills/.gitkeep": b"",
+    })
+    env.install_agy()
+
+    code, out = env.run()
+
+    assert code == 0, out
+    expected = rewritten_demo(env).replace(b"\n", newline.encode())
+    assert deployed_to_agy(env) == {
+        **AGY_FILES,
+        AGY_SKILL: expected,
+        f"{PLUGIN}/skills/sdd-demo/scripts/demo.py": script,
+        f"{PLUGIN}/skills/sdd-demo/README.md": other,
+        f"{PLUGIN}/skills/sdd-demo/docs/SKILL.md": other,
+    }
+    assert (env.target / SKILL).read_bytes() == source
+    hashes = {e["path"]: e["sha256"] for e in agy_manifest(env)["entries"]}
+    assert hashes[AGY_SKILL] == env.deploy.sha256_bytes(expected)
+
+
+def test_a_rewritten_skill_is_unchanged_by_later_runs_then_updated_and_removed(env):
+    write_tree(env.source, {SKILL: DEMO})
+    env.install_agy()
+    assert env.run()[0] == 0
+    before = snapshot(env.home, with_mtime=True)
+
+    code, out = env.run()
+
+    assert code == 0
+    assert out.splitlines() == [UP_TO_DATE]
+    assert snapshot(env.home, with_mtime=True) == before
+
+    write_tree(env.source, {SKILL: DEMO + "\nmore\n"})
+    code, out = env.run()
+
+    assert code == 0, out
+    assert env.lines(out, "updated") == [f"updated   {SKILL}", f"updated   {PREFIX}{AGY_SKILL}"]
+    assert (env.agy_target / AGY_SKILL).read_bytes() == rewritten_demo(env) + b"\nmore\n"
+
+    (env.source / SKILL).unlink()
+    code, out = env.run()
+
+    assert code == 0, out
+    assert env.lines(out, "deleted") == [f"deleted   {SKILL}", f"deleted   {PREFIX}{AGY_SKILL}"]
+    assert deployed_to_agy(env) == AGY_FILES
+    assert not (env.agy_target / PLUGIN / "skills" / "sdd-demo").exists()
+
+
+def assert_stops_without_writing(env, args, message: str) -> None:
+    env.install_agy()
+    before = snapshot(env.home, with_mtime=True)
+
+    env.capsys.readouterr()
+    code = env.deploy.main(list(args), source=env.source, target=env.target)
+    captured = env.capsys.readouterr()
+
+    assert code == 1
+    assert message in captured.err
+    assert captured.out == ""
+    assert snapshot(env.home, with_mtime=True) == before
+
+
+@pytest.mark.parametrize("args", [(), ("--replace",)], ids=["install", "replace"])
+@pytest.mark.parametrize(
+    "content, message",
+    [
+        (b"---\nname: x\n---\n\xff\n", "not UTF-8"),
+        (b"no frontmatter\n", "no frontmatter"),
+        (b"text\n---\nname: x\n---\n", "no frontmatter"),
+        (b"---\nname: x\nbody\n", "no frontmatter"),
+        (b"---\nname: x\n---\n${CLAUDE_PLUGIN_ROOT}\n", "cannot expand"),
+    ],
+    ids=["encoding", "none", "not-first", "not-closed", "variable"],
+)
+def test_an_unusable_skill_stops_both_parts(env, content, message, args):
+    write_tree(env.source, {SKILL: content})
+
+    assert_stops_without_writing(env, args, message)
+    assert snapshot(env.home) == {}
+
+
+@pytest.mark.parametrize("char", ['"', "$", "`"], ids=["quote", "dollar", "backtick"])
+def test_a_home_path_that_cannot_be_quoted_stops_both_parts(env, char):
+    if char == '"' and os.name == "nt":
+        pytest.skip("Windows does not allow this character in a name")
+    env.home = env.home.parent / f"ho{char}me"
+    env.home.mkdir()
+    env.target = env.home / ".claude"
+    write_tree(env.source, {SKILL: DEMO})
+
+    assert_stops_without_writing(env, (), "cannot be used in a command")
+    assert snapshot(env.home) == {}
+
+    # Without anything to rewrite, such a path does no harm.
+    write_tree(env.source, {SKILL: "---\nname: sdd-demo\n---\n"})
+    assert env.run()[0] == 0
+
+
+def test_a_skill_in_the_agy_source_stops_both_parts(env):
+    write_tree(env.agy_source, {f"agent-settings/{SKILL}": "a second source\n"})
+    write_tree(env.source, {SKILL: DEMO})
+
+    assert_stops_without_writing(env, (), "two sources for one file")
+    assert snapshot(env.home) == {}

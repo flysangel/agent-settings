@@ -3,6 +3,7 @@
 The contract is specs/005-sdd-grill/contracts/skill.md, specs/014-tech-placement/contracts/skill.md for
 technical content, and specs/015-document-checks/contracts/skill.md for governance rules, the sync report and
 the quality checklist.
+The two agents that run the skill are covered by specs/020-sdd-skills-agy/contracts/skills.md.
 The checks look for key phrases and the order of sections; they prove that the required instructions are
 present, not that Claude follows them.
 """
@@ -87,14 +88,16 @@ def test_script_is_english_without_paths_or_emails():
 
 # ------------------------------------------------------------- SKILL.md
 
-CHECK = 'uv run "${CLAUDE_SKILL_DIR}/scripts/sdd_grill.py" check'
+CHECK = 'uv run "${CLAUDE_SKILL_DIR}/scripts/sdd_grill.py" check --agent <agent>'
 SAVE = 'uv run "${CLAUDE_SKILL_DIR}/scripts/sdd_grill.py" save'
+SAVE_DRAFT = SAVE + " --draft"
 PLAN_INPUT = 'uv run "${CLAUDE_SKILL_DIR}/scripts/sdd_grill.py" plan-input'
 VERIFY = 'uv run "${CLAUDE_SKILL_DIR}/scripts/sdd_grill.py" verify'
 FOCUS = 'uv run "${CLAUDE_SKILL_DIR}/scripts/sdd_grill.py" focus'
 CLEAR = 'uv run "${CLAUDE_SKILL_DIR}/scripts/sdd_grill.py" clear'
 
 # The second-level headings of SKILL.md, in order.
+DIFFERENCES = "Agent differences"
 START = "Start"
 RESUME = "Resume"
 RULES = "Rules for questioning"
@@ -198,7 +201,7 @@ def test_check_runs_before_any_question():
 
     assert CHECK in content
     first_check = content.index(CHECK)
-    assert first_check < content.index("AskUserQuestion")
+    assert first_check < content.index("question tool")
     assert first_check < content.index("## " + RULES)
     assert CHECK.lower() in section(START)
 
@@ -240,9 +243,8 @@ def test_rules_for_questioning():
     # FR-002: questions come from the requirement and the project, no fixed list.
     has_any(rules, "fixed list", "fixed set", "question bank", "checklist of questions")
     # FR-003
-    has_all(rules, "AskUserQuestion", "one question", "recommend", "first option", "reason")
-    has_any(rules, "not available", "unavailable", "cannot be used")
-    has_any(rules, "plain text", "in text")
+    has_all(rules, "question tool", "one question", "recommend", "first option", "reason")
+    has_all(rules, ASKING)
     # FR-005
     has_any(rules, "vague", "ambiguous")
     # FR-006
@@ -296,7 +298,7 @@ def test_summary_and_confirmation():
 def test_generating_the_documents():
     generate = section(GENERATE)
 
-    has_all(generate, '"confirmed"', "skill tool", "speckit-constitution", "speckit-specify")
+    has_all(generate, '"confirmed"', "using a `speckit-*` skill", "speckit-constitution", "speckit-specify")
     has_all(generate, "`keep`", "spec_dir", "assumptions", "one at a time", "clarif")
     has_any(generate, "do not infer", "not to infer", "must not infer")
     has_any(generate, "remove", "delete")
@@ -576,7 +578,7 @@ def test_missing_governance_rules_are_checked_before_the_summary():
 def test_suggested_governance_rules_are_drafted_from_spec_kit():
     has_all(
         governance_rule(),
-        ".claude/skills/speckit-constitution/skill.md",
+        "`speckit-constitution/skill.md` in your spec kit skill folder",
         ".specify/templates/constitution-template.md",
         "only the missing ones",
         "do not ask about them separately",
@@ -646,7 +648,7 @@ def test_changed_spec_gets_its_quality_checklist_rechecked():
     rule = quality_rule()
 
     has_all(rule, "`checklists/requirements.md`", "every item", "final version", "before moving to the next feature")
-    has_all(rule, "re-validate spec quality checklist", ".claude/skills/speckit-clarify/skill.md")
+    has_all(rule, "re-validate spec quality checklist", "`speckit-clarify/skill.md` in your spec kit skill folder")
     has_all(rule, "only toggle the markers whose state changed", "change nothing else")
     generate = section(GENERATE)
     assert generate.index("compare it with the summary. spec kit fills in") < generate.index(rule)
@@ -681,6 +683,91 @@ def test_final_report_lists_open_quality_items():
 
     has_all(report, "items that still fail", "`open`", "`quality`", "`/sdd-drive` will stop before implementing")
     has_all(report, "when `quality` is `null`", "no readable quality checklist", "never affects `ok`")
+
+
+# ------------------------------- two agents (020 contracts/skills.md)
+
+ASKING = (
+    "Ask one question at a time, with your recommendation. When the question tool does not exist, is denied, fails or "
+    "returns an empty answer, ask the same question in plain text, in the same form, and wait. An empty answer is not "
+    "an answer: never treat it as consent, confirmation or acceptance of the recommendation."
+)
+AGENT_ONLY = (
+    "AskUserQuestion", "ask_question", "SendMessage", "send_message", "invoke_subagent", "run_command",
+    ".claude/skills/", ".agents/skills/", "Skill tool ", "Agent tool", "Bash tool",
+)
+MODEL_NAMES = re.compile(r"\b(opus|sonnet|haiku|flash_lite|flash|gemini[\w.-]*)\b|`pro`", re.IGNORECASE)
+
+
+def difference_rows() -> dict[str, tuple[str, str]]:
+    block = body().split("## " + DIFFERENCES + "\n", 1)[1].split("\n## ", 1)[0]
+    rows = [[cell.strip() for cell in line.strip("|").split("|")] for line in block.split("\n") if line.startswith("|")]
+    assert rows[0] == ["Item", "Claude", "agy"]
+    return {row[0]: (row[1], row[2]) for row in rows[2:]}
+
+
+def outside_differences() -> str:
+    before, after = body().split("## " + DIFFERENCES + "\n", 1)
+    return before + after[after.index("\n## ") :]
+
+
+def test_agent_differences_come_first():
+    assert list(sections())[0] == DIFFERENCES
+    has_all(section(DIFFERENCES), "column of the agent that is running this skill")
+
+
+def test_agent_differences_table():
+    rows = difference_rows()
+
+    assert list(rows) == [
+        "`--agent` value", "Asking a question", "Using a `speckit-*` skill", "Your Spec Kit skill folder",
+        "Saving progress",
+    ]
+    assert rows["`--agent` value"] == ("`claude`", "`agy`")
+    claude, agy = rows["Asking a question"]
+    assert claude == "`AskUserQuestion`"
+    has_all(agy.lower(), "`ask_question`", "one question per call", "starting with `(recommended)`", "option text")
+    claude, agy = rows["Using a `speckit-*` skill"]
+    assert "Skill tool" in claude
+    has_all(agy.lower(), ".agents/skills/<name>/skill.md", "in full", "user input")
+    assert rows["Your Spec Kit skill folder"] == ("`.claude/skills/`", "`.agents/skills/`")
+    claude, agy = rows["Saving progress"]
+    has_all(claude.lower(), "`save`", "here-document")
+    has_all(agy.lower(), ".specify/sdd-grill/draft.json", "file writing tool", "`save --draft`")
+
+
+def test_agent_specific_names_stay_in_the_table():
+    rest = outside_differences()
+
+    for name in AGENT_ONLY:
+        assert name not in rest, name
+    assert not MODEL_NAMES.search(rest)
+
+
+def test_every_check_passes_the_agent():
+    content = text(SKILL_MD)
+
+    assert not re.findall(r'sdd_grill\.py" check(?! --agent <agent>)', content)
+    assert "| `check --agent <agent>` |" in content
+
+
+def test_asking_paragraph_is_word_for_word():
+    assert ASKING in " ".join(body().split())
+
+
+def test_agent_missing_stops_without_repairing():
+    start = section(START)
+    bullet = start[start.index('`"agent-missing"`') : start.index('`"speckit-incomplete"`')]
+
+    has_all(bullet, "`missing`", "ask the maintainer to run `/sdd-update`", "do not run `/sdd-update` yourself")
+    has_all(bullet, "do not copy", "read its skills instead")
+    has_all(start, "in all these cases stop there")
+
+
+def test_saving_with_a_draft_file():
+    saving = section(SAVING)
+
+    has_all(saving, SAVE_DRAFT, ".specify/sdd-grill/draft.json", "here-document", "write it again")
 
 
 # ------------------------------------------------------- folder and README

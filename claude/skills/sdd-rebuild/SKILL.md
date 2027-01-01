@@ -24,11 +24,23 @@ You do the conversation and the judgement. A script (`scripts/sdd_rebuild.py`, r
 be decided mechanically and prints one JSON object. Its commands: `check`, `files`, `show`, `save`, `preview`,
 `claim`, `plan-input`, `verify`, `focus`, `clear`. Progress lives in `.specify/sdd-rebuild/progress.json`, which only `save` writes.
 
+## Agent differences
+
+Use the column of the agent that is running this skill.
+
+| Item | Claude | agy |
+|---|---|---|
+| `--agent` value | `claude` | `agy` |
+| Asking a question | `AskUserQuestion` | `ask_question`, one question per call, the recommended option first and starting with `(Recommended)`, with the reason written in the option text |
+| Using a `speckit-*` skill | Call it with the Skill tool | Read `.agents/skills/<name>/SKILL.md` of the new project in full and follow it, giving the content as its user input |
+| Your Spec Kit skill folder | `.claude/skills/` | `.agents/skills/` |
+| Saving progress | Pass the JSON to `save` with a heredoc | Write it to `.specify/sdd-rebuild/draft.json` with the file writing tool, then run `save --draft` |
+
 ## Rules for the whole run
 
 1. Never create, modify or delete a file in the old project, and never run a command there (no git, build or test).
 2. Read only files that `files` lists, one path at a time. Documents and files marked `masked` are read only with
-   `show`. Never Grep or Glob inside the old project's folders.
+   `show`. Never use a search or file-listing tool inside the old project's folders.
 3. Never read or delete `.sdd-export/` or `.sdd-rebuild/lineage.json` of the old project; they are no longer used.
 4. Before the maintainer confirms the summary, do not call any `speckit-*` skill and do not run `claim`,
    `plan-input` or `focus`.
@@ -37,8 +49,11 @@ be decided mechanically and prints one JSON object. Its commands: `check`, `file
    removing the Sync Impact Report from the constitution (Stage 7) and toggling the markers of a spec's
    `checklists/requirements.md` (Stage 8), and only in documents generated or amended in this run. A `plan-input.md` is
    written only by the `plan-input` command.
-6. Ask with AskUserQuestion, one decision per question, the recommended option first with the reason. Use plain text
-   only when that tool is not available.
+6. Ask with the question tool, one decision per question, the recommended option first with the reason.
+
+   Ask one question at a time, with your recommendation. When the question tool does not exist, is denied, fails or
+   returns an empty answer, ask the same question in plain text, in the same form, and wait. An empty answer is not an
+   answer: never treat it as consent, confirmation or acceptance of the recommendation.
 7. A secret value never appears in the conversation, the progress (`technical` included) or a document; mention only
    the file and the line. When technical content needs one, record only what is needed ("needs an API key for the
    payment service, supplied by the maintainer at run time").
@@ -54,12 +69,16 @@ and say that no document was generated; running `/sdd-rebuild` again continues f
 
 ## Using the script
 
-Arguments: `check [--old <path>]`; `files [--old <path>] [--scope <path>]...`; `show <path> [--old <path>]
-[--lines <from>-<to>]`; `save [--refresh-source]`; `preview`; `claim <feature id> [--dir <specs/name>]`;
-`plan-input`; `verify`; `focus`; `clear`. Without `--old` the script uses the old project in the saved progress.
+Arguments: `check --agent <agent> [--old <path>]`; `files [--old <path>] [--scope <path>]...`; `show <path> [--old
+<path>] [--lines <from>-<to>]`; `save [--draft] [--refresh-source]`; `preview`; `claim <feature id> [--dir
+<specs/name>]`; `plan-input`; `verify`; `focus`; `clear`. Without `--old` the script uses the old project in the saved
+progress. `<agent>` is your `--agent` value under Agent differences; `check` always needs it.
 
-`save` reads the **whole** progress as one JSON object on stdin and replaces what was saved, so always send every
-field, not only the change. The script fills `source`, `baseline`, `saved_at` and `fingerprint`; do not send them.
+`save` takes the **whole** progress as one JSON object and replaces what was saved, so always send every field, not
+only the change. Hand it over the way your agent saves progress (Agent differences): on stdin, or in the draft file
+with `--draft`. The script deletes the draft once it has read it, even when it refuses the content, so write the whole
+file again before every `save --draft`. The script fills `source`, `baseline`, `saved_at` and `fingerprint`; do not
+send them.
 Unknown fields are refused. Send exactly these fields (a `null` where the value is not known yet):
 
 - `schema` (3), `tool` (`"sdd-rebuild"`), `old_project` (`old.path` from `check`), `language` (text, or `null` until
@@ -131,16 +150,20 @@ A `frozen` progress is handled the same way.
 
 ## Stage 1 — Start
 
-Run `check` (with `--old <path>` when the path is known). When no path is given, ask the maintainer for one; do not
-search for it. When more than one path is given, say only one is accepted and ask which. If `old.leftovers` is not
-empty, remind the maintainer that `.sdd-export/` and `.sdd-rebuild/lineage.json` are no longer used; leave them alone.
+Run `check --agent <agent>` (with `--old <path>` when the path is known). When no path is given, ask the maintainer
+for one; do not search for it. When more than one path is given, say only one is accepted and ask which. If
+`old.leftovers` is not empty, remind the maintainer that `.sdd-export/` and `.sdd-rebuild/lineage.json` are no longer
+used; leave them alone.
 
-Handle each `reason`: `speckit-missing` / `speckit-incomplete` (ask for `/sdd-init`, stop), `old-required` (ask for the
-path), `old-missing` / `old-not-folder` / `old-empty` (say so, stop), `same-project` / `old-inside-new` /
-`new-inside-old` (say the two folders overlap, stop), `progress-unreadable` / `progress-outdated` (ask whether to
-`clear` the progress and start over), `old-mismatch` (the progress belongs to another old project; ask), `dependency`
-(sdd-grill must be deployed next to this skill, stop). With saved progress, continue at `next.step`. Report `changed`
-(the new project changed meanwhile) and `source_changed` (old documents changed) and ask how to proceed.
+Handle each `reason`: `speckit-missing` / `speckit-incomplete` (ask for `/sdd-init`, stop), `agent-missing` (the Spec
+Kit skills of the agent running this skill are missing: list what is in `missing`, ask the maintainer to run
+`/sdd-update`, and stop; do not run it yourself, do not copy any file, and do not read the other agent's skills
+instead), `old-required` (ask for the path), `old-missing` / `old-not-folder` / `old-empty` (say so, stop),
+`same-project` / `old-inside-new` / `new-inside-old` (say the two folders overlap, stop), `progress-unreadable` /
+`progress-outdated` (ask whether to `clear` the progress and start over), `old-mismatch` (the progress belongs to
+another old project; ask), `dependency` (sdd-grill must be deployed next to this skill, stop). With saved progress,
+continue at `next.step`. Report `changed` (the new project changed meanwhile) and `source_changed` (old documents
+changed) and ask how to proceed.
 
 ## Stage 2 — Decide the sources
 
@@ -225,11 +248,11 @@ and on `amend` also the new project's existing constitution, lack any of these t
 - versioning policy: when the major, minor or patch version goes up;
 - compliance review: when and by whom documents and implementation are checked against the constitution.
 
-Draft a rule for only the missing ones, in `language`, from what the new project's `speckit-constitution` SKILL.md and
-`.specify/templates/constitution-template.md` say about governance (reading them is not calling the skill). Save each
-in `target.governance` with `from: []` and its full text in `changes`; never ask about them separately, and leave the
-existing rules as they are. When the action is `keep` or `none`, suggest nothing and remove any suggested rule saved
-earlier.
+Draft a rule for only the missing ones, in `language`, from what the `SKILL.md` of `speckit-constitution` (in your
+Spec Kit skill folder of the new project) and `.specify/templates/constitution-template.md` say about governance
+(reading them is not calling the skill). Save each in `target.governance` with `from: []` and its full text in
+`changes`; never ask about them separately, and leave the existing rules as they are. When the action is `keep` or
+`none`, suggest nothing and remove any suggested rule saved earlier.
 
 Run `preview`, fix what it reports, then present kept, modified, merged and dropped items, the conclusion of each
 doubt, the source of each item (document or code), the constitution action and the order of the specs. From

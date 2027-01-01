@@ -1358,3 +1358,100 @@ def test_check_requires_a_known_agent(sdd_rebuild, tmp_path):
     for argv in (["check"], ["check", "--agent", "codex"], ["check", "--agent"], ["files", "--agent", "agy"]):
         result = run_rebuild(sdd_rebuild, new, *argv)
         assert (result.code, result.out["reason"]) == (1, "usage"), argv
+
+
+# ------------------------------------------------------------- save --draft (spec 020)
+
+
+DRAFT = ".specify/sdd-rebuild/draft.json"
+STORED = ".specify/sdd-rebuild/progress.json"
+
+
+def save_draft(module, new, *flags):
+    import io
+
+    class NoStdin:
+        def read(self, *args):
+            raise AssertionError("save --draft must not read stdin")
+
+    out = io.BytesIO()
+    code = module.main(["save", "--draft", *flags], root=new, stdin=NoStdin(), stdout=out, stderr=io.BytesIO())
+    return code, json.loads(out.getvalue())
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig"])
+def test_save_draft_saves_like_stdin_and_deletes_the_draft(sdd_rebuild, pair, encoding):
+    old, new = pair
+    write_tree(new, {DRAFT: json.dumps(keep_all_progress(old, ["001-alpha"])).encode(encoding)})
+
+    code, out = save_draft(sdd_rebuild, new)
+
+    assert (code, out["saved"], out["snapshot"]) == (0, STORED, "created")
+    assert (new / STORED).is_file() and not (new / DRAFT).exists()
+    write_tree(new, {DRAFT: json.dumps(keep_all_progress(old, ["001-alpha"]))})
+    assert save_draft(sdd_rebuild, new, "--refresh-source")[1]["snapshot"] == "refreshed"
+    assert not (new / DRAFT).exists()
+
+
+@pytest.mark.parametrize("content,reason", [
+    (b"not json", "invalid"), (b"{}", "invalid"),
+    (("api" + "_key = " + "FAKEvalue123").join(('{"', '": 1}')).encode(), None),
+])
+def test_save_draft_deletes_a_refused_draft(sdd_rebuild, pair, content, reason):
+    _, new = pair
+    write_tree(new, {DRAFT: content})
+
+    code, out = save_draft(sdd_rebuild, new)
+
+    assert code == 1 and (reason is None or out["reason"] == reason)
+    assert "FAKEvalue123" not in json.dumps(out)
+    assert not (new / DRAFT).exists() and not (new / STORED).exists()
+
+
+def test_save_draft_is_deleted_on_conflict_and_without_the_neighbour(sdd_rebuild, pair, monkeypatch):
+    _, new = pair
+    write_tree(new, {DRAFT: "{}", ".specify/sdd-rebuild/stranger.txt": "x"})
+    assert save_draft(sdd_rebuild, new)[1]["reason"] == "conflict"
+    assert not (new / DRAFT).exists() and (new / ".specify/sdd-rebuild/stranger.txt").is_file()
+    write_tree(new, {DRAFT: "{}"})
+    monkeypatch.setattr(sdd_rebuild, "neighbours", lambda: ["sdd-grill"])
+    assert save_draft(sdd_rebuild, new)[1]["reason"] == "dependency"
+    assert not (new / DRAFT).exists()
+
+
+def test_save_draft_without_a_draft_or_with_a_folder_fails(sdd_rebuild, pair):
+    _, new = pair
+    before = tree_snapshot(new)
+    code, out = save_draft(sdd_rebuild, new)
+    assert (code, out["reason"]) == (1, "no-draft") and tree_snapshot(new) == before
+    (new / DRAFT).mkdir(parents=True)
+    assert save_draft(sdd_rebuild, new)[1]["reason"] == "conflict"
+    assert (new / DRAFT).is_dir()
+
+
+def test_a_linked_draft_is_neither_read_nor_removed(sdd_rebuild, pair, tmp_path):
+    _, new = pair
+    target = tmp_path / "elsewhere.json"
+    target.write_text("{}", encoding="utf-8")
+    (new / DRAFT).parent.mkdir(parents=True)
+    try:
+        (new / DRAFT).symlink_to(target)
+    except (OSError, NotImplementedError):
+        pytest.skip("symbolic links cannot be created here")
+
+    assert save_draft(sdd_rebuild, new)[1]["reason"] == "conflict"
+    assert run_rebuild(sdd_rebuild, new, "clear").out["reason"] == "conflict"
+    assert (new / DRAFT).is_symlink() and target.read_text(encoding="utf-8") == "{}"
+
+
+def test_check_leaves_the_draft_alone_and_clear_removes_it(sdd_rebuild, pair):
+    old, new = pair
+    write_tree(new, {DRAFT: "unfinished-draft-text"})
+
+    checked = run_rebuild(sdd_rebuild, new, "check", "--agent", "agy", "--old", str(old))
+
+    assert (checked.code, checked.out["progress"]) == (0, "none")
+    assert "unfinished-draft-text" not in checked.raw.decode()
+    assert (new / DRAFT).read_bytes() == b"unfinished-draft-text"
+    assert run_rebuild(sdd_rebuild, new, "clear").code == 0
+    assert not (new / ".specify/sdd-rebuild").exists()

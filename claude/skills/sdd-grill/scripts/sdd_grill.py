@@ -7,7 +7,9 @@
 Usage:
     uv run sdd_grill.py check --agent claude|agy
                                     prerequisites, project state, saved progress and what changed
-    uv run sdd_grill.py save        validate the full progress read from stdin and save it
+    uv run sdd_grill.py save [--draft]
+                                    validate the full progress and save it; it is read from stdin, or with
+                                    --draft from .specify/sdd-grill/draft.json, which is always deleted
     uv run sdd_grill.py plan-input  write the technical content of each generated spec to its plan-input.md
     uv run sdd_grill.py verify      check the generated constitution and specs against the summary
     uv run sdd_grill.py focus       point .specify/feature.json at the first spec of this batch
@@ -27,6 +29,7 @@ import subprocess
 import sys
 import tempfile
 from datetime import datetime, timezone
+from io import BytesIO
 from pathlib import Path
 
 EXIT_OK = 0
@@ -35,12 +38,13 @@ EXIT_FAILED = 1
 EXIT_NO_SPECKIT = 3
 
 COMMANDS = ("check", "save", "plan-input", "verify", "focus", "clear")
-USAGE = "usage: sdd_grill.py check --agent claude|agy | save|plan-input|verify|focus|clear"
+USAGE = "usage: sdd_grill.py check --agent claude|agy | save [--draft]|plan-input|verify|focus|clear"
 
 OWN_DIR = ".specify/sdd-grill"
 PROGRESS_NAME = "progress.json"
 GITIGNORE_NAME = ".gitignore"
-OWN_FILES = (GITIGNORE_NAME, PROGRESS_NAME)
+DRAFT_NAME = "draft.json"  # the input of save --draft; never read or shown by any other command
+OWN_FILES = (GITIGNORE_NAME, PROGRESS_NAME, DRAFT_NAME)
 OWN_GITIGNORE = "# Created by sdd-grill. Local discussion progress; never committed.\n*\n"
 
 CONSTITUTION_PATH = ".specify/memory/constitution.md"
@@ -140,7 +144,7 @@ def ensure_own_folder(folder: Path) -> None:
 
 
 def remove_own_files(folder: Path) -> bool:
-    """Remove sdd-grill's two files, and the folder once it is empty. True when a file was removed.
+    """Remove sdd-grill's own files, and the folder once it is empty. True when a file was removed.
 
     The caller checks own_folder_state first; nothing else in the folder is touched.
     """
@@ -153,6 +157,28 @@ def remove_own_files(folder: Path) -> bool:
     if folder.is_dir() and not any(folder.iterdir()):
         folder.rmdir()
     return removed
+
+
+def take_draft(folder: Path) -> tuple[str, bytes]:
+    """("taken" | "missing" | "conflict", the bytes of draft.json). A draft that is taken is deleted at once.
+
+    It is deleted before anything is checked, so that a refused one (it may hold a secret) never stays on disk.
+    A link or a folder in its place, or in place of our folder, is neither read nor removed.
+    """
+    if not folder.exists() and not folder.is_symlink():
+        return "missing", b""
+    if folder.is_symlink() or not folder.is_dir():
+        return "conflict", b""
+    path = folder / DRAFT_NAME
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        return "conflict", b""
+    if not path.exists():
+        return "missing", b""
+    try:
+        data = path.read_bytes()
+    finally:
+        path.unlink()
+    return "taken", data
 
 
 # ------------------------------------------------------------------- secrets
@@ -964,6 +990,11 @@ def read_stdin_json(io: "Io"):
 
 def command_save(io: "Io") -> int:
     root = io.root
+    if io.draft:
+        state, content = take_draft(root / OWN_DIR)
+        if state != "taken":
+            return io.fail(CONFLICT if state == "conflict" else NO_DRAFT)
+        io.stdin = BytesIO(content)
     try:
         data = read_stdin_json(io)
     except ValueError as error:
@@ -1016,6 +1047,7 @@ def command_save(io: "Io") -> int:
 FEATURE_JSON_PATH = ".specify/feature.json"
 NOTHING_TO_WRITE = "there is no confirmed summary to write plan-input.md from"
 NO_SPEC_YET = 'feature "{}" has technical content but no generated spec yet; nothing was written'
+NO_DRAFT = f"there is no draft at {OWN_DIR}/{DRAFT_NAME}; nothing was written"
 NOT_OWN_SPEC = 'feature "{}" records {}, which is not a new spec of its own; nothing was written'
 PLAN_INPUT_CONFLICT = "a plan-input.md already exists and does not hold the confirmed items; nothing was written"
 NOTHING_TO_VERIFY = "there is no confirmed summary to verify"
@@ -1193,6 +1225,7 @@ class Io:
         self.stdout = stdout
         self.stderr = stderr
         self.agent: str | None = None  # set by check --agent
+        self.draft = False  # set by save --draft
 
     def emit(self, data: dict, code: int = EXIT_OK) -> int:
         self.stdout.write(dumps(data))
@@ -1220,6 +1253,8 @@ def main(argv: list[str] | None = None, root: Path | None = None, stdin=None, st
         if len(rest) != 2 or rest[0] != "--agent" or rest[1] not in AGENT_SKILL_DIRS:
             return io.fail(USAGE)
         io.agent = rest[1]
+    elif argv == ["save", "--draft"]:
+        io.draft = True
     elif len(argv) != 1 or argv[0] not in COMMANDS:
         return io.fail(USAGE)
     try:

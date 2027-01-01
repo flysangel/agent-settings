@@ -19,7 +19,7 @@ uv run "${CLAUDE_SKILL_DIR}/scripts/sdd_drive.py" <command>
 | Command | Use |
 |---|---|
 | `status` | prerequisites, the state of every spec, the next step; read-only |
-| `start --spec <dir> --phase plan\|tasks\|implement\|check --agent claude --model <model> --reason <text> [--ignore-checklists]` | register a step and write its work description |
+| `start --spec <dir> --phase plan\|tasks\|implement\|check --agent <agent> --model <model> --reason <text> [--ignore-checklists]` | register a step and write its work description |
 | `finish --id <n> --status completed\|failed --summary <text> [--convergence converged\|tasks-appended] [--kind <kind> --step <text> --failure-reason <text>] [--tasks <ids>]` | verify the open step and record its result |
 | `abandon --id <n>` | give up the open step; its changes stay |
 | `test --spec <dir>` | run the spec's test command and record the result |
@@ -31,20 +31,39 @@ Each prints one JSON object. A refused or failed command has `error` and `reason
 Pass every free text as one literal argument in single quotes, with each single quote inside it escaped (`'\''` in
 bash, `''` in PowerShell); never let the shell expand it.
 
+## Agent differences
+
+Use the column of the agent that is running this skill.
+
+| Item | Claude | agy |
+|---|---|---|
+| `--agent` value (`<agent>` below) | `claude` | `agy` |
+| Asking a question | `AskUserQuestion` | `ask_question`, one question per call, the recommended option first and starting with `(Recommended)`, with the reason written in the option text |
+| Subagent | one Agent tool call: a `general-purpose` subagent, in the foreground | `invoke_subagent` with `TypeName: self` and `Workspace: inherit`; wait for its report and do nothing else meanwhile |
+| Stronger model | `opus` | `pro` |
+| Ordinary model | `sonnet` | `flash` |
+| Asking the same subagent again | `SendMessage` | `send_message`, to its conversation ID |
+| Running the tests | the Bash tool with `run_in_background: true` and `timeout: 7200000` | `run_command`; wait for the system's completion notification and do not run it as a daemon |
+
 ## General rules
 
 1. **You only coordinate.** Run the script, start subagents, report. Never run a `speckit-*` skill yourself, and never
    write a plan, tasks, code or tests. When no subagent is available, report it and stop; do not take over the work.
 2. **Run `status` before every action.** Decide the next step only from its latest output, never from memory, also
    after the conversation was compacted. Only `finish` follows its own `start` and subagent directly.
-3. **Your own agent only.** `--agent` is always the agent that runs this skill: `claude`. Use only your own subagents;
-   never start another agent, and never start any model with a command.
+3. **Your own agent only.** `--agent` is always the agent that runs this skill (see Agent differences). Use only your
+   own subagents; never start another agent, and never start any model with a command.
 4. **One step, one executor at a time.** Give the subagent the `prompt` verbatim: no rewriting, no additions.
 5. **Model.** Before every `start`, choose the model from `next.hints` and the step, and write one English sentence as
-   the reason (one line, at most 300 characters). Defaults: plan and check `opus`; tasks `sonnet`; implement `sonnet`
-   for mechanical work, `opus` for new design or after a failure. Do not always use the strongest model.
+   the reason (one line, at most 300 characters). Defaults: plan and check the stronger model; tasks the ordinary model;
+   implement the ordinary model for mechanical work, the stronger model for new design or after a failure. Do not always
+   use the strongest model.
 6. **Do not ask and do not wait for approval during the run.** Talk to the maintainer only when you stop, and ask with
-   options (`AskUserQuestion`); when that tool is not available, ask in text.
+   options, using the question tool.
+
+   Ask one question at a time, with your recommendation. When the question tool does not exist, is denied, fails or
+   returns an empty answer, ask the same question in plain text, in the same form, and wait. An empty answer is not an
+   answer: never treat it as consent, confirmation or acceptance of the recommendation.
 7. **Git and files.** Never commit, push, stash, reset or discard changes. Never write to `.specify/sdd-drive/` or
    `.specify/feature.json`.
 8. **The report is a claim.** Turn the lines of the subagent's `SDD-REPORT` into arguments of `finish` as they are
@@ -73,7 +92,7 @@ the rows below it. Every "Stop" ends with Stage 6.
 |---|---|
 | `reason: dependency` | Say the sdd-grill skill is not installed next to this skill (redeploy with the deploy tool). Stop. |
 | `reason: speckit-missing` | Say Spec Kit is not set up: run `/sdd-init` first, then create specs with `/sdd-grill` or `/sdd-rebuild`. Stop. |
-| `reason: speckit-incomplete`, or `agents.claude.missing` is not empty | List the missing `speckit-*` skills from `agents` and ask the maintainer to run `/sdd-update`. One complete agent is enough for `status`, so skills missing only for `agy` are not an error; but when `claude` lacks any, `start` would refuse. Stop. |
+| `reason: speckit-incomplete`, or `agents.<agent>.missing` of your own agent is not empty | List the missing `speckit-*` skills from `agents` and ask the maintainer to run `/sdd-update`. Do not run it yourself, copy the other agent's files or use its skills instead. One complete agent is enough for `status`, so skills missing only for the other agent are not an error; but when your own agent lacks any, `start` would refuse. Stop. |
 | `reason: no-specs` | Say there is no spec yet: create specs with `/sdd-grill` or `/sdd-rebuild` first. Stop. |
 | `reason: conflict` | Say `.specify/sdd-drive/` holds files this skill did not create and ask the maintainer to check them. Do not delete anything. Stop. |
 | `reason: state-unreadable` | Name the field path from `detail` (never a value). Explain that the records hold the failure counts, the test and check records, and which specs are the existing baseline. Offer `clear`, and explain that after it no spec is a baseline any more, so every finished spec is tested and checked once again; that it keeps the decisions to keep a plan (`plan-inputs.json`) when that file can be read; and that when it cannot (`detail` starts with `plan-inputs.json`), the file is removed and the run may stop once more for specs with a `plan-input.md`. Until they agree, stop. When they agree, run `clear`: on `cleared: true` start Stage 1 again; on `step-open` a step is still open, so go to Stage 4 with the `open_step` of that output; on any other `reason`, report it and stop. Never suggest deleting `.specify/sdd-drive/` by hand. |
@@ -89,13 +108,12 @@ the rows below it. Every "Stop" ends with Stage 6.
 
 ## Stage 2: Do a step (start, subagent, finish)
 
-1. Make sure you have the Agent tool (rule 1). Choose the model and write the reason (rule 5). Use a model name that
-   the Agent tool accepts.
-2. Run `start --spec <next.spec> --phase <next.phase> --agent claude --model <model> --reason '<reason>'`, with
+1. Make sure you can start a subagent (rule 1). Choose the model and write the reason (rule 5). Use the model name
+   that Agent differences gives for your agent.
+2. Run `start --spec <next.spec> --phase <next.phase> --agent <agent> --model <model> --reason '<reason>'`, with
    `--ignore-checklists` only when rule 10 allows it. When it is refused, see "When `start` is refused".
-3. Make one Agent call: a general-purpose subagent, `model` the same as in `start`, the prompt exactly the `prompt`
-   field. Run it in the foreground and wait until it ends; start nothing else meanwhile. The subagent may start
-   subagents of its own.
+3. Start one subagent as in Agent differences, its model the same as in `start`, the prompt exactly the `prompt`
+   field. Wait until it ends; start nothing else meanwhile. The subagent may start subagents of its own.
 4. Take the `SDD-REPORT` block at the end of its answer and run `finish --id <id>` with these arguments. Leave out the
    arguments whose line is absent; add nothing.
 
@@ -120,7 +138,7 @@ the rows below it. Every "Stop" ends with Stage 6.
 | `outcome: failed` | Stop the whole run; start no later step or spec. Report `failure.kind`, `failure.step`, `failure.reason`, every entry of `problems` (explained below) and the failure count. `requirements`: the maintainer needs to fix the spec or the constitution, or the spec's `plan-input.md` when a constraint in it conflicts or cannot be met. `blocked-task`: list `failure.tasks` and say they need the maintainer or a push. `tests`, `tooling`, `other`: say what has to be fixed. List `dirty`: those changes are the maintainer's to decide on. The next `/sdd-drive` repeats this step. |
 | `outcome: verify-failed` | The executor said it was done, but the verification found otherwise. Stop like `failed`, and explain every entry of `problems` with its `paths`. Nothing was reverted. The next `/sdd-drive` repeats this step, or for a check goes on from what the files show. |
 | `outcome: gaps-found` | Stop the whole run; fix nothing. List every item of `findings` (ID, text, `source_ref`, `gap_type`); when `findings_total` is over 50, give the total. Say they were appended to tasks.md as unchecked tasks and committed (not committed when `git: false`), and give the check failure count. When `problems` has `report-mismatch`, also say the executor claimed nothing was missing and the file was used instead. The next `/sdd-drive` implements these tasks, then tests and checks again; an item the maintainer does not want, they can handle in tasks.md themselves. |
-| `reason: usage` | The step is still open. Compare the arguments with the report, fix them and run `finish` again. When the report's own fields do not fit together (for example `failed` without `kind`, or a completed check without `convergence`), ask the same subagent once, with SendMessage, for a correct report. When that does not help, treat the step as unfinished (below). |
+| `reason: usage` | The step is still open. Compare the arguments with the report, fix them and run `finish` again. When the report's own fields do not fit together (for example `failed` without `kind`, or a completed check without `convergence`), ask the same subagent once, by a message to it, for a correct report. When that does not help, treat the step as unfinished (below). |
 | `reason: no-open-step` | This step is no longer the open one (somebody gave it up); its result was not recorded. Report it, with `open_step` if present. Stop. |
 | `reason: snapshot-unreadable` | Say the recorded start of the step is missing or damaged, so the result cannot be verified. Go to Stage 4. |
 | `reason` `locked`, `conflict`, `state-unreadable` or `os-error` | Report it. Run `status` to see whether the step is still open and say so. Stop. |
@@ -156,13 +174,13 @@ When the subagent gave no result:
 
 | Situation | Next step |
 |---|---|
-| It ended normally without an `SDD-REPORT` | Ask the same subagent once, with SendMessage, to end with the report its work description asks for. When there is still none, or SendMessage is not available, the step is unfinished: do not call `finish`, report it and stop. |
+| It ended normally without an `SDD-REPORT` | Ask the same subagent once, by a message to it, to end with the report its work description asks for. When there is still none, or you cannot send it a message, the step is unfinished: do not call `finish`, report it and stop. |
 | It could not start, or ended by a usage limit, an API error or an abort | The step is unfinished: do not call `finish`. Say this is not a failure and is not counted as one, the changes are kept, and nothing continues automatically. After handling the cause, the maintainer types `/sdd-drive` again and chooses to abandon the step; the next executor then goes on from the files. Stop. |
 
 ## Stage 3: Run the tests (test)
 
-Run `test --spec <next.spec>` with the Bash tool's `run_in_background: true` and `timeout: 7200000`, and wait for the
-completion notification: no polling, no other work meanwhile. Then read its output. A subagent's claim that the tests
+Run `test --spec <next.spec>` as "Running the tests" in Agent differences says, and wait for the completion
+notification: no polling, no other work meanwhile. Then read its output. A subagent's claim that the tests
 pass does not replace this.
 
 | Result | Next step |
@@ -178,7 +196,7 @@ pass does not replace this.
 
 A step that was started and has no result blocks everything else. The script cannot tell whether its executor still
 works, and neither can you. Show from `open_step`: the agent, model, spec, phase, start time and reason. Then ask with
-`AskUserQuestion` (in text when it is not available):
+the question tool (rule 6):
 
 - **Abandon it and go on**: the executor has certainly stopped. Not counted as a failure; all changes are kept.
 - **Keep it occupied**: the executor may still be working. Change nothing and stop.

@@ -21,7 +21,6 @@
 ## 規格驅動開發
 
 新功能以 Spec Kit 依序進行 spec、plan、tasks、implement；修正錯字這類不改變行為的小改動除外。
-SDD skill 目前只在 Claude 提供；使用 agy 時請我改在 Claude 執行。
 
 - 專案還沒有 `.specify/` 時，請我執行 `/sdd-init`。
   預期：你不會手動建立 Spec Kit 的檔案。

@@ -1,6 +1,6 @@
 """Structure and content checks for claude/skills/sdd-drive/ (SKILL.md, README.md) and the README of the repository.
 
-The contract is specs/019-sdd-drive-slim/contracts/skill.md. The checks look for keywords and the order of sections,
+The contracts are specs/019-sdd-drive-slim/contracts/skill.md and specs/020-sdd-skills-agy/contracts/skills.md. The checks look for keywords and the order of sections,
 not for the full wording. They prove the instructions exist, not that Claude follows them.
 """
 
@@ -130,7 +130,7 @@ def test_removed_features_are_gone():
 
 def test_every_command_is_listed_with_its_options():
     body = frontmatter()[1].split("## General rules")[0].replace("\\|", "|")
-    has(body, "`status`", "`start --spec <dir> --phase plan|tasks|implement|check --agent claude --model <model> "
+    has(body, "`status`", "`start --spec <dir> --phase plan|tasks|implement|check --agent <agent> --model <model> "
         "--reason <text> [--ignore-checklists]`", "`finish --id <n> --status completed|failed --summary <text>",
         "[--convergence converged|tasks-appended]", "[--kind <kind> --step <text> --failure-reason <text>]",
         "[--tasks <ids>]`", "`abandon --id <n>`", "`test --spec <dir>`", "`keep-plan --spec <dir>`", "`clear`")
@@ -139,12 +139,58 @@ def test_every_command_is_listed_with_its_options():
 
 def test_stages_are_in_order_and_references_exist():
     titles = list(sections())
-    assert titles[0] == "General rules"
-    assert [re.match(r"Stage (\d)", t).group(1) for t in titles[1:]] == [str(n) for n in range(1, len(titles))]
+    assert titles[:2] == ["Agent differences", "General rules"]
+    assert [re.match(r"Stage (\d)", t).group(1) for t in titles[2:]] == [str(n) for n in range(1, len(titles) - 1)]
     for number in re.findall(r"Stage (\d)", text()):
-        assert int(number) < len(titles)
+        assert int(number) < len(titles) - 1
     for number in re.findall(r"[Rr]ule (\d+)", text()):
         assert rule(int(number))
+
+
+# ======================================================== agent differences
+
+
+DIFFERENCES = {
+    "`--agent` value (`<agent>` below)": (["`claude`"], ["`agy`"]),
+    "Asking a question": (["`AskUserQuestion`"], ["`ask_question`", "one question per call", "recommended option first",
+                                                  "`(Recommended)`", "reason written in the option text"]),
+    "Subagent": (["Agent tool", "`general-purpose`", "in the foreground"],
+                 ["`invoke_subagent`", "`TypeName: self`", "`Workspace: inherit`", "do nothing else"]),
+    "Stronger model": (["`opus`"], ["`pro`"]),
+    "Ordinary model": (["`sonnet`"], ["`flash`"]),
+    "Asking the same subagent again": (["`SendMessage`"], ["`send_message`", "conversation ID"]),
+    "Running the tests": (["Bash tool", "run_in_background: true", "7200000"],
+                          ["`run_command`", "completion notification", "not run it as a daemon"]),
+}
+
+RESTRICTED = re.compile(r"AskUserQuestion|ask_question|SendMessage|send_message|invoke_subagent|run_command"
+                        r"|\.claude/skills/|\.agents/skills/|(?i:\b(?:opus|sonnet|haiku|pro|flash|flash_lite)\b|gemini)"
+                        r"|\b(?:Skill|Agent|Bash) tool")
+
+ASKING = ("Ask one question at a time, with your recommendation. When the question tool does not exist, is denied, "
+          "fails or returns an empty answer, ask the same question in plain text, in the same form, and wait. An empty "
+          "answer is not an answer: never treat it as consent, confirmation or acceptance of the recommendation.")
+
+
+def test_agent_differences_table():
+    assert "column of the agent that is running this skill" in section("Agent differences")
+    rows_ = table("Agent differences", "Item")
+    assert list(rows_) == list(DIFFERENCES)
+    assert "| Item | Claude | agy |" in section("Agent differences")
+    for item, (claude, agy) in DIFFERENCES.items():
+        cells = rows_[item].split(" | ")
+        has(cells[1], *claude)
+        has(cells[2], *agy)
+
+
+def test_agent_specific_names_stay_in_their_section():
+    outside = text().replace(section("Agent differences"), "")
+    assert not RESTRICTED.findall(outside)
+    assert "--agent claude" not in outside and "agents.claude" not in outside
+
+
+def test_asking_paragraph_is_word_for_word():
+    assert ASKING in rule(6)
 
 
 # ======================================================== rules
@@ -153,11 +199,12 @@ def test_stages_are_in_order_and_references_exist():
 @pytest.mark.parametrize("number,words", [
     (1, ["only coordinate", "never run a `speckit-*` skill", "no subagent is available", "stop"]),
     (2, ["run `status` before every action", "never from memory"]),
-    (3, ["`--agent`", "`claude`", "only your own subagents", "never start any model with a command"]),
+    (3, ["`--agent`", "agent that runs this skill", "never start another agent", "only your own subagents", "never start any model with a command"]),
     (4, ["one executor at a time", "verbatim", "no additions"]),
-    (5, ["`next.hints`", "one English sentence", "plan and check `opus`", "tasks `sonnet`", "implement `sonnet`",
+    (5, ["`next.hints`", "one English sentence", "plan and check the stronger model", "tasks the ordinary model",
+         "implement the ordinary model",
          "after a failure", "not always use the strongest"]),
-    (6, ["do not ask", "only when you stop", "AskUserQuestion"]),
+    (6, ["do not ask", "only when you stop", "the question tool"]),
     (7, ["never commit, push, stash, reset or discard", ".specify/sdd-drive/", ".specify/feature.json"]),
     (8, ["SDD-REPORT", "newlines to spaces", "do not believe", "only the output of `finish`"]),
     (9, ["`abandon`", "has seen `open_step`", "explicitly", "never judge yourself"]),
@@ -187,7 +234,8 @@ def test_stage_1_order():
 
 
 def test_stage_1_rows():
-    has(row("Stage 1", "speckit-incomplete"), "agents.claude.missing", "/sdd-update", "`agy` are not an error")
+    has(row("Stage 1", "speckit-incomplete"), "agents.<agent>.missing", "your own agent", "/sdd-update",
+        "Do not run it yourself", "the other agent are not an error", "Stop")
     has(row("Stage 1", "step-open"), "Stage 4")
     has(row("Stage 1", "state-unreadable"), "`detail`", "never a value", "no spec is a baseline", "plan-inputs.json",
         "`step-open`", "Stage 4", "Until they agree, stop", "by hand")
@@ -214,10 +262,10 @@ def test_checklists_row_keeps_the_rules_of_spec_015():
 
 def test_stage_2_order():
     body = section("Stage 2")
-    places = [body.index(word) for word in ("Choose the model", "Run `start --spec <next.spec>", "Make one Agent call",
+    places = [body.index(word) for word in ("Choose the model", "Run `start --spec <next.spec>", "Start one subagent",
                                             "run `finish --id <id>`", "Report in one or two lines")]
     assert places == sorted(places)
-    has(body, "general-purpose subagent", "`model` the same as in `start`", "exactly the `prompt`", "in the foreground",
+    has(body, "--agent <agent>", "its model the same as in `start`", "exactly the `prompt`", "Wait until it ends",
         "start nothing else", "`plan_input`")
 
 
@@ -250,7 +298,7 @@ def test_finish_rows():
         "requirements", "plan-input.md", "blocked-task", "failure count", "`dirty`", "repeats this step")
     has(rows_["`outcome: verify-failed`"], "stop", "every entry of `problems`", "Nothing was reverted")
     has(rows_["`outcome: gaps-found`"], "Stop the whole run", "`findings`", "findings_total", "report-mismatch")
-    has(rows_["`reason: usage`"], "still open", "SendMessage", "once")
+    has(rows_["`reason: usage`"], "still open", "a message to it", "once")
     has(rows_["`reason: no-open-step`"], "not recorded", "Stop")
     has(rows_["`reason: snapshot-unreadable`"], "cannot be verified", "Stage 4")
 
@@ -274,7 +322,7 @@ def test_start_refusals_and_missing_reports():
 
 def test_stage_3_runs_the_tests():
     body = section("Stage 3")
-    has(body, "run_in_background: true", "7200000", "no polling", "does not replace this")
+    has(body, "Running the tests", "completion notification", "no polling", "does not replace this")
     has(row("Stage 3", "passed: true", "baseline"), "done", "without a convergence check", "Stage 1")
     has(row("Stage 3", "passed: true", "other specs"), "not done yet")
     has(row("Stage 3", "passed: false"), "Stop the whole run", "output_tail", "failure count")
@@ -283,7 +331,7 @@ def test_stage_3_runs_the_tests():
 
 def test_stage_4_leaves_the_decision_to_the_maintainer():
     body = section("Stage 4")
-    has(body, "agent, model, spec, phase, start time and reason", "AskUserQuestion", "certainly stopped",
+    has(body, "agent, model, spec, phase, start time and reason", "the question tool", "certainly stopped",
         "Not counted as a failure", "changes are kept", "Keep it occupied", "neither can you",
         "Only after the first answer, run `abandon --id <open_step.id>`")
     has(row("Stage 4", "success"), "`dirty`", "`problems`", "is not empty", "stop", "Stage 1")

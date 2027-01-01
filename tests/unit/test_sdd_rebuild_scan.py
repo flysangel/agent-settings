@@ -435,3 +435,14 @@ def test_progress_text_that_cannot_be_utf8_is_invalid(sdd_rebuild, tmp_path):
     result = run_rebuild(sdd_rebuild, new, "save", stdin=json.dumps(progress))
     assert result.code == 1 and result.out["reason"] == "invalid"
     assert not (new / ".specify" / "sdd-rebuild").exists()
+
+
+@pytest.mark.parametrize("git", [False, True])
+def test_the_agy_folder_of_the_old_project_is_tooling(sdd_rebuild, tmp_path, git):
+    old = make_rebuild_old(tmp_path, git=git, extra={
+        ".agents/skills/speckit-specify/SKILL.md": "x\n", "src/.agents/notes.md": "n\n"})
+    new = make_rebuild_new(tmp_path)
+    paths = [f["path"] for f in run_rebuild(sdd_rebuild, new, "files", "--old", str(old)).out["files"]]
+    assert ".agents/skills/speckit-specify/SKILL.md" not in paths and "src/.agents/notes.md" in paths
+    shown = run_rebuild(sdd_rebuild, new, "show", ".agents/skills/speckit-specify/SKILL.md", "--old", str(old))
+    assert (shown.out["reason"], shown.out["category"]) == ("not-readable", "tooling")

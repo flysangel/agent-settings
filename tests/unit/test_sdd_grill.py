@@ -2227,3 +2227,108 @@ def test_check_requires_a_known_agent(sdd_grill, grill_project, argv):
 
     assert result.code == 1 and "usage" in result.out["error"]
     assert snapshot(root) == before
+
+
+# ------------------------------------------------------------- save --draft (spec 020)
+
+
+DRAFT = OWN + "/draft.json"
+
+
+class NoStdin:
+    def read(self, *args):
+        raise AssertionError("save --draft must not read stdin")
+
+
+def save_draft(module, root: Path):
+    import io
+
+    out, err = io.BytesIO(), io.BytesIO()
+    code = module.main(["save", "--draft"], root=root, stdin=NoStdin(), stdout=out, stderr=err)
+    return code, json.loads(out.getvalue())
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig"])
+def test_save_draft_saves_like_stdin_and_deletes_the_draft(sdd_grill, grill_project, encoding):
+    root = grill_project()
+    progress = minimal_progress(requirement="記帳工具")
+    write_tree(root, {DRAFT: json.dumps(progress, ensure_ascii=False).encode(encoding)})
+
+    code, out = save_draft(sdd_grill, root)
+
+    assert code == 0 and out["saved"] == PROGRESS
+    assert read_progress(root)["requirement"] == "記帳工具"
+    assert not (root / DRAFT).exists()
+    assert OWN not in git_status(root)
+
+
+@pytest.mark.parametrize("content", [
+    b"not json", b"\xff\xfe bad", b"{}",
+    json.dumps(minimal_progress(requirement="api" + "_key = " + "FAKEvalue123")).encode(),
+])
+def test_save_draft_deletes_a_refused_draft(sdd_grill, grill_project, content):
+    root = grill_project()
+    write_tree(root, {DRAFT: content})
+
+    code, out = save_draft(sdd_grill, root)
+
+    assert code == 1 and "error" in out and "FAKEvalue123" not in json.dumps(out)
+    assert not (root / DRAFT).exists() and not (root / PROGRESS).exists()
+
+
+def test_save_draft_in_a_conflicting_folder_deletes_only_the_draft(sdd_grill, grill_project):
+    root = grill_project()
+    write_tree(root, {DRAFT: json.dumps(minimal_progress()), OWN + "/notes.txt": "mine\n"})
+
+    code, out = save_draft(sdd_grill, root)
+
+    assert (code, out["error"]) == (1, CONFLICT)
+    assert not (root / DRAFT).exists() and (root / OWN / "notes.txt").is_file()
+    assert not (root / PROGRESS).exists()
+
+
+@pytest.mark.parametrize("folder_exists", [False, True])
+def test_save_draft_without_a_draft_fails(sdd_grill, grill_project, folder_exists):
+    root = grill_project()
+    if folder_exists:
+        save(sdd_grill, root, minimal_progress())
+    before = snapshot(root)
+
+    code, out = save_draft(sdd_grill, root)
+
+    assert code == 1 and DRAFT in out["error"]
+    assert snapshot(root) == before
+
+
+@pytest.mark.parametrize("kind", ["folder", "link"])
+def test_a_draft_that_is_not_a_regular_file_is_a_conflict(sdd_grill, grill_project, tmp_path, kind):
+    root = grill_project()
+    save(sdd_grill, root, minimal_progress())
+    target = tmp_path / "elsewhere.json"
+    target.write_text(json.dumps(minimal_progress()), encoding="utf-8")
+    if kind == "folder":
+        (root / DRAFT).mkdir()
+    else:
+        try:
+            (root / DRAFT).symlink_to(target)
+        except (OSError, NotImplementedError):
+            pytest.skip("symbolic links cannot be created here")
+
+    code, out = save_draft(sdd_grill, root)
+
+    assert (code, out["error"]) == (1, CONFLICT)
+    assert run_grill(sdd_grill, root, "clear").out["error"] == CONFLICT
+    assert target.is_file() and (root / DRAFT).exists()
+
+
+def test_check_neither_reads_nor_deletes_the_draft_and_clear_removes_it(sdd_grill, grill_project):
+    root = grill_project()
+    write_tree(root, {DRAFT: "unfinished-draft-text"})
+
+    checked = run_grill(sdd_grill, root, "check", "--agent", "agy")
+
+    assert (checked.code, checked.out["progress"]) == (0, "none")
+    assert "unfinished-draft-text" not in json.dumps(checked.out)
+    assert (root / DRAFT).read_bytes() == b"unfinished-draft-text"
+    assert run_grill(sdd_grill, root, "clear").out == {"cleared": True}
+    assert not (root / OWN).exists()

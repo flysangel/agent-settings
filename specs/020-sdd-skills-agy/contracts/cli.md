@@ -23,6 +23,9 @@
 | `clear` | 也刪除 `draft.json` |
 | `files`、`show` | 舊專案根目錄的 `.agents/` 與 `.claude/` 一樣歸為 `tooling`，不列出 |
 
+實作決定：`save --draft` 找不到草稿時，`sdd_rebuild.py` 的 `reason` 是 `no-draft`，讓 skill 能與其他失敗區分（它的失敗輸出一律帶 `reason`）。
+草稿在任何檢查之前就讀取並刪除，被拒絕的內容（例如機密值）不會留在磁碟；參數本身錯誤（`usage`）時還沒有讀取，草稿保留供重試。
+
 ## sdd_drive.py
 
 | 指令 | 變更 |

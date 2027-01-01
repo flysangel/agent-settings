@@ -66,9 +66,10 @@ def test_script_runs_only_read_only_git_and_never_the_old_project_files():
     assert body.count("sdd-export") == 2  # only as a folder name: a tooling folder and a leftover
 
 
-def test_script_deletes_only_in_clear_and_has_no_lineage_or_nutrients():
+def test_script_deletes_only_in_clear_and_the_draft_and_has_no_lineage_or_nutrients():
     body = text(SCRIPT)
-    assert len(re.findall(r"\.unlink\(|\.rmdir\(|shutil\.rmtree|os\.remove", body)) == 2
+    assert len(re.findall(r"\.unlink\(|\.rmdir\(|shutil\.rmtree|os\.remove", body)) == 3  # clear twice, the read draft once
+    assert "DRAFT_NAME" in body
     for word in ("lineage_written", "nutrients", "DEFAULT_DISCARD_REASON", "generation_of"):
         assert word not in body
     assert "SECRET_PATTERNS" not in body  # the list of sdd-grill is the only copy
@@ -118,11 +119,11 @@ def test_stages_are_in_order():
 
 RULES = {
     1: ("Never create, modify or delete", "git"),
-    2: ("one path at a time", "masked", "Grep or Glob"),
+    2: ("one path at a time", "masked", "search or file-listing tool"),
     3: (".sdd-export/", "lineage.json", "Never read or delete"),
     4: ("do not call any `speckit-*` skill", "`claim`", "`focus`"),
     5: ("only by Spec Kit", "no basis"),
-    6: ("AskUserQuestion", "recommended option first"),
+    6: ("question tool", "recommended option first", "empty answer", "plain text"),
     7: ("secret",),
     8: ("`save`", "by hand"),
     9: ("/sdd-grill", "brand-new"),
@@ -516,3 +517,70 @@ def test_readme_explains_the_quality_recheck():
     body = text(README_MD)
     for words in ("重新檢查品質", "`checklists/requirements.md`", "只回報", "品質檢查不通過的項目", "實作該份 spec 前停止"):
         assert words in body, words
+
+
+# ------------------------------------- both agents (specs/020-sdd-skills-agy/contracts/skills.md)
+
+ASKING = (
+    "Ask one question at a time, with your recommendation. When the question tool does not exist, is denied, fails or "
+    "returns an empty answer, ask the same question in plain text, in the same form, and wait. An empty answer is not an "
+    "answer: never treat it as consent, confirmation or acceptance of the recommendation."
+)
+AGENT_NAMES = re.compile(
+    r"AskUserQuestion|ask_question|SendMessage|send_message|invoke_subagent|run_command|\.claude/skills|\.agents/skills"
+    r"|\b(?:Skill|Agent|Bash) tool\b|\b(?:opus|sonnet|haiku|flash|flash_lite)\b|\bheredoc\b"
+)
+
+
+def agent_differences() -> str:
+    body = text(SKILL_MD)
+    start = body.index("## Agent differences\n")
+    assert start < body.index("\n## ", start + 1) == body.index("\n## Rules for the whole run")
+    assert body.index("# sdd-rebuild") < start and "\n## " not in body[:start]
+    return body[start:body.index("\n## ", start + 1)]
+
+
+def test_agent_differences_holds_the_rows_of_both_agents():
+    table = agent_differences()
+    assert "| Item | Claude | agy |" in table and "agent that is running this skill" in table
+    rows = {cells[0]: cells[1:] for cells in (
+        [c.strip() for c in line.strip("|").split("|")] for line in table.split("\n") if line.startswith("|"))}
+    for item, claude, agy in (
+        ("`--agent` value", ("`claude`",), ("`agy`",)),
+        ("Asking a question", ("`AskUserQuestion`",), ("`ask_question`", "one question per call", "`(Recommended)`")),
+        ("Using a `speckit-*` skill", ("Skill tool",),
+         ("`.agents/skills/<name>/SKILL.md`", "in full", "user input")),
+        ("Your Spec Kit skill folder", ("`.claude/skills/`",), ("`.agents/skills/`",)),
+        ("Saving progress", ("heredoc", "`save`"),
+         ("`.specify/sdd-rebuild/draft.json`", "file writing tool", "`save --draft`")),
+    ):
+        for column, words in zip(rows[item], (claude, agy)):
+            for word in words:
+                assert word in column, (item, word)
+
+
+def test_agent_specific_names_appear_only_in_agent_differences():
+    rest = text(SKILL_MD).replace(agent_differences(), "")
+    assert not AGENT_NAMES.findall(rest)
+
+
+def test_asking_falls_back_to_text_and_an_empty_answer_is_no_answer():
+    assert ASKING in " ".join(text(SKILL_MD).split())
+
+
+def test_check_and_save_are_run_for_the_running_agent():
+    body = text(SKILL_MD)
+    using = section(body, "## Using the script", "## Stage 1")
+    for words in ("`check --agent <agent> [--old <path>]`", "`save [--draft] [--refresh-source]`", "`--draft`",
+                  "write the whole file again"):
+        assert words in using, words
+    assert "`check --agent <agent>`" in section(body, "## Stage 1", "## Stage 2")
+    assert "your Spec Kit skill folder" in section(body, "## Stage 6", "## Stage 7")
+
+
+def test_agent_missing_asks_for_sdd_update_and_stops():
+    one = section(text(SKILL_MD), "## Stage 1", "## Stage 2")
+    handled = one[one.index("`agent-missing`"):one.index("`old-required`")]
+    for words in ("`missing`", "`/sdd-update`", "stop", "do not run it yourself", "do not copy",
+                  "do not read the other agent's"):
+        assert words in handled, words

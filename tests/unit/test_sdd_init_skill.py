@@ -270,3 +270,56 @@ def test_loading_the_script_as_a_module_does_nothing(sdd_init, tmp_path, monkeyp
     assert captured.out == "" and captured.err == ""
     assert list(tmp_path.iterdir()) == []
     assert callable(module.main)
+
+
+ASK_PARAGRAPH = (
+    "Ask one question at a time, with your recommendation. When the question tool does not "
+    "exist, is denied, fails or returns an empty answer, ask the same question in plain text, "
+    "in the same form, and wait. An empty answer is not an answer: never treat it as consent, "
+    "confirmation or acceptance of the recommendation."
+)
+AGENT_ONLY_NAMES = re.compile(
+    r"AskUserQuestion|ask_question|SendMessage|send_message|invoke_subagent|run_command"
+    r"|\b(?:Skill|Agent|Bash) tool\b|\b(?:opus|sonnet|haiku|flash|flash_lite|gemini[\w.-]*)\b"
+)
+
+
+def test_skill_has_the_agent_differences_table_first():
+    _, body = split_frontmatter(text(SKILL_MD))
+    headings = re.findall(r"^## (.+)$", body, flags=re.MULTILINE)
+    table = section(body, "Agent differences")
+    rows = [row for row in table.split("\n") if row.startswith("|")]
+
+    assert headings[0] == "Agent differences"
+    assert "agent that is running this skill" in flatten(table)
+    assert rows[0] == "| Item | Claude | agy |"
+    # sdd-init only uses the row about asking.
+    assert len(rows) == 3
+    for needle in ("Asking a question", "`AskUserQuestion`", "`ask_question`", "`(Recommended)`"):
+        assert needle in rows[2], needle
+
+
+def test_skill_keeps_agent_specific_names_in_their_section():
+    _, body = split_frontmatter(text(SKILL_MD))
+    rest = body.replace(section(body, "Agent differences"), "")
+
+    assert not AGENT_ONLY_NAMES.search(rest)
+    # The folders of both agents only appear where hand edits are forbidden.
+    for paragraph in re.split(r"\n\s*\n|\n(?=- )", rest):
+        if ".claude/skills/" in paragraph or ".agents/skills/" in paragraph:
+            assert "Do NOT create or edit" in paragraph, paragraph
+
+
+def test_skill_asks_in_plain_text_and_never_accepts_an_empty_answer():
+    _, body = split_frontmatter(text(SKILL_MD))
+
+    assert ASK_PARAGRAPH in flatten(body)
+
+
+def test_skill_reads_arguments_from_the_message_when_not_substituted():
+    _, body = split_frontmatter(text(SKILL_MD))
+
+    assert (
+        "If that line is not an actual argument, take the text after the command in the "
+        "maintainer's message."
+    ) in flatten(body)
