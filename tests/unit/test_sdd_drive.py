@@ -1891,3 +1891,65 @@ def test_clear_refuses_an_open_step_the_lock_and_a_conflict(m, tmp_path):
     before = tree_snapshot(root)
     assert drive(m, root, "clear").json["reason"] == "conflict"
     assert tree_snapshot(root) == before
+
+
+# ======================================================== every spec, in number order
+
+
+def drive_on(m, root: Path, agent: str = "claude", stop_after: int | None = None) -> list[tuple[str, str]]:
+    """What the skill does: status, then start, the work and finish, or test, until nothing is next."""
+    done: list[tuple[str, str]] = []
+    while stop_after is None or len(done) < stop_after:
+        nxt = status(m, root)["next"]
+        if nxt["action"] == "none":
+            break
+        done.append((nxt["spec"], nxt["phase"]))
+        assert len(done) < 20, "the run does not end"
+        if nxt["action"] == "test":
+            assert drive(m, root, "test", "--spec", nxt["spec"]).json["passed"] is True
+        else:
+            assert nxt["action"] == "start"
+            assert run_phase(m, root, nxt["spec"], nxt["phase"], agent)["outcome"] == "succeeded"
+    return done
+
+
+ALL_STEPS = [(spec, phase) for spec in ("001-alpha", "002-beta")
+             for phase in ("plan", "tasks", "implement", "test", "check")]
+
+
+@pytest.mark.parametrize("agent", AGENTS)
+def test_two_specs_are_done_in_one_run(m, tmp_path, agent):
+    root = make_project(tmp_path, specs={"002-beta": {}, "001-alpha": {}})
+    assert drive_on(m, root, agent) == ALL_STEPS
+    assert [row["state"] for row in status(m, root)["specs"]] == ["done", "done"]
+    assert {a["agent"] for a in read_state(root)["attempts"]} == {agent}
+    # The branch of the second spec is stacked on the first one.
+    assert branch_of(root) == "002-beta"
+    assert git_run(root, "merge-base", "--is-ancestor", "001-alpha", "002-beta") == ""
+
+
+@pytest.mark.parametrize("steps", [1, 3, 4, 5, 7])
+def test_a_new_run_repeats_nothing(m, tmp_path, steps):
+    root = make_project(tmp_path, specs={"001-alpha": {}, "002-beta": {}})
+    assert drive_on(m, root, stop_after=steps) == ALL_STEPS[:steps]
+    assert drive_on(m, root, "agy") == ALL_STEPS[steps:]
+
+
+@pytest.mark.parametrize("failing", ["plan", "tasks", "implement", "check"])
+def test_a_failure_keeps_the_next_step_there(m, tmp_path, failing):
+    root = make_project(tmp_path, specs={"001-alpha": {}, "002-beta": {}})
+    before = [phase for _, phase in ALL_STEPS[:5]].index(failing)
+    drive_on(m, root, stop_after=before)
+    for count in (1, 2):
+        start_step(m, root, "001-alpha", failing)
+        good_work(root, "001-alpha", failing)  # the files look finished, but the executor says it failed
+        commit_all(root)
+        assert finish_step(m, root, *FAILED, status="failed").json["outcome"] == "failed"
+        data = status(m, root)
+        # A commit after the test needs a new test before the check.
+        expected = "test" if failing == "check" else failing
+        assert (data["next"]["spec"], data["next"]["phase"]) == ("001-alpha", expected)
+        assert data["next"]["failures"] == {failing: count}
+        refused(m, root, "not-next", changed_argv(START, spec="002-beta"))
+        if failing == "check":
+            assert drive(m, root, "test", "--spec", "001-alpha").json["passed"] is True

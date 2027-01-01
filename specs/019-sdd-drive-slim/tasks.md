@@ -76,8 +76,8 @@ description: "sdd-drive 瘦身為判定與驗收的任務清單"
 - [X] T019 [P] [US2] 依 contracts/skill.md「SKILL.md」改寫 `claude/skills/sdd-drive/SKILL.md`（英文，含 12 條規則、流程、情況表與結案回報）
 - [X] T020 [P] [US2] 依 contracts/skill.md「README.md」改寫 `claude/skills/sdd-drive/README.md`（繁體中文），保留 014、015 的章節
 - [X] T021 [P] [US2] 更新 repo 根目錄的 `README.md` 中 sdd-drive 一節與比較表：不再提到子 session、`claude -p`、自動接續與依用量調整
-- [ ] T022 [US2] 改寫 `tests/unit/test_sdd_drive_skill.py`，依 contracts/skill.md 檢查 `claude/skills/sdd-drive/SKILL.md` 與 `claude/skills/sdd-drive/README.md` 的內容（依賴 T019、T020）
-- [ ] T023 [US2] 在 `tests/unit/test_sdd_drive.py` 加入兩份 spec 依編號做完的指令順序、中途重新開始不重做已完成步驟、失敗後下一步停在同一步驟的測試
+- [X] T022 [US2] 改寫 `tests/unit/test_sdd_drive_skill.py`，依 contracts/skill.md 檢查 `claude/skills/sdd-drive/SKILL.md` 與 `claude/skills/sdd-drive/README.md` 的內容（依賴 T019、T020）
+- [X] T023 [US2] 在 `tests/unit/test_sdd_drive.py` 加入兩份 spec 依編號做完的指令順序、中途重新開始不重做已完成步驟、失敗後下一步停在同一步驟的測試
 
 **Checkpoint**: 沒有 Orca 也能依 SKILL.md 做完全部 spec
 
