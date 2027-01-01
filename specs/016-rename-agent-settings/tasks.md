@@ -84,15 +84,15 @@ description: "Task list for 016-rename-agent-settings"
 
 **Independent Test**: 三個目錄都存在，Claude 的內容全部在 `claude/`，安裝只寫入 `claude/` 的內容。
 
-- [ ] T019 [P] [US3] 新增 `agy/README.md`（繁體中文）：這個目錄放 agy（Antigravity）的設定，內容尚未提供、目前不安裝（research R2）
-- [ ] T020 [P] [US3] 新增 `orca/README.md`（繁體中文）：這個目錄放 Orca bot 的設定，內容尚未提供、目前不安裝
-- [ ] T021 [P] [US3] 新增 `tests/unit/test_repo_layout.py`：`claude/CLAUDE.md`、`claude/skills/`、`agy/README.md`、`orca/README.md` 存在，沒有 `home/`；以暫存家目錄用 repo 實際的 `claude/` 安裝，安裝的檔案與 `claude/` 相同（排除 `deploy.py` 忽略的名稱），沒有任何 `agy/`、`orca/` 的內容
+- [X] T019 [P] [US3] 新增 `agy/README.md`（繁體中文）：這個目錄放 agy（Antigravity）的設定，內容尚未提供、目前不安裝（research R2）
+- [X] T020 [P] [US3] 新增 `orca/README.md`（繁體中文）：這個目錄放 Orca bot 的設定，內容尚未提供、目前不安裝
+- [X] T021 [P] [US3] 新增 `tests/unit/test_repo_layout.py`：`claude/CLAUDE.md`、`claude/skills/`、`agy/README.md`、`orca/README.md` 存在，沒有 `home/`；以暫存家目錄用 repo 實際的 `claude/` 安裝，安裝的檔案與 `claude/` 相同（排除 `deploy.py` 忽略的名稱），沒有任何 `agy/`、`orca/` 的內容
 
 ---
 
 ## Phase 6: Polish & Cross-Cutting Concerns
 
-- [ ] T022 在 `tests/unit/test_repo_layout.py` 新增 FR-001 的檢查：`README.md`、`tools/`、`claude/`、`agy/`、`orca/` 的追蹤檔案中，`claude-settings`（含 `CLAUDE_SETTINGS`）只出現在 `README.md` 的舊名稱更新一節與 `tools/` 偵測舊安裝的程式
+- [X] T022 在 `tests/unit/test_repo_layout.py` 新增 FR-001 的檢查：`README.md`、`tools/`、`claude/`、`agy/`、`orca/` 的追蹤檔案中，`claude-settings`（含 `CLAUDE_SETTINGS`）只出現在 `README.md` 的舊名稱更新一節與 `tools/` 偵測舊安裝的程式
 - [ ] T023 執行 `uv run --with pytest pytest` 與 quickstart.md「檢查 repo 內容」的三項檢查（`home`→`claude` 全為 `R100`、既有 spec 沒有異動、舊名稱位置正確），修正 `tools/`、`tests/` 或 `README.md` 中發現的問題
 
 ---
