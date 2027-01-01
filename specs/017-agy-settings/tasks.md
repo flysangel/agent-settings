@@ -147,3 +147,9 @@ T009–T014 各改一個檔案，T008 完成後同時執行
 - push 後確認 CI 的 `test` job 在 `ubuntu-latest` 與 `windows-latest` 都通過（FR-011；`test_setup_ps1.py` 只能在 Windows 驗證）。
 - 依 quickstart.md「以真的 agy 驗收」在 Linux 與 Windows 各做一次（需要登入與用量）：plugin 驗證、繁體中文回覆（SC-001）、
   worker 與 subagent 的 push 被攔截（SC-003）、直接使用不攔截（FR-005）、移除。research.md 列出的未實測部分由此確認。
+
+---
+
+## Phase 7: Convergence
+
+- [ ] T025 修正 `tools/deploy.py` 的 `check_folders`：目前只檢查到部分的目標資料夾為止，目標的上層（例如 `~/.gemini`）是檔案時不會在規劃時發現，Claude 部分全部寫入後 agy 部分才失敗（結束碼 1）；改為往上檢查到第一個存在的資料夾，在任何寫入之前以結束碼 1 停止並指出擋住的路徑，並在 `tests/unit/test_deploy_agy.py` 新增 `~/.gemini` 是檔案時（含 `--replace`）兩部分都沒有寫入的測試 per FR-008 (partial)
