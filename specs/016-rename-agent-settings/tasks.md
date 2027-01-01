@@ -70,9 +70,9 @@ description: "Task list for 016-rename-agent-settings"
 
 **Independent Test**: 在空的家目錄安裝，只出現 `~/.agent-settings` 與 `~/.claude/.agent-settings`。
 
-- [ ] T016 [P] [US2] 在 `tests/e2e/test_setup_sh.py` 的新安裝測試加上斷言：家目錄與 `~/.claude` 內沒有 `.claude-settings`，安裝的檔案與來源逐位元組相同
-- [ ] T017 [P] [US2] 在 `tests/e2e/test_setup_ps1.py` 加上與 T016 相同的斷言
-- [ ] T018 [P] [US2] 更新 `README.md`：標題、指令、路徑改用 agent-settings，`home/` 改為 `claude/`（含連結），說明 `claude/`、`agy/`、`orca/` 的分工，新增「從舊名稱 claude-settings 更新」一節（執行一次新指令即可、終端機不要停在舊 clone 內、新舊並存時的處理）；舊名稱只出現在這一節（research R12）
+- [X] T016 [P] [US2] 在 `tests/e2e/test_setup_sh.py` 的新安裝測試加上斷言：家目錄與 `~/.claude` 內沒有 `.claude-settings`，安裝的檔案與來源逐位元組相同
+- [X] T017 [P] [US2] 在 `tests/e2e/test_setup_ps1.py` 加上與 T016 相同的斷言
+- [X] T018 [P] [US2] 更新 `README.md`：標題、指令、路徑改用 agent-settings，`home/` 改為 `claude/`（含連結），說明 `claude/`、`agy/`、`orca/` 的分工，新增「從舊名稱 claude-settings 更新」一節（執行一次新指令即可、終端機不要停在舊 clone 內、新舊並存時的處理）；舊名稱只出現在這一節（research R12）
 
 **Checkpoint**: User Story 1 與 2 都可獨立驗證。
 

@@ -28,9 +28,12 @@ def test_install_update_and_remove(tmp_path):
 
     result = run(env)
     assert result.returncode == 0, result.stderr
-    for rel, content in HOME_FILES.items():
-        assert (home / ".claude" / rel).read_text(encoding="utf-8") == content
+    for rel in HOME_FILES:
+        assert (home / ".claude" / rel).read_bytes() == (repo / "claude" / rel).read_bytes()
     assert (home / ".agent-settings" / ".git").is_dir()
+    assert (home / ".claude" / ".agent-settings").is_dir()
+    assert not (home / ".claude-settings").exists()
+    assert not (home / ".claude" / ".claude-settings").exists()
 
     result = run(env)
     assert result.returncode == 0, result.stderr

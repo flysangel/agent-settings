@@ -1,10 +1,15 @@
-# claude-settings
+# agent-settings
 
-個人化的 Claude Code 設定：一份全域 `CLAUDE.md`，加上以 [Spec Kit](https://github.com/github/spec-kit)
-進行規格驅動開發的 skill。支援 Linux 與 Windows。
+個人化的 AI 設定，依使用的對象分目錄存放。支援 Linux 與 Windows。
+
+| 目錄 | 內容 | 安裝位置 |
+|---|---|---|
+| `claude/` | Claude Code 的全域 `CLAUDE.md`，加上以 [Spec Kit](https://github.com/github/spec-kit) 進行規格驅動開發（SDD）的 skill | `~/.claude` |
+| `agy/` | agy（Antigravity）的設定，尚無內容 | 不安裝 |
+| `orca/` | Orca bot 的設定，尚無內容 | 不安裝 |
 
 > **目前狀態**：部署工具（spec 001）已合併進 `main`，Linux 與 Windows 的 CI 都通過，下方的指令已可使用。
-> `home/` 目前有全域 `CLAUDE.md`（spec 002）、`sdd-init` skill（spec 003）、`sdd-update` skill（spec 004）、`sdd-grill` skill（spec 005）、
+> `claude/` 目前有全域 `CLAUDE.md`（spec 002）、`sdd-init` skill（spec 003）、`sdd-update` skill（spec 004）、`sdd-grill` skill（spec 005）、
 > `sdd-rebuild` skill（spec 007，spec 012 起改以舊專案的 constitution 與 spec 重建）與 `sdd-drive` skill（spec 008）；
 > `CLAUDE.md` 引用的 5 個 SDD skill 都已提供。
 
@@ -15,17 +20,35 @@
 Linux：
 
 ```text
-curl -fsSL https://raw.githubusercontent.com/flysangel/claude-settings/main/tools/setup.sh | bash
+curl -fsSL https://raw.githubusercontent.com/flysangel/agent-settings/main/tools/setup.sh | bash
 ```
 
 Windows PowerShell：
 
 ```text
-irm https://raw.githubusercontent.com/flysangel/claude-settings/main/tools/setup.ps1 | iex
+irm https://raw.githubusercontent.com/flysangel/agent-settings/main/tools/setup.ps1 | iex
 ```
 
-指令會把 repo 取得到 `~/.claude-settings`，再把 `home/` 的內容安裝到 `~/.claude`。
+指令會把 repo 取得到 `~/.agent-settings`，再把 `claude/` 的內容安裝到 `~/.claude`。
 再執行一次同一行指令就是更新；沒有變更時不會產生任何異動。
+
+## 從舊名稱 claude-settings 更新
+
+這個專案原本叫 `claude-settings`。用舊名稱安裝過的電腦，執行一次上方的安裝指令即可，
+不需要先移除。指令會搬移下列兩個資料夾，每搬移一項輸出一行 `migrated`：
+
+| 內容 | 舊位置 | 新位置 |
+|---|---|---|
+| repo 的 clone | `~/.claude-settings` | `~/.agent-settings` |
+| 安裝紀錄與備份 | `~/.claude/.claude-settings` | `~/.claude/.agent-settings` |
+
+已安裝的檔案不會被當成衝突，之後移除時仍會還原先前備份的原檔。
+有衝突時不會搬移任何資料夾，處理方式見下一節。
+
+執行時終端機不要停在 `~/.claude-settings` 內：Windows 會因此無法搬移而停止，離開該資料夾後再執行一次即可。
+
+同一項內容的舊位置與新位置都存在時，指令會列出兩個路徑，以結束碼 2 停止，不寫入任何檔案；加上 `--replace` 也一樣。
+請確認哪一份才是正確的，把另一份移到別處，再執行一次。安裝紀錄的資料夾內有原檔的備份，不要沒看內容就刪除。
 
 ## 遇到既有檔案
 
@@ -37,36 +60,36 @@ irm https://raw.githubusercontent.com/flysangel/claude-settings/main/tools/setup
 Linux：
 
 ```text
-curl -fsSL https://raw.githubusercontent.com/flysangel/claude-settings/main/tools/setup.sh | bash -s -- --replace
+curl -fsSL https://raw.githubusercontent.com/flysangel/agent-settings/main/tools/setup.sh | bash -s -- --replace
 ```
 
 Windows PowerShell：
 
 ```text
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/flysangel/claude-settings/main/tools/setup.ps1))) --replace
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/flysangel/agent-settings/main/tools/setup.ps1))) --replace
 ```
 
 | 被取代的內容 | 存放位置 | 移除時 |
 |---|---|---|
-| 不是這個工具安裝的原檔 | `~/.claude/.claude-settings/backups/` | 還原到原位 |
-| 你對已安裝檔案的手動修改 | `~/.claude/.claude-settings/discarded/<時間>/` | 保留，不還原 |
+| 不是這個工具安裝的原檔 | `~/.claude/.agent-settings/backups/` | 還原到原位 |
+| 你對已安裝檔案的手動修改 | `~/.claude/.agent-settings/discarded/<時間>/` | 保留，不還原 |
 
 ## 移除
 
 Linux：
 
 ```text
-curl -fsSL https://raw.githubusercontent.com/flysangel/claude-settings/main/tools/setup.sh | bash -s -- remove
+curl -fsSL https://raw.githubusercontent.com/flysangel/agent-settings/main/tools/setup.sh | bash -s -- remove
 ```
 
 Windows PowerShell：
 
 ```text
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/flysangel/claude-settings/main/tools/setup.ps1))) remove
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/flysangel/agent-settings/main/tools/setup.ps1))) remove
 ```
 
 只刪除這個工具安裝的檔案，並還原備份的原檔；`~/.claude` 的其他內容不受影響。
-`~/.claude-settings` 這份 clone 不會被刪除，需要時請自行刪除。
+`~/.agent-settings` 這份 clone 不會被刪除，需要時請自行刪除。
 
 ## 在專案導入 Spec Kit
 
@@ -99,7 +122,7 @@ Windows PowerShell：
 
 前置需求是 `uv`、`git`、`bash` 都在 `PATH` 上，並且可以連線到 PyPI。Windows 的 `bash` 是隨 Git for Windows 安裝的 Git Bash。
 在任一平台導入並提交的專案，在另一個平台 clone 後不需要重新導入。細節見
-[home/skills/sdd-init/README.md](home/skills/sdd-init/README.md)。
+[claude/skills/sdd-init/README.md](claude/skills/sdd-init/README.md)。
 
 ## 更新專案的 Spec Kit
 
@@ -112,7 +135,7 @@ Windows PowerShell：
 `.specify/memory/`（constitution）與 `specs/` 永遠不動。已是最新穩定版時不產生任何異動。
 
 前置需求：專案已由 `/sdd-init` 導入；`uv`、`git`、`bash` 都在 `PATH` 上（Windows 的 `bash` 是 Git Bash）；
-可以連線到 PyPI。細節見 [home/skills/sdd-update/README.md](home/skills/sdd-update/README.md)。
+可以連線到 PyPI。細節見 [claude/skills/sdd-update/README.md](claude/skills/sdd-update/README.md)。
 
 ## 從需求追問出 constitution 與 spec
 
@@ -124,7 +147,7 @@ Windows PowerShell：
 產生完畢後 `.specify/feature.json` 指向這一批編號最小的 spec，下一步是 `/sdd-drive`。
 技術內容不寫進 spec：整個專案的限制列入 constitution，其餘存成該 spec 的 `plan-input.md`，交給 plan。
 缺少的治理條文（修訂程序、版本規則、遵循檢查）會以建議值列在摘要，同步報告只在回報中呈現；修改過產生的 spec 會重新檢查品質。
-前置需求：專案已導入 Spec Kit（`/sdd-init`）、`uv`。細節見 [home/skills/sdd-grill/README.md](home/skills/sdd-grill/README.md)。
+前置需求：專案已導入 Spec Kit（`/sdd-init`）、`uv`。細節見 [claude/skills/sdd-grill/README.md](claude/skills/sdd-grill/README.md)。
 
 ## 在新專案以舊專案的 constitution 與 spec 重建
 
@@ -138,7 +161,7 @@ Windows PowerShell：
 舊 spec 的技術內容會列出，由你決定是否沿用；沿用的依相同規則放到 constitution 或 `plan-input.md`。
 治理條文的建議、同步報告與品質檢查的處理和 `/sdd-grill` 相同。
 完成後下一步是 `/sdd-drive`。前置需求：新專案已導入 Spec Kit（`/sdd-init`）、同時部署 `sdd-grill`、`uv`。
-細節見 [home/skills/sdd-rebuild/README.md](home/skills/sdd-rebuild/README.md)。
+細節見 [claude/skills/sdd-rebuild/README.md](claude/skills/sdd-rebuild/README.md)。
 
 ## 由子 session 依序把每份 spec 做到完成
 
@@ -154,7 +177,7 @@ implement 時，標 `[P]` 的任務會分批由多個 subagent 同時執行，�
 開始實作前，該 spec 的 checklist 有未勾選的項目也會停止（不算失敗），由你決定先審完或仍要繼續（只有一次有效）。
 每份 spec 一個分支、後一份疊在前一份之上；子 session 會 commit，但一律不 push。紀錄存在不入庫的 `.specify/sdd-drive/`，
 要重設請用 `clear`，不要手動刪除。前置需求：已導入 Spec Kit（`/sdd-init`）、同時部署 `sdd-grill`、Claude Code（`claude -p`）與 `uv`。
-細節見 [home/skills/sdd-drive/README.md](home/skills/sdd-drive/README.md)。
+細節見 [claude/skills/sdd-drive/README.md](claude/skills/sdd-drive/README.md)。
 
 ## 部署工具的結束碼
 
@@ -162,7 +185,7 @@ implement 時，標 `[P]` 的任務會分批由多個 subagent 同時執行，�
 |---|---|
 | 0 | 成功 |
 | 1 | 執行失敗，例如無法取得 repo 或沒有寫入權限 |
-| 2 | 有衝突或手動修改，沒有寫入任何檔案 |
+| 2 | 有衝突或手動修改，或新舊名稱並存，沒有寫入任何檔案 |
 | 3 | 缺少必要指令 |
 
 ## 開發
