@@ -93,8 +93,9 @@ def G():
 
 PHASES = ("plan", "tasks", "implement", "check")
 FAILURE_KEYS = ("plan", "tasks", "implement", "test", "check")
-PHASE_SKILLS = {"plan": "speckit-plan", "tasks": "speckit-tasks", "implement": "speckit-implement", "check": "speckit-converge"}
-REQUIRED_SKILLS = ("speckit-plan", "speckit-tasks", "speckit-implement", "speckit-converge")
+PHASE_SKILLS = {"plan": "speckit-plan", "tasks": "speckit-tasks", "implement": "speckit-implement",
+                "check": "speckit-converge"}
+REQUIRED_SKILLS = tuple(PHASE_SKILLS.values())
 AGENT_SKILLS = {"claude": ".claude/skills", "agy": ".agents/skills"}  # where each agent's project skills are
 
 OWN_DIR = ".specify/sdd-drive"
@@ -855,7 +856,7 @@ def status_entries(root: Path) -> list[tuple[str, str]]:
 
 
 def dirty_paths(root: Path) -> list[str]:
-    return sorted({path for code, path in status_entries(root) if code != "!!"})
+    return sorted({path for _, path in status_entries(root)})
 
 
 def worktree_fingerprint(root: Path) -> str | None:
@@ -1687,6 +1688,42 @@ BRIEF_PLAN_INPUT_RESUME = """\
    item; correct them where they do not.
 """
 
+# Only in implement (research.md R9). {commit}, {failed} and {state} depend on whether the project is a git repository.
+BRIEF_PARALLEL = """\
+## Parallel tasks
+
+A task is parallel only when [P] comes right after its ID. Before you start any unchecked task, first check the current
+state of its files: part of it may already be done.
+
+1. Tasks without [P]: one after the other, never at the same time as any other task.
+2. Tasks with [P]: when the tasks they depend on are done, give them to subagents of your own that work at the same
+   time. At any moment at most {limit} tasks may be running, and two tasks that change the same file, test files
+   included, MUST NOT run at the same time.
+3. When you have no tool that starts subagents, or starting one fails, do the tasks yourself one after the other. That
+   is not a failure.
+4. A subagent does exactly one task. Its model MUST NOT be stronger than yours; use a weaker one for mechanical work.
+   Give it the task ID and the full text of the task, the files it may change, the paths of the design documents it
+   needs, the tests to run (only the tests of its own files), and this text:
+
+   Do only this task and change only the files listed for it. Do not check off tasks in tasks.md.{state}
+   Do not start subagents. Do not change the constitution, any spec.md, plan-input.md or checklist, or any file of
+   Spec Kit. Never write secret values into files. When you are done, report the files you changed, the result of the
+   tests, and whether the task is done or why it is not.
+
+5. Only you check tasks off{commit}. Check the work of a subagent before you accept it.
+6. When a task fails, let the tasks that are running end, check off the ones that are done{failed}, start no other
+   task, and report status failed with the failed task IDs in tasks.
+"""
+PARALLEL_LIMIT = 5
+BRIEF_PARALLEL_GIT = {
+    "state": " Do not commit, and run\n   no git command that changes the state of the repository.",
+    "commit": " and commit",
+    "failed": " and commit them, put what\n"
+              "   the failed tasks left behind in a separate commit whose message says it is unfinished and names the\n"
+              "   task IDs",
+}
+BRIEF_PARALLEL_NO_GIT = {"state": "", "commit": "", "failed": ""}
+
 BRIEF_GIT_COMMIT = """\
 - Commit to the current branch each time a document or a group of tasks is done; follow the commit message rules of
   the project's and the user's CLAUDE.md or AGENTS.md.
@@ -1769,6 +1806,9 @@ def brief_text(root: Path, attempt: dict, git: bool, continues: bool = False) ->
     if phase == "plan" and plan_items(root, spec):
         delete = BRIEF_PLAN_INPUT_DELETE_GIT if git else BRIEF_PLAN_INPUT_DELETE_NO_GIT
         parts.append(BRIEF_PLAN_INPUT.format(delete=delete, **values) + (BRIEF_PLAN_INPUT_RESUME if continues else ""))
+    if phase == "implement":
+        wording = BRIEF_PARALLEL_GIT if git else BRIEF_PARALLEL_NO_GIT
+        parts.append(BRIEF_PARALLEL.format(limit=PARALLEL_LIMIT, **wording))
     if git:
         commit = BRIEF_GIT_CHECK if phase == "check" else BRIEF_GIT_COMMIT
         parts.append(BRIEF_GIT.format(commit=commit.format(**values), **values))
@@ -2104,7 +2144,8 @@ def findings(root: Path, attempt: dict) -> tuple[list[dict] | None, int | None]:
             body = match.group(2).strip()
             tail = FINDING_TAIL.match(body)
             if tail:
-                item = {"id": match.group(1), "text": tail.group(1), "source_ref": tail.group(2), "gap_type": tail.group(3)}
+                item = {"id": match.group(1), "text": tail.group(1), "source_ref": tail.group(2),
+                        "gap_type": tail.group(3)}
             else:
                 item = {"id": match.group(1), "text": body, "source_ref": None, "gap_type": None}
             item["text"] = clean_text(item["text"][:300])

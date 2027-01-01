@@ -103,14 +103,14 @@ description: "sdd-drive 瘦身為判定與驗收的任務清單"
 
 **Independent Test**: 工作說明包含平行規則；實際同時執行的數量見 Notes
 
-- [ ] T027 [US4] 在 `claude/skills/sdd-drive/scripts/sdd_drive.py` 的 implement 工作說明加入 research R9 的平行規則與指派給 subagent 的文字（最多 5 個、不改同一檔案、不能分派時依序、subagent 模型不得比執行者強）
-- [ ] T028 [US4] 在 `tests/unit/test_sdd_drive_brief.py` 加入平行規則的測試：只出現在 implement、兩家相同、非 git 專案不要求 commit
+- [X] T027 [US4] 在 `claude/skills/sdd-drive/scripts/sdd_drive.py` 的 implement 工作說明加入 research R9 的平行規則與指派給 subagent 的文字（最多 5 個、不改同一檔案、不能分派時依序、subagent 模型不得比執行者強）
+- [X] T028 [US4] 在 `tests/unit/test_sdd_drive_brief.py` 加入平行規則的測試：只出現在 implement、兩家相同、非 git 專案不要求 commit
 
 ---
 
 ## Phase 7: Polish & Cross-Cutting Concerns
 
-- [ ] T029 清理 `claude/skills/sdd-drive/scripts/sdd_drive.py` 中不再使用的常數、函式、訊息與匯入，更新用法文字與開頭說明
+- [X] T029 清理 `claude/skills/sdd-drive/scripts/sdd_drive.py` 中不再使用的常數、函式、訊息與匯入，更新用法文字與開頭說明
 - [ ] T030 執行 `uv run --with pytest pytest`，修正 `claude/skills/sdd-drive/scripts/sdd_drive.py` 與 `tests/unit/` 中的失敗直到全部通過，並確認路徑、換行與鎖的寫法在 Windows 與 Linux 一致（FR-021）
 - [ ] T031 依 `specs/019-sdd-drive-slim/quickstart.md` 第 2 節在暫存的 git 專案走過 CLI，不符合預期時修正 `claude/skills/sdd-drive/scripts/sdd_drive.py`
 

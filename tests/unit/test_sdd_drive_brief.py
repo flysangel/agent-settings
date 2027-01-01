@@ -231,7 +231,8 @@ def test_continuing_checks_the_current_state_first(m, root, phase, git):
 @pytest.mark.parametrize("phase", PHASES)
 def test_secrets_and_the_report(m, root, phase, git):
     text = brief(m, root, phase, git=git)
-    has(text, "Never write secret values (keys, tokens, passwords)", "write nothing after it", "Every field is one line")
+    has(text, "Never write secret values (keys, tokens, passwords)", "write nothing after it",
+        "Every field is one line")
     blocks = text.split("\nSDD-REPORT\n")
     assert len(blocks) == 3
     convergence = ["convergence"] if phase == "check" else []
@@ -307,3 +308,50 @@ def test_start_writes_the_brief_and_continues_after_a_failure(m, tmp_path, agent
         assert ("## Continuing" in written) is continues
         assert written.startswith(f"Step {record['id']}: {phase} of {SPEC_PATH}\n")
         assert finish_step(m, project, *FAILED, status="failed").code == 0
+
+
+# ======================================================== item 6, parallel tasks
+
+
+PARALLEL = "## Parallel tasks"
+
+
+def parallel_section(text: str) -> str:
+    return text.split(PARALLEL)[1].split("\n## ")[0]
+
+
+@pytest.mark.parametrize("git", [True, False])
+def test_only_implement_explains_parallel_tasks(m, root, git):
+    for phase in PHASES:
+        assert (PARALLEL in brief(m, root, phase, git=git)) is (phase == "implement"), phase
+
+
+@pytest.mark.parametrize("git", [True, False])
+def test_the_parallel_rules(m, root, git):
+    section = parallel_section(brief(m, root, "implement", git=git))
+    has(section, "[P] comes right after its ID", "first check the current state of its files",
+        "without [P]: one after the other", "the tasks they depend on are done", "at most 5 tasks may be running",
+        "change the same file, test files included, MUST NOT run at the same time",
+        "no tool that starts subagents, or starting one fails", "one after the other. That is not a failure",
+        "exactly one task", "MUST NOT be stronger than yours", "the full text of the task", "the files it may change",
+        "only the tests of its own files", "change only the files listed", "Do not check off tasks",
+        "Do not start subagents", "Only you check tasks off", "let the tasks that are running end",
+        "start no other task", "report status failed with the failed task IDs in tasks")
+
+
+def test_the_parallel_rules_mention_commits_only_in_a_git_project(m, root):
+    section = parallel_section(brief(m, root, "implement"))
+    has(section, "Do not commit, and run no git command that changes the state", "Only you check tasks off and commit",
+        "a separate commit whose message says it is unfinished and names the task IDs")
+    plain = parallel_section(brief(m, root, "implement", git=False))
+    assert "commit" not in plain and "git" not in plain
+
+
+def test_the_parallel_rules_are_the_same_for_both_agents(m, root):
+    sections = {parallel_section(brief(m, root, "implement", agent)) for agent in AGENTS}
+    assert len(sections) == 1
+
+
+@pytest.mark.parametrize("git", [True, False])
+def test_the_parallel_rules_fit_the_line_length(m, root, git):
+    assert max(len(line) for line in parallel_section(brief(m, root, "implement", git=git)).split("\n")) <= 120
