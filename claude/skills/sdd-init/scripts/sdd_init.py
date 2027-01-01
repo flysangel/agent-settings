@@ -43,7 +43,12 @@ GIT_BASH_HELP = (
 )
 PYPI_URL = "https://pypi.org/pypi/specify-cli/json"
 PACKAGE = "specify-cli"
-INIT_OPTIONS = {"integration": "claude", "script": "sh"}
+CLAUDE_ONLY = ("claude",)  # projects set up before agy was added
+BOTH = ("claude", "agy")
+SCRIPT = "sh"
+AGENT_DIRS = (".claude", ".agents")
+FILE_SCOPE = ".specify/, .claude/skills/speckit-*/ and .agents/skills/speckit-*/"
+INTEGRATION_PATH = ".specify/integration.json"
 
 RECORD_PATH = ".specify/sdd-init.json"
 SCHEMA = 1
@@ -80,6 +85,10 @@ class StepFailed(Exception):
         super().__init__(reason)
         self.reason = reason
         self.detail = detail
+
+
+class CannotCoexist(StepFailed):
+    """This version of Spec Kit cannot be set up for both Claude and agy (exit code 4)."""
 
 
 class InvalidRecord(Exception):
@@ -289,6 +298,14 @@ class Record:
     entries: list[Entry] = field(default_factory=list)
     created_dirs: list[str] = field(default_factory=list)
     repository_created: bool = False
+    agents: tuple[str, ...] = BOTH  # which agents Spec Kit was set up for
+
+
+def init_options(agents: tuple[str, ...]) -> dict:
+    """How the record says which agents it covers; Claude alone keeps the older form."""
+    if agents == CLAUDE_ONLY:
+        return {"integration": "claude", "script": SCRIPT}
+    return {"integrations": list(agents), "script": SCRIPT}
 
 
 def _clean_segments(path: object) -> list[str] | None:
@@ -306,14 +323,19 @@ def _is_speckit_skill(name: str) -> bool:
     return name.startswith("speckit-") and len(name) > len("speckit-")
 
 
+def _in_speckit_skill(parts: list[str]) -> bool:
+    """True for <agent>/skills/speckit-* itself and everything below it."""
+    return len(parts) >= 3 and parts[0] in AGENT_DIRS and parts[1] == "skills" and _is_speckit_skill(parts[2])
+
+
 def is_recordable_path(path: object) -> bool:
-    """True for files under .specify/ or .claude/skills/speckit-*/, except the record."""
+    """True for files under .specify/ or an agent's skills/speckit-*/, except the record."""
     parts = _clean_segments(path)
     if parts is None or path == RECORD_PATH:
         return False
     if parts[0] == ".specify":
         return len(parts) >= 2
-    return len(parts) >= 4 and parts[:2] == [".claude", "skills"] and _is_speckit_skill(parts[2])
+    return len(parts) >= 4 and _in_speckit_skill(parts)
 
 
 def is_recordable_dir(path: object) -> bool:
@@ -322,9 +344,9 @@ def is_recordable_dir(path: object) -> bool:
         return False
     if parts[0] == ".specify":
         return True
-    if parts in ([".claude"], [".claude", "skills"]):
+    if parts[0] in AGENT_DIRS and parts[1:] in ([], ["skills"]):
         return True
-    return len(parts) >= 3 and parts[:2] == [".claude", "skills"] and _is_speckit_skill(parts[2])
+    return _in_speckit_skill(parts)
 
 
 def _copy_rule_problem(path: str, origin: str, staged_executable: bool) -> str | None:
@@ -348,7 +370,7 @@ def serialize_record(record: Record) -> bytes:
         "schema": SCHEMA,
         "status": record.status,
         "speckit_version": record.speckit_version,
-        "init_options": dict(INIT_OPTIONS),
+        "init_options": init_options(record.agents),
         "entries": [
             {
                 "path": e.path,
@@ -372,7 +394,7 @@ def write_record(root: Path, record: Record) -> None:
     try:
         temporary.write_bytes(serialize_record(record))
         os.replace(temporary, target)
-    except OSError:
+    except (OSError, KeyboardInterrupt):
         temporary.unlink(missing_ok=True)  # it must not end up in a commit
         raise
 
@@ -400,7 +422,8 @@ def load_record(root: Path) -> Record | None:
     version = data.get("speckit_version")
     if not isinstance(version, str) or not _STABLE_VERSION.fullmatch(version):
         raise unreadable("its speckit_version is not a stable version number")
-    if data.get("init_options") != INIT_OPTIONS:
+    agents = next((a for a in (CLAUDE_ONLY, BOTH) if data.get("init_options") == init_options(a)), None)
+    if agents is None:
         raise unreadable("its init_options are not the ones sdd-init uses")
     raw_entries = data.get("entries")
     raw_dirs = data.get("created_dirs")
@@ -432,13 +455,11 @@ def load_record(root: Path) -> Record | None:
 
     for entry in entries:
         if not is_recordable_path(entry.path):
-            raise InvalidRecord(
-                "paths", f"it lists {entry.path!r}, which is outside .specify/ and .claude/skills/speckit-*/"
-            )
+            raise InvalidRecord("paths", f"it lists {entry.path!r}, which is outside {FILE_SCOPE}")
     for directory in raw_dirs:
         if not is_recordable_dir(directory):
             raise InvalidRecord(
-                "paths", f"it lists the directory {directory!r}, which is outside .specify/ and .claude/skills/"
+                "paths", f"it lists the directory {directory!r}, which is outside .specify/, .claude/skills/ and .agents/skills/"
             )
 
     return Record(
@@ -447,6 +468,7 @@ def load_record(root: Path) -> Record | None:
         entries=sorted(entries, key=lambda e: e.path),
         created_dirs=sorted(set(raw_dirs)),
         repository_created=repository_created,
+        agents=agents,
     )
 
 
@@ -484,13 +506,20 @@ def fetch_latest_version() -> str:
     return version
 
 
-def run_official_tool(version: str, dest: Path) -> None:
-    """Generate Spec Kit's files into the empty directory dest with the official tool."""
-    command = [
-        "uv", "tool", "run", "--from", f"{PACKAGE}=={version}",
-        "specify", "init", "--here", "--non-interactive", "--ignore-agent-tools",
-        "--integration", INIT_OPTIONS["integration"], "--script", INIT_OPTIONS["script"],
-    ]  # fmt: skip
+def official_command(version: str, integration: str) -> list[str]:
+    command = ["uv", "tool", "run", "--from", f"{PACKAGE}=={version}", "specify"]
+    if integration == "claude":
+        return command + [
+            "init", "--here", "--non-interactive", "--ignore-agent-tools",
+            "--integration", "claude", "--script", SCRIPT,
+        ]  # fmt: skip
+    # --force only allows a second integration next to the first; it runs in a temporary directory.
+    return command + ["integration", "install", integration, "--script", SCRIPT, "--force"]
+
+
+def run_official_tool(version: str, dest: Path, integration: str) -> None:
+    """Run one official step in dest: "claude" in an empty directory, then "agy" on top of it."""
+    command = official_command(version, integration)
     env = dict(os.environ)
     # The official tool prints non-ASCII characters; keep that from failing on a piped Windows console.
     env["PYTHONIOENCODING"] = "utf-8"
@@ -511,6 +540,8 @@ def run_official_tool(version: str, dest: Path) -> None:
         raise StepFailed(f"uv could not be started ({_one_line(str(exc))})") from exc
     if done.returncode != 0:
         tail = "\n".join(_text(done.stdout).strip().splitlines()[-15:])
+        if integration != "claude":
+            raise CannotCoexist(f"the official tool refused to add {integration} (exit code {done.returncode})", tail)
         raise StepFailed(
             f"uv could not run the official tool ({PACKAGE} {version}), exit code {done.returncode}",
             detail=tail,
@@ -540,10 +571,53 @@ def _generated_files(out_dir: Path) -> list[str]:
             paths.append((Path(current) / name).relative_to(out_dir).as_posix())
     for path in paths:
         if not is_recordable_path(path):
-            raise StepFailed(
-                f"the official tool produced {path}, which is outside .specify/ and .claude/skills/speckit-*/"
-            )
+            raise StepFailed(f"the official tool produced {path}, which is outside {FILE_SCOPE}")
     return sorted(paths)
+
+
+def _content_hashes(out_dir: Path) -> dict[str, str]:
+    """The exact content (line endings included) of every file the official tool produced."""
+    return {path: hashlib.sha256((out_dir / path).read_bytes()).hexdigest() for path in _generated_files(out_dir)}
+
+
+def _skill_names(out_dir: Path, skills_dir: str) -> set[str]:
+    return {path.parent.name for path in (out_dir / skills_dir).glob("speckit-*/SKILL.md")}
+
+
+def _check_coexistence(out_dir: Path, before: dict[str, str]) -> None:
+    """Raise CannotCoexist unless agy was added next to Claude without disturbing it.
+
+    before is _content_hashes() as the claude step left it.
+    """
+    after = _content_hashes(out_dir)
+    for path in sorted(before):
+        if path != INTEGRATION_PATH and after.get(path) != before[path]:
+            raise CannotCoexist(f"adding agy changed {path}")
+    try:
+        installed = json.loads((out_dir / INTEGRATION_PATH).read_bytes().decode("utf-8"))["installed_integrations"]
+    except (OSError, ValueError, KeyError, TypeError):
+        installed = None
+    if not isinstance(installed, list) or any(agent not in installed for agent in BOTH):
+        raise CannotCoexist(f"{INTEGRATION_PATH} does not list both")
+    claude, agy = _skill_names(out_dir, ".claude/skills"), _skill_names(out_dir, ".agents/skills")
+    if claude != agy:
+        raise CannotCoexist(f"{min(claude ^ agy)} is available to only one of them")
+    if not claude:
+        raise CannotCoexist("the official tool produced no speckit skills")
+
+
+def generate(version: str, out_dir: Path, agents: tuple[str, ...], run_official) -> list[str]:
+    """Produce Spec Kit's files for agents in the empty out_dir and return their paths.
+
+    Raises StepFailed, or CannotCoexist when this version does not support both.
+    """
+    run_official(version, out_dir, "claude")
+    _check_generated_version(out_dir, version)
+    if "agy" in agents:
+        before = _content_hashes(out_dir)
+        run_official(version, out_dir, "agy")
+        _check_coexistence(out_dir, before)
+    return _generated_files(out_dir)
 
 
 # -------------------------------------------------------------------- init
@@ -577,6 +651,225 @@ def _blocked_parent(root: Path, path: str) -> str | None:
         if os.path.lexists(candidate) and not candidate.is_dir():
             return relative
     return None
+
+
+def same_location(root: Path, paths) -> tuple[str, str] | None:
+    """The first two of paths that are one place in the project because of a linked directory, or None.
+
+    Only the directories are resolved: a file that is itself a link is never written through,
+    it is skipped or kept like any other existing file.
+    """
+    parents: dict[str, str] = {}
+    seen: dict[str, str] = {}
+    for path in sorted(set(paths)):
+        parent, _, name = path.rpartition("/")
+        if parent not in parents:
+            parents[parent] = os.path.realpath(root / parent)
+        location = os.path.normcase(os.path.join(parents[parent], name))
+        if location in seen:
+            return seen[location], path
+        seen[location] = path
+    return None
+
+
+def report_same_location(pair: tuple[str, str], skill: str = "sdd-init") -> None:
+    error(
+        f"error: {pair[0]} and {pair[1]} are the same location in this project, "
+        "so Claude and agy would overwrite each other.",
+        f"Nothing was changed. Remove the symbolic link, then run /{skill} again.",
+    )
+
+
+# -------------------------------------------------------------------- undo
+
+
+def _with_stdin(root: Path, data: bytes, *args: str) -> None:
+    done = subprocess.run(["git", *args], cwd=root, input=data, capture_output=True)
+    if done.returncode != 0:
+        raise OSError(_one_line(_text(done.stderr)) or f"git exited with code {done.returncode}")
+
+
+class Undo:
+    """Everything one run writes into the project, so that a failed run can take it back.
+
+    The run announces each step here before it takes it. Backups live in a temporary
+    directory outside the project and are gone when the `with` block ends.
+    """
+
+    def __init__(self, root: Path, applying: Record):
+        self.root = root
+        self.applying = serialize_record(applying)  # kept in the project when undoing fails
+        self._backups: Path | None = None
+        self._saved: dict[str, Path] = {}
+        self._created: list[str] = []
+        self._new_dirs: list[str] = []
+        self._removed_dirs: dict[str, int] = {}
+        self._index: dict[str, list[bytes]] = {}
+
+    def __enter__(self) -> Undo:
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        if self._backups:
+            shutil.rmtree(self._backups, ignore_errors=True)
+
+    # ---- used while writing
+
+    def save(self, path: str) -> None:
+        """Back up a file (or a link) that is about to be replaced or deleted."""
+        if path in self._saved or not os.path.lexists(self.root / path):
+            return
+        if self._backups is None:
+            self._backups = Path(tempfile.mkdtemp(prefix="sdd-undo-"))
+        backup = self._backups / str(len(self._saved))
+        shutil.copy2(self.root / path, backup, follow_symlinks=False)
+        self._saved[path] = backup
+
+    def make_parents(self, path: str) -> None:
+        for directory in _missing_dirs(self.root, path):
+            self._new_dirs.append(directory)
+            try:
+                os.mkdir(self.root / directory)
+            except FileExistsError:  # someone else made it in the meantime
+                self._new_dirs.remove(directory)
+
+    def create(self, path: str, write) -> None:
+        """Let write(target) create path. write must fail with FileExistsError when it exists."""
+        self.make_parents(path)
+        self._created.append(path)
+        try:
+            write(self.root / path)
+        except FileExistsError:
+            self._created.remove(path)
+            raise
+
+    def remove_dir(self, path: str) -> None:
+        self._removed_dirs[path] = (self.root / path).stat().st_mode & 0o7777
+        os.rmdir(self.root / path)
+
+    def begin_record(self) -> None:
+        """Call before the record is written for the first time."""
+        self.save(RECORD_PATH)
+        self.make_parents(RECORD_PATH)
+
+    def remember_index(self, paths) -> None:
+        """Note the index entries of paths before git changes them."""
+        self._index.update(self._index_rows(sorted(set(paths) - set(self._index))))
+
+    def _index_rows(self, paths: list[str]) -> dict[str, list[bytes]]:
+        rows: dict[str, list[bytes]] = {path: [] for path in paths}
+        if not rows:
+            return rows
+        done = subprocess.run(
+            ["git", "ls-files", "-s", "-z"], cwd=self.root, stdin=subprocess.DEVNULL, capture_output=True
+        )
+        if done.returncode != 0:
+            raise OSError("the git index could not be read")
+        for row in done.stdout.split(b"\0"):
+            path = _text(row.partition(b"\t")[2])
+            if path in rows:
+                rows[path].append(row)
+        return rows
+
+    # ---- used after a failure
+
+    def restore(self) -> list[str]:
+        """Put the project back as it was; returns the paths that could not be put back."""
+        failed: list[str] = []
+
+        def attempt(path: str, action, *args) -> None:
+            try:
+                action(*args)
+            except OSError:
+                failed.append(path)
+
+        for path in reversed(self._created):
+            attempt(path, self._delete, path)
+        for path in sorted(self._removed_dirs):  # parents first
+            attempt(path, self._remake_dir, path)
+        for path in sorted(self._saved):
+            if path != RECORD_PATH:
+                attempt(path, self._put_back, path)
+        try:
+            self._restore_index()
+        except OSError:
+            failed.extend(self._index)
+        above_record = [d for d in self._new_dirs if RECORD_PATH.startswith(d + "/")]
+        for path in reversed(self._new_dirs):
+            if path not in above_record:
+                attempt(path, self._drop_dir, path)
+        if failed:
+            # The applying record makes the next run finish the work.
+            attempt(RECORD_PATH, self._write, RECORD_PATH, self.applying)
+            return sorted(set(failed))
+        attempt(RECORD_PATH, self._put_back if RECORD_PATH in self._saved else self._delete, RECORD_PATH)
+        for path in reversed(above_record):
+            attempt(path, self._drop_dir, path)
+        return sorted(set(failed))
+
+    def _delete(self, path: str) -> None:
+        (self.root / path).unlink(missing_ok=True)
+
+    def _remake_dir(self, path: str) -> None:
+        if not (self.root / path).is_dir():
+            os.mkdir(self.root / path)
+            os.chmod(self.root / path, self._removed_dirs[path])
+
+    def _drop_dir(self, path: str) -> None:
+        """Remove a directory this run made, unless someone else put something into it."""
+        target = self.root / path
+        if target.is_dir() and not any(target.iterdir()):
+            os.rmdir(target)
+
+    def _put_back(self, path: str) -> None:
+        backup, target = self._saved[path], self.root / path
+        if not backup.is_symlink() and target.is_file() and not target.is_symlink():
+            same_mode = target.stat().st_mode == backup.stat().st_mode
+            if same_mode and target.read_bytes() == backup.read_bytes():
+                return  # the run never got to this one
+        self._swap_in(target, lambda temporary: shutil.copy2(backup, temporary, follow_symlinks=False))
+
+    def _write(self, path: str, data: bytes) -> None:
+        self._swap_in(self.root / path, lambda temporary: temporary.write_bytes(data))
+
+    def _swap_in(self, target: Path, write) -> None:
+        temporary = target.with_name(target.name + ".sdd-undo-tmp")
+        try:
+            write(temporary)
+            os.replace(temporary, target)
+        except OSError:
+            temporary.unlink(missing_ok=True)
+            raise
+
+    def _restore_index(self) -> None:
+        now = self._index_rows(sorted(self._index))
+        changed = [path for path in self._index if now[path] != self._index[path]]
+        if not changed:
+            return
+        names = b"".join(path.encode("utf-8") + b"\0" for path in changed)
+        _with_stdin(self.root, names, "update-index", "--force-remove", "-z", "--stdin")
+        rows = b"".join(row + b"\0" for path in changed for row in self._index[path])
+        if rows:
+            _with_stdin(self.root, rows, "update-index", "-z", "--index-info")
+
+
+def undo_failed_write(undo: Undo, exc: BaseException, skill: str = "sdd-init") -> int:
+    """Take back what the run wrote and report it. A KeyboardInterrupt goes on after that."""
+    failed = undo.restore()
+    if isinstance(exc, KeyboardInterrupt) and not failed:
+        raise exc
+    error(f"error: writing into the project failed: {str(exc) or 'interrupted'}")
+    if failed:
+        error(
+            "Undoing it failed too. These paths may be incomplete:",
+            *(f"  {path}" for path in failed),
+            f"Fix the cause, then run /{skill} again; it finishes the work and never overwrites a file you changed.",
+        )
+    else:
+        error(f"Everything this run had written was undone. Fix the cause, then run /{skill} again.")
+    if isinstance(exc, KeyboardInterrupt):
+        raise exc
+    return EXIT_FAILED
 
 
 # Shared with sdd-update, which loads this file: the parts of the output that name the skill.
@@ -630,6 +923,17 @@ def report_unavailable(exc: Exception, skill: str = "sdd-init", nothing: str = "
     )
 
 
+def report_cannot_coexist(exc: CannotCoexist, version: str, skill: str = "sdd-init", nothing: str = "created") -> None:
+    """The summary and the stderr details when this Spec Kit cannot serve Claude and agy together."""
+    print(f"Spec Kit {version} cannot be set up for both Claude and agy: {exc.reason}. Nothing was {nothing}.")
+    error(
+        f"error: {exc.reason}",
+        exc.detail,
+        f"Nothing was {nothing}. This is not a network problem, and running /{skill} again will not help "
+        "until a Spec Kit release supports both.",
+    )
+
+
 def write_own_gitattributes(staging: Path) -> Path:
     """Write sdd-init's own .specify/.gitattributes into the staging directory and return its path."""
     own = staging / "own" / "gitattributes"
@@ -675,9 +979,10 @@ def cmd_init(resolve_version, run_official) -> int:
             version = record.speckit_version if record else resolve_version()
             out_dir = staging / "out"
             out_dir.mkdir()
-            run_official(version, out_dir)
-            _check_generated_version(out_dir, version)
-            generated = _generated_files(out_dir)
+            generated = generate(version, out_dir, record.agents if record else BOTH, run_official)
+        except CannotCoexist as exc:
+            report_cannot_coexist(exc, version)
+            return EXIT_UNAVAILABLE
         except Exception as exc:
             report_unavailable(exc)
             return EXIT_UNAVAILABLE
@@ -815,7 +1120,8 @@ def _apply_init(root: Path, record: Record | None, version: str, sources: dict, 
         new_dirs.update(_missing_dirs(root, path))
 
     created_before = record.repository_created if record else False
-    result = Record("applying", version, list(entries.values()), sorted(new_dirs), repository_created=created_before)
+    agents = record.agents if record else BOTH
+    result = Record("applying", version, list(entries.values()), sorted(new_dirs), created_before, agents)
 
     # ---- apply
     staged = []
