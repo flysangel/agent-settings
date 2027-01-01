@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install or update agent-settings into ~/.claude.
+# Install or update agent-settings into ~/.claude and, when agy is on PATH, into ~/.gemini/config.
 #
 #   curl -fsSL https://raw.githubusercontent.com/flysangel/agent-settings/main/tools/setup.sh | bash
 #   curl -fsSL https://raw.githubusercontent.com/flysangel/agent-settings/main/tools/setup.sh | bash -s -- --replace

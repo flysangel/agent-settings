@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 from conftest import REPO_ROOT, git_run, snapshot
 
@@ -20,23 +21,42 @@ def test_each_user_of_the_settings_has_a_folder():
     assert tracked("home") == []
 
 
-def test_installing_this_repo_writes_exactly_the_claude_folder(env):
-    # No source is given, so the default one is exercised; the target is in a temporary home.
-    assert env.deploy.main([], target=env.target) == 0
-
-    source = REPO_ROOT / "claude"
-    expected = {
+def source_files(env, source: Path) -> dict[str, bytes]:
+    """The files of a source folder that an install is expected to copy."""
+    return {
         path.relative_to(source).as_posix(): path.read_bytes()
         for path in source.rglob("*")
         if path.is_file() and env.deploy.IGNORED_NAMES.isdisjoint(path.relative_to(source).parts)
     }
-    installed = {
+
+
+def installed_files(target: Path) -> dict[str, bytes]:
+    """The files in a target, without the install record."""
+    return {
         rel: data
-        for rel, data in snapshot(env.target).items()
+        for rel, data in snapshot(target).items()
         if data is not None and not rel.startswith(".agent-settings/")
     }
+
+
+def test_installing_this_repo_without_agy_writes_exactly_the_claude_folder(env):
+    # No source is given, so the default one is exercised; the target is in a temporary home.
+    assert env.deploy.main([], target=env.target) == 0
+
     # Exact equality: nothing of agy/ or orca/ is installed.
-    assert installed == expected
+    assert installed_files(env.target) == source_files(env, REPO_ROOT / "claude")
+    assert not (env.home / ".gemini").exists()
+
+
+def test_installing_this_repo_with_agy_writes_the_plugin_and_the_shared_preferences(env):
+    env.install_agy()
+    assert env.deploy.main([], target=env.target) == 0
+
+    plugins = source_files(env, REPO_ROOT / "agy" / "plugins")
+    expected = {f"plugins/{rel}": data for rel, data in plugins.items()}
+    expected["plugins/agent-settings/rules/AGENTS.md"] = (REPO_ROOT / "claude" / "CLAUDE.md").read_bytes()
+    # Exact equality: neither agy/README.md nor anything of orca/ is installed.
+    assert installed_files(env.agy_target) == expected
 
 
 OLD_NAME = re.compile(r"claude[-_]settings", re.IGNORECASE)

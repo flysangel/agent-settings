@@ -14,6 +14,7 @@ pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="setup.ps1 is th
 
 SETUP = REPO_ROOT / "tools" / "setup.ps1"
 POWERSHELL = shutil.which("powershell") or shutil.which("pwsh") or "powershell"
+SKIPPED = "skipped   agy (no agy command on PATH; install agy, then run this again)"
 
 
 def run(env, *args):
@@ -38,7 +39,7 @@ def test_install_update_and_remove(tmp_path):
 
     result = run(env)
     assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "Already up to date."
+    assert result.stdout.splitlines() == [SKIPPED, "Already up to date."]
 
     commit_change(repo, "CLAUDE.md", "# Changed\n")
     result = run(env)
@@ -49,6 +50,46 @@ def test_install_update_and_remove(tmp_path):
     result = run(env, "remove")
     assert result.returncode == 0, result.stderr
     assert not (home / ".claude").exists()
+
+
+def test_agy_is_installed_and_updated_with_claude(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    repo = make_source_repo(tmp_path)
+    env = base_env(home, repo, agy=True)
+    plugins = repo / "agy" / "plugins"
+    config = home / ".gemini" / "config"
+    preferences = home / ".claude" / "CLAUDE.md"
+    rules = config / "plugins" / "agent-settings" / "rules" / "AGENTS.md"
+
+    result = run(env)
+    assert result.returncode == 0, result.stderr
+    assert "skipped" not in result.stdout
+    for rel in HOME_FILES:
+        assert (home / ".claude" / rel).read_bytes() == (repo / "claude" / rel).read_bytes()
+    sources = [
+        path
+        for path in plugins.rglob("*")
+        if path.is_file() and {".gitkeep", "__pycache__"}.isdisjoint(path.relative_to(plugins).parts)
+    ]
+    assert sources
+    for path in sources:
+        assert (config / "plugins" / path.relative_to(plugins)).read_bytes() == path.read_bytes()
+    assert rules.read_bytes() == (repo / "claude" / "CLAUDE.md").read_bytes()
+
+    result = run(env)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "Already up to date."
+
+    commit_change(repo, "CLAUDE.md", "# Changed\n")
+    result = run(env)
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.splitlines()
+    assert "updated   CLAUDE.md" in lines
+    assert "updated   ~/.gemini/config/plugins/agent-settings/rules/AGENTS.md" in lines
+    assert lines[-1] == "Installed: 2 updated."
+    assert preferences.read_bytes() == b"# Changed\n"
+    assert rules.read_bytes() == b"# Changed\n"
 
 
 def test_conflict_exit_code_and_replace_are_passed_through(tmp_path):
@@ -92,7 +133,7 @@ def test_old_install_is_updated_and_migrated(tmp_path):
 
     result = run(env)
     assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "Already up to date."
+    assert result.stdout.splitlines() == [SKIPPED, "Already up to date."]
 
     result = run(env, "remove")
     assert result.returncode == 0, result.stderr
