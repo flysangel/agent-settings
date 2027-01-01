@@ -1,0 +1,16 @@
+{
+  "agent-settings-push-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command|send_command_input",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uv run --quiet hooks/block_push.py",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

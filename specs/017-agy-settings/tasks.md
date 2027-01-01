@@ -83,8 +83,8 @@ US2 只新增 plugin 內的檔案與其測試，部署工具會自動帶上，�
 
 ### Implementation for User Story 2
 
-- [ ] T016 [P] [US2] 新增 `agy/plugins/agent-settings/hooks.json`，依 contracts/push-guard.md「hooks.json」的表格
-- [ ] T017 [P] [US2] 新增 `agy/plugins/agent-settings/hooks/block_push.py`（uv inline metadata、`dependencies = []`、只用標準函式庫），依 contracts/push-guard.md 的輸入、輸出與「判斷 push」及 research R4–R6；身分依 `data-model.md` 的 `呼叫者的身分.AGENT_SETTINGS_WORKER`、`呼叫者的身分.rootConversationId`、`呼叫者的身分.conversationId`
+- [X] T016 [P] [US2] 新增 `agy/plugins/agent-settings/hooks.json`，依 contracts/push-guard.md「hooks.json」的表格
+- [X] T017 [P] [US2] 新增 `agy/plugins/agent-settings/hooks/block_push.py`（uv inline metadata、`dependencies = []`、只用標準函式庫），依 contracts/push-guard.md 的輸入、輸出與「判斷 push」及 research R4–R6；身分依 `data-model.md` 的 `呼叫者的身分.AGENT_SETTINGS_WORKER`、`呼叫者的身分.rootConversationId`、`呼叫者的身分.conversationId`
 
 **Checkpoint**: User Story 2 的測試通過；不依賴 US1 的部署工具即可驗證。
 
