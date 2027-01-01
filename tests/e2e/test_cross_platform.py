@@ -6,14 +6,15 @@ Runs only in the CI jobs that set SDD_CROSS_PLATFORM (see .github/workflows/ci.y
   write a git bundle of its initial commit plus a sorted file list into
   SDD_CROSS_PLATFORM_OWN.
 - SDD_CROSS_PLATFORM=verify   clone the bundle the *other* platform wrote
-  (SDD_CROSS_PLATFORM_OTHER), run Spec Kit's scripts in it without any extra step,
-  and compare its file list with this platform's (SDD_CROSS_PLATFORM_OWN).
+  (SDD_CROSS_PLATFORM_OTHER), check that both Claude and agy find their skills,
+  run Spec Kit's scripts in it without any extra step, and compare its file list with this platform's (SDD_CROSS_PLATFORM_OWN).
 
 Needs the network, like tests/integration.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -56,6 +57,29 @@ def file_list(repo: Path, env: dict) -> str:
         meta, path = row.split("\t", 1)
         rows.append((path, meta.split(" ")[0]))
     return "".join(f"{mode} {path}\n" for path, mode in sorted(rows))
+
+
+def skill_names(repo: Path, agent_dir: str) -> set[str]:
+    """The speckit-* skills of one agent, each checked to be readable and to start with frontmatter."""
+    names = set()
+    for folder in (repo / agent_dir / "skills").glob("speckit-*"):
+        # splitlines, because a Windows clone may have CRLF line endings.
+        lines = (folder / "SKILL.md").read_text(encoding="utf-8").splitlines()
+        assert lines and lines[0] == "---", f"{agent_dir}: {folder.name} has no frontmatter"
+        assert "---" in lines[1:], f"{agent_dir}: {folder.name} has unclosed frontmatter"
+        frontmatter = lines[1 : lines.index("---", 1)]
+        assert any(line.startswith("name:") for line in frontmatter), f"{agent_dir}: {folder.name} has no name"
+        names.add(folder.name)
+    return names
+
+
+def check_both_agents(repo: Path) -> None:
+    """Claude and agy have the same speckit-* skills, and Spec Kit lists both as installed."""
+    claude, agy = skill_names(repo, ".claude"), skill_names(repo, ".agents")
+    assert claude, "no speckit skills for Claude"
+    assert claude == agy
+    state = json.loads((repo / ".specify" / "integration.json").read_text(encoding="utf-8"))
+    assert {"claude", "agy"} <= set(state["installed_integrations"])
 
 
 @pytest.fixture
@@ -108,6 +132,8 @@ def test_verify_bundle_from_the_other_platform(tmp_path, env):
         if sys.platform != "win32":
             assert os.access(script, os.X_OK), script.name
     assert git(clone, env, "status", "--porcelain") == ""
+    # What the other platform committed is usable by both agents as it is.
+    check_both_agents(clone)
 
     # No extra step between the clone and Spec Kit's own scripts.
     run_spec_kit_scripts(clone, env)

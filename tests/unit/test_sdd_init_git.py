@@ -13,7 +13,17 @@ from pathlib import Path
 
 import pytest
 
-from conftest import FAKE_VERSION, fake_official_files, find_bash, git_run, snapshot, write_fake_official_output, write_tree
+from conftest import (
+    AGY_MANIFEST,
+    FAKE_VERSION,
+    fake_official_files,
+    find_bash,
+    git_run,
+    make_claude_only,
+    snapshot,
+    write_fake_official_output,
+    write_tree,
+)
 
 RECORD = ".specify/sdd-init.json"
 
@@ -180,6 +190,9 @@ CREATED = sorted(OFFICIAL + [".specify/.gitattributes"])
 OTHER_FILES = "Git: other files are not committed. Review and commit them yourself before running /sdd-drive."
 CONSTITUTION = ".specify/memory/constitution.md"
 SKILL = ".claude/skills/speckit-plan/SKILL.md"
+AGY_SKILL = ".agents/skills/speckit-plan/SKILL.md"
+AGY_FILES = [p for p in CREATED if p.startswith(".agents/") or p == AGY_MANIFEST]
+AGY_MISSING = "Agy: this project has Spec Kit for Claude only. Run /sdd-update to add agy."
 
 
 class Init:
@@ -240,6 +253,7 @@ def test_an_empty_directory_gets_a_repository_and_one_commit(init, make_project)
     assert commits(root) == 1 and status(root) == ""
     files = committed(root)
     assert sorted(files) == sorted(CREATED + [RECORD])
+    assert {SKILL, AGY_SKILL, AGY_MANIFEST} <= set(files), "one commit holds both agents"
     assert {p for p, mode in files.items() if mode == "100755"} == set(OFFICIAL_SH)
     assert git_run(root, "log", "--format=%B").strip() == f"chore: add Spec Kit {FAKE_VERSION} with sdd-init"
     assert not [text for text in out if text.startswith(("staged", "excluded"))]
@@ -303,14 +317,18 @@ def test_files_changed_since_an_earlier_partial_run_are_excluded(init, sdd_init,
     root = make_project(git=False)
     real_copy = sdd_init.copy_new_file
 
+    class Killed(BaseException):
+        """Not caught by sdd-init, so nothing is undone: like a forced kill."""
+
     def failing_copy(source, target):
         if Path(target).name == "plan-template.md":
-            raise OSError("disk full")
+            raise Killed
         real_copy(source, target)
 
     with monkeypatch.context() as patch:
         patch.setattr(sdd_init, "copy_new_file", failing_copy)
-        assert init(root)[0] == 1
+        with pytest.raises(Killed):
+            init(root)
     assert not (root / ".git").exists(), "a failed import creates no repository"
     (root / SKILL).write_bytes(b"changed\n")
 
@@ -445,6 +463,7 @@ def run_commands(root: Path, err: str) -> None:
 def assert_import_kept(root: Path, out: list[str]) -> None:
     for rel, content in fake_official_files().items():
         assert (root / rel).read_bytes() == content.encode("utf-8"), rel
+    assert not [p for p in CREATED if not (root / p).is_file()], "exit code 5 undoes nothing"
     assert json.loads((root / RECORD).read_bytes())["status"] == "complete"
     assert f"Spec Kit {FAKE_VERSION} initialized: {len(CREATED)} created, 0 skipped." in out
     assert out[-2].startswith("Next: ")
@@ -579,6 +598,26 @@ def test_a_failure_before_the_commit_can_be_finished_by_hand(init, sdd_init, mak
     assert_initial_commit_is_complete(root)
 
 
+def test_a_claude_only_project_is_told_to_add_only_claudes_skills(init, sdd_init, make_project, monkeypatch):
+    root = make_project(git=False)
+    import_without_repository(init, sdd_init, monkeypatch, root)
+    make_claude_only(root)
+    with monkeypatch.context() as patch:
+        fail_git(sdd_init, patch, "add")
+        code, out, err = init(root)
+
+    assert code == 5 and commits(root) == 0
+    assert out[-1] == AGY_MISSING
+    assert commands(err) == [
+        "git add .specify .claude/skills/speckit-*",
+        "git add --chmod=+x .specify/scripts/bash/*.sh",
+        COMMIT_COMMAND,
+    ]
+    run_commands(root, err)
+    assert sorted(committed(root)) == sorted([p for p in CREATED if p not in AGY_FILES] + [RECORD])
+    assert status(root) == ""
+
+
 def test_an_ignored_record_fails_the_commit(init, make_project):
     root = make_project(git=False)
     write_tree(root, {".gitignore": "sdd-init.json\n"})
@@ -614,6 +653,7 @@ def test_a_failed_import_creates_no_repository(init, sdd_init, make_project, mon
 
     assert init(root)[0] == 1
     assert not (root / ".git").exists()
+    assert list(root.iterdir()) == [], "everything the run had written was undone"
 
 
 # ================================================ US2: an existing repository

@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import time
 import urllib.request
@@ -16,7 +17,18 @@ from pathlib import Path
 
 import pytest
 
-from conftest import GIT_IDENTITY, git_run, real_run_env, run_sdd_init, run_spec_kit_scripts, snapshot
+from conftest import (
+    AGY_MANIFEST,
+    CLAUDE_MANIFEST,
+    GIT_IDENTITY,
+    INTEGRATION_JSON,
+    git_run,
+    path_without_agy,
+    real_run_env,
+    run_sdd_init,
+    run_spec_kit_scripts,
+    snapshot,
+)
 
 pytestmark = pytest.mark.network
 
@@ -67,8 +79,15 @@ def git(root: Path, env: dict, *args: str) -> str:
     return done.stdout.decode("utf-8")
 
 
-def test_init_brings_in_the_latest_stable_release(project, env):
+def skill_names(root: Path, agent_dir: str) -> set[str]:
+    return {p.parent.name for p in (root / agent_dir / "skills").glob("speckit-*/SKILL.md")}
+
+
+def test_init_brings_in_the_latest_stable_release(project, env, tmp_path):
     expected = latest_stable_on_pypi()
+    # Neither the script nor the official tool may need agy on the machine.
+    env = {**env, "PATH": path_without_agy(tmp_path / "shims")}
+    assert shutil.which("agy", path=env["PATH"]) is None
 
     started = time.monotonic()
     done = run_sdd_init(project, env, "init")
@@ -92,8 +111,13 @@ def test_init_brings_in_the_latest_stable_release(project, env):
     scripts = sorted(p.name for p in (project / ".specify" / "scripts" / "bash").glob("*.sh"))
     assert scripts, "no .sh scripts were installed"
     assert not (project / ".specify" / "scripts" / "powershell").exists()
-    skills = sorted(p.parent.name for p in (project / ".claude" / "skills").glob("speckit-*/SKILL.md"))
-    assert {"speckit-constitution", "speckit-specify", "speckit-plan"} <= set(skills)
+    skills = skill_names(project, ".claude")
+    assert {"speckit-constitution", "speckit-specify", "speckit-plan"} <= skills
+    assert skill_names(project, ".agents") == skills
+    integrations = json.loads((project / INTEGRATION_JSON).read_bytes().decode("utf-8"))
+    assert sorted(integrations["installed_integrations"]) == ["agy", "claude"]
+    assert {CLAUDE_MANIFEST, AGY_MANIFEST} <= set(created)
+    assert {f".agents/skills/{name}/SKILL.md" for name in skills} <= set(created)
     options = json.loads((project / ".specify" / "init-options.json").read_bytes().decode("utf-8"))
     assert options["speckit_version"] == expected
     assert (project / ".specify" / ".gitattributes").read_bytes() == b"scripts/bash/*.sh text eol=lf\n"
@@ -227,5 +251,6 @@ def test_remove_right_after_init_restores_the_project(project, env):
     assert snap(project, with_mtime=True) == before
     assert status(project) == before_status
     assert git_run(project, "ls-files", "-s") == before_index
-    assert not (project / ".specify").exists() and not (project / ".claude").exists()
+    for folder in (".specify", ".claude", ".agents"):
+        assert not (project / folder).exists(), folder
 

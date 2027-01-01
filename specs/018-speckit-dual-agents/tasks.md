@@ -54,11 +54,11 @@ description: "Spec Kit 同時導入 Claude 與 agy 的任務清單"
 
 ### Tests for User Story 1
 
-- [ ] T010 [P] [US1] 在 `tests/unit/test_sdd_init.py` 加入測試：導入兩家與重複執行；沒有 agy 仍導入兩家；各種無法並存的情況結束碼 4 且專案沒有異動；兩路徑同一位置；既有的 agy skill 略過；只有 Claude 的紀錄可讀且輸出 `Agy:` 一行；各寫入步驟注入失敗後專案與 index 和執行前相同（把原本驗證留下 `applying` 的測試改為驗證還原，另以不被攔截的例外模擬強制結束後由下次執行完成）；還原失敗時列出路徑
-- [ ] T011 [P] [US1] 在 `tests/unit/test_sdd_init_git.py` 加入測試：初始 commit 包含兩家；commit 之前失敗時列出的 `git add` 指令依範圍不同；結束碼 5 不還原
-- [ ] T012 [P] [US1] 在 `tests/integration/test_sdd_init_real.py` 用真實官方工具驗證：兩家 skill 名稱集合相同且不為空、`integration.json` 列出兩家、`PATH` 上沒有 agy 時仍可導入、重複執行沒有異動
-- [ ] T013 [P] [US1] 在 `tests/e2e/test_cross_platform.py` 驗證在一個平台導入並提交後，另一個平台 clone 的兩家檔案都可用
-- [ ] T014 [P] [US1] 在 `tests/unit/test_sdd_init_skill.py` 加入 `SKILL.md` 與 README 的檢查（contracts/skill.md 的 `sdd-init` 與共通各列）
+- [X] T010 [P] [US1] 在 `tests/unit/test_sdd_init.py` 加入測試：導入兩家與重複執行；沒有 agy 仍導入兩家；各種無法並存的情況結束碼 4 且專案沒有異動；兩路徑同一位置；既有的 agy skill 略過；只有 Claude 的紀錄可讀且輸出 `Agy:` 一行；各寫入步驟注入失敗後專案與 index 和執行前相同（把原本驗證留下 `applying` 的測試改為驗證還原，另以不被攔截的例外模擬強制結束後由下次執行完成）；還原失敗時列出路徑
+- [X] T011 [P] [US1] 在 `tests/unit/test_sdd_init_git.py` 加入測試：初始 commit 包含兩家；commit 之前失敗時列出的 `git add` 指令依範圍不同；結束碼 5 不還原
+- [X] T012 [P] [US1] 在 `tests/integration/test_sdd_init_real.py` 用真實官方工具驗證：兩家 skill 名稱集合相同且不為空、`integration.json` 列出兩家、`PATH` 上沒有 agy 時仍可導入、重複執行沒有異動
+- [X] T013 [P] [US1] 在 `tests/e2e/test_cross_platform.py` 驗證在一個平台導入並提交後，另一個平台 clone 的兩家檔案都可用
+- [X] T014 [P] [US1] 在 `tests/unit/test_sdd_init_skill.py` 加入 `SKILL.md` 與 README 的檢查（contracts/skill.md 的 `sdd-init` 與共通各列）
 
 ### Implementation for User Story 1
 
