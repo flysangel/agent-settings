@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -948,6 +949,7 @@ class FakeGitHub:
         self.method = "MERGE"  # viewerDefaultMergeMethod: MERGE, SQUASH or REBASE
         self.offline = False  # every gh command fails
         self.merges = 0
+        self.conflicts: dict[int, tuple] = {}  # the commits of a pull request and of main that could not be merged
         self.refuse_updates = False  # a pull request cannot be changed
         self.updates = 0
 
@@ -974,11 +976,23 @@ class FakeGitHub:
             "__typename": "CheckRun", "name": name, "workflowName": "CI",
             "status": "COMPLETED" if conclusion else "IN_PROGRESS", "conclusion": conclusion or ""})
 
-    def merge(self, number: int, method: str) -> None:
-        """What GitHub does on a merge. The branch stays."""
+    def merge(self, number: int, method: str) -> bool:
+        """What GitHub does on a merge. The branch stays. With a conflict nothing is merged and the pull request says so."""
+        import subprocess
+
+        try:
+            self._merge(number, method)
+        except subprocess.CalledProcessError:
+            self.prs[number]["mergeable"] = "CONFLICTING"
+            self.conflicts[number] = (self.tip(self.prs[number]["headRefName"]), self.tip("main"))
+            self.merges -= 1
+            return False
+        return True
+
+    def _merge(self, number: int, method: str) -> None:
         pr = self.prs[number]
         self.merges += 1
-        work = self.scratch / f"merge{self.merges}"
+        work = Path(tempfile.mkdtemp(prefix="merge", dir=self.scratch)) / "work"
         git_run(self.scratch, "clone", "--quiet", "--branch", "main", str(self.origin), str(work))
         branch = f"origin/{pr['headRefName']}"
         if method == "merge":
@@ -999,6 +1013,9 @@ class FakeGitHub:
         for pr in self.prs.values():
             if pr["state"] == "OPEN":
                 pr["headRefOid"] = self.tip(pr["headRefName"]) or pr["headRefOid"]
+                if self.conflicts.get(pr["number"]) not in (None, (pr["headRefOid"], self.tip("main"))):
+                    del self.conflicts[pr["number"]]
+                    pr["mergeable"] = "MERGEABLE"  # one side has moved: until the next attempt to merge
         option = {args[i]: args[i + 1] for i in range(len(args) - 1) if args[i].startswith("-")}
         what = tuple(args[:2])
         if what == ("repo", "view"):
@@ -1031,8 +1048,7 @@ class FakeGitHub:
             method = next(a[2:] for a in args if a in ("--merge", "--squash", "--rebase"))
             if pr["state"] != "OPEN" or option["--match-head-commit"] != pr["headRefOid"]:
                 return 1, ""
-            self.merge(number, method)
-            return 0, ""
+            return (0, "") if self.merge(number, method) else (1, "")
         raise AssertionError(f"unexpected gh command: {args}")
 
 
@@ -1060,6 +1076,7 @@ class Bot:
         self.agents: dict[str, str] | None = {}
         self.calls: list[tuple[list[str], str]] = []
         self._interrupt = None
+        self.quick = False  # sdd_drive.py runs in this process instead of through uv
         self.records = tmp_path / "bot" / "records"
         self.source = tmp_path / "我的 專案"
         self.workspace = tmp_path / "我的 專案-bot"
@@ -1119,6 +1136,13 @@ class Bot:
             agents = [{"orcaSessionId": session, "state": state} for session, state in self.agents.items()]
             done = subprocess.CompletedProcess(
                 args, 0, json.dumps({"ok": True, "result": {"agents": agents}}).encode("utf-8"), b"")
+        elif args[0] == "uv" and self.quick:
+            import io
+
+            assert args[-1] == "status", args
+            out = io.BytesIO()
+            code = self.drive_module.main(["status"], root=Path(cwd), stdout=out, stderr=io.BytesIO())
+            done = subprocess.CompletedProcess(args, code, out.getvalue(), b"")
         else:
             done = self._run(args, cwd, **options)
         if hit:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -11,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import TEST_COMMAND, Interrupted, git_commit_all, git_run, snapshot, write_tree
+from conftest import REPO_ROOT, TEST_COMMAND, Interrupted, git_commit_all, git_run, snapshot, write_tree
 
 
 def remove_tree(root: Path) -> None:
@@ -2138,3 +2139,288 @@ def loaded(bot):
     work = bot.module.Work(bot.source)
     work.load()
     return work
+
+
+# ------------------------------------------------------------ every state and every new handover has a way on
+
+TEMPLATE = ".specify/templates/spec-template.md"
+AGAIN = "# Feature Specification: again\n"
+
+
+def merged_documents(bot) -> None:
+    docs_open(bot)
+    assert bot.github.merge(1, "squash")
+
+
+def docs_waiting(bot) -> None:
+    hand_over_documents(bot, {ALPHA: ONE, CONSTITUTION: "# Constitution\n\nNew.\n"})
+    bot.ok("docs")
+
+
+def docs_open(bot) -> None:
+    docs_waiting(bot)
+    bot.ok("deliver", "--docs")
+
+
+def merged_spec(bot) -> None:
+    bot.deliver_ready()
+    assert bot.github.merge(1, "squash")
+
+
+def all_done(bot) -> None:
+    bot.deliver_ready()
+    bot.ok("merge", "--spec", "001-alpha")
+
+
+def on_main(bot) -> None:
+    bot.ok("handover")
+
+
+DOCS_STATES = [docs_waiting, docs_open, merged_documents]
+WALK_STATES = [on_main, *DOCS_STATES, *STATES, merged_spec, all_done]
+
+
+def take_main(bot) -> None:
+    git_run(bot.source, "fetch", "--quiet", "origin")
+    git_run(bot.source, "merge", "--quiet", "--no-edit", "-X", "ours", "origin/main")
+
+
+def on_both_sides(edit):
+    """The maintainer takes over main, makes the change and pushes it."""
+    def both(bot) -> None:
+        take_main(bot)
+        edit(bot)
+        git_run(bot.source, "push", "--quiet", "origin", "HEAD:refs/heads/main")
+    both.__name__ = f"{edit.__name__}_and_push"
+    return both
+
+
+def writes(name: str, files: dict[str, str]):
+    def by_the_maintainer(bot) -> None:
+        bot.commit_source(files)
+    by_the_maintainer.__name__ = name
+    return by_the_maintainer
+
+
+def give_up_alone(bot) -> None:
+    git_run(bot.source, "rm", "-r", "--quiet", FOLDER)
+    git_commit_all(bot.source, "withdraw it")
+
+
+def rename_alone(bot) -> None:
+    git_run(bot.source, "mv", FOLDER, "specs/005-renamed")
+    git_commit_all(bot.source, "rename it")
+
+
+def against_main(bot) -> None:
+    bot.commit_source({ALPHA: AGAIN})
+    push_other(bot, {ALPHA: "# Feature Specification: theirs\n"})
+
+
+def stop_first(bot) -> None:
+    bot.ok("stop", "--reason", "pause")
+
+
+def nothing(bot) -> None:
+    pass
+
+
+only_code = writes("only_code", {"app.txt": "only code\n"})
+later_spec = writes("later_spec", {"specs/002-new/spec.md": "# Feature Specification: new\n"})
+earlier_spec = writes("earlier_spec", {"specs/000-early/spec.md": "# Feature Specification: early\n"})
+a_document = writes("a_document", {TEMPLATE: "# Another template\n"})
+constitution = writes("constitution", {CONSTITUTION: "# Constitution\n\nNewer.\n"})
+this_spec = writes("this_spec", {ALPHA: AGAIN})
+OTHER_CHANGES = [nothing, only_code, later_spec, earlier_spec, a_document, constitution, stop_first]
+SPEC_CHANGES = [this_spec, on_both_sides(this_spec), against_main, give_up_alone, on_both_sides(give_up_alone),
+                on_both_sides(rename_alone), finish_alone, on_both_sides(finish_alone)]
+# The choices of the maintainer matter only for a change of the spec that is under way.
+WALKS = [(state, edit, True) for state in WALK_STATES for edit in [*OTHER_CHANGES, *SPEC_CHANGES]]
+WALKS += [(state, edit, False) for state in STATES for edit in SPEC_CHANGES]
+
+
+class Walk:
+    """Does what status says, as the bot, until the final report or until only the maintainer can go on. An action that
+    is refused, or that changes nothing, is a dead end and fails. other_way: the maintainer chooses the new version, or
+    to give the spec up; otherwise they go on with what there is."""
+
+    def __init__(self, bot, other_way: bool):
+        self.bot, self.other_way, self.actions = bot, other_way, []
+
+    def everything(self) -> str:
+        bot = self.bot
+        refs = [bot.git("for-each-ref", "--format=%(HEAD) %(refname) %(objectname)", cwd=folder)
+                for folder in (bot.workspace, bot.origin)]
+        state = bot.workspace / ".specify" / "sdd-drive" / "state.json"
+        return repr([refs, bot.events(), bot.github.prs, state.read_bytes() if state.exists() else None])
+
+    def go(self) -> str:
+        """final-report, or the red line that stopped it."""
+        before = self.everything()
+        for _ in range(40):
+            status = self.bot.ok("status")
+            action = status["action"]
+            self.actions.append(action)
+            stopped = self.act(action.replace("-", "_"), status)
+            if stopped:
+                return stopped
+            after = self.everything()
+            assert after != before, f"nothing changed: {self.actions}"
+            before = after
+        raise AssertionError(f"no end: {self.actions}")
+
+    def ok(self, *args) -> dict:
+        result = self.bot.run(*args)
+        assert result.code == 0, (self.actions, args[:3], result.out)
+        return result.out
+
+    def act(self, action: str, status: dict) -> str | None:
+        handler = getattr(self, action, None)
+        assert handler is not None, (self.actions, status["sdd_drive"])
+        return handler(status)
+
+    def final_report(self, status: dict) -> str:
+        return "final-report"
+
+    def not_handed_over_spec(self, status: dict) -> str:
+        return "not-handed-over-spec"
+
+    def sync(self, status: dict) -> None:
+        self.ok("sync")
+
+    def docs(self, status: dict) -> str | None:
+        result = self.bot.run("docs")
+        if result.out.get("reason") == "docs-conflict":
+            return "docs-conflict"
+        assert result.code == 0, (self.actions, result.out)
+        if result.out["needed"]:
+            self.ok("deliver", "--docs")
+        else:
+            assert self.bot.ok("status")["action"] != "docs", self.actions
+        return None
+
+    def start(self, status: dict) -> None:
+        bot, following = self.bot, status["sdd_drive"]["next"]
+        spec, phase = following["spec"], following["phase"]
+        step = bot.start(spec, phase)
+        if phase in ("plan", "tasks"):
+            name = f"specs/{spec}/{phase}.md"
+            write_tree(bot.workspace, {name: bot.spec_files(spec, "tasks")[name] + f"\nMade in step {step}.\n"})
+        elif phase == "implement":
+            tasks = bot.workspace / "specs" / spec / "tasks.md"
+            if b"- [ ]" in tasks.read_bytes():
+                tasks.write_bytes(tasks.read_bytes().replace(b"- [ ]", b"- [x]"))
+                write_tree(bot.workspace, {f"src/{spec}-{step}.txt": "code\n"})
+        if bot.git("status", "--porcelain"):
+            git_commit_all(bot.workspace, phase)
+        result = bot.finish(step, *(["--convergence", "converged"] if phase == "check" else []))
+        assert result["outcome"] == "succeeded", (self.actions, result)
+
+    def test(self, status: dict) -> None:
+        assert self.bot.drive("test", "--spec", status["sdd_drive"]["next"]["spec"], "--agent", "claude")["passed"]
+
+    def deliver(self, status: dict) -> None:
+        self.ok("deliver", "--spec", self.bot.git("branch", "--show-current"))
+
+    def pr(self, status: dict) -> str | None:
+        bot, number, target = self.bot, status["pr"]["number"], status["pr"]["spec"] or "docs"
+        about = ["--docs"] if target == "docs" else ["--spec", target]
+        if status["pr"]["state"] == "OPEN":
+            pr = bot.github.prs[number]
+            if not pr["statusCheckRollup"]:
+                bot.github.check(number)
+            bot.judge_all(target)
+            failed = {name for name, result in bot.conditions(target).items() if result != "pass"}
+            if failed == {"content"}:
+                left = bot.run("docs").out
+                if left.get("reason") == "docs-conflict":
+                    return "docs-conflict"
+                assert left["needed"] is False, self.actions
+                pr["state"] = "CLOSED"  # the maintainer, because nothing is left to merge
+                return None
+            if failed:
+                assert failed == {"pull-request"} and pr["mergeable"] == "CONFLICTING", (self.actions, failed)
+                return "conflict"
+        result = bot.run("merge", *about)
+        assert result.code == 0 or bot.github.prs[number]["mergeable"] == "CONFLICTING", (self.actions, result.out)
+        return None
+
+    def spec_changed(self, status: dict) -> None:
+        bot = self.bot
+        spec = ([*status["unwanted"], bot.git("branch", "--show-current")])[0]
+        question = bot.answered("spec-change", spec)
+        about = ["--spec", spec, "--question", question]
+        if status["unwanted"] and self.other_way:
+            if status["pr"] and status["pr"]["state"] == "OPEN":
+                bot.refused("pr-open", "drop", *about)
+                bot.github.prs[status["pr"]["number"]]["state"] = "CLOSED"  # the maintainer
+            self.ok("drop", *about)
+        elif self.other_way and bot.run("redo", *about).code == 0:
+            pass
+        else:  # also when the maintainer deleted spec.md, because then there is nothing to do again
+            self.ok(*bot.confirm_args("spec-version", question, spec))
+
+
+# Where the maintainer has to act in their own project, and what they do there before they hand over again.
+def withdraw_everywhere(bot) -> None:
+    push_other(bot, {"moved.txt": "moved\n"})
+    other = bot.tmp / "other"
+    git_run(other, "rm", "-r", "--quiet", "--ignore-unmatch", FOLDER)
+    git_commit_all(other, "withdraw it")
+    git_run(other, "push", "--quiet", "origin", "HEAD:refs/heads/main")
+
+
+def give_it_up(bot) -> None:
+    """The pull request cannot be merged, and the maintainer changes their mind about going on."""
+    question = bot.answered("spec-change", text="放下")
+    bot.github.prs[bot.ok("status")["pr"]["number"]]["state"] = "CLOSED"
+    bot.ok("drop", "--spec", "001-alpha", "--question", question)
+
+
+def take_their_own_version(bot) -> None:
+    """Main gets the version that was implemented."""
+    take_main(bot)
+    git_run(bot.source, "push", "--quiet", "origin", "HEAD:refs/heads/main")
+
+
+RED_LINES = {  # (the change, the red line): what the maintainer does
+    ("give_up_alone", "docs-conflict"): withdraw_everywhere,
+    ("against_main", "docs-conflict"): take_main,
+    ("against_main", "conflict"): take_their_own_version,
+    ("finish_alone", "not-handed-over-spec"): push_source,
+    ("give_up_alone_and_push", "conflict"): give_it_up,
+    ("rename_alone_and_push", "conflict"): give_it_up,
+    ("finish_alone_and_push", "conflict"): give_it_up,
+}
+
+
+@pytest.mark.parametrize("state, edit, other_way", [
+    pytest.param(*walk, id=f"{walk[0].__name__}-{walk[1].__name__}-{'other' if walk[2] else 'same'}") for walk in WALKS])
+def test_every_state_and_change_has_a_way_to_the_end(bot, state, edit, other_way):
+    bot.quick = True
+    state(bot)
+    edit(bot)
+    bot.ok("handover")
+    walk = Walk(bot, other_way)
+    stopped = walk.go()
+    if stopped != "final-report":
+        assert (edit.__name__, stopped) in RED_LINES, walk.actions
+        RED_LINES[edit.__name__, stopped](bot)
+        bot.ok("handover")
+        assert walk.go() == "final-report", walk.actions
+    assert not [pr for pr in bot.github.prs.values() if pr["state"] == "OPEN"]
+    assert bot.git("branch", "--show-current") == "main" and bot.git("status", "--porcelain") == ""
+    bot.ok("report", "--final")
+    bot.ok("report", "--final", "--sent")
+
+
+def test_every_action_of_the_contract_is_reached_by_a_test():
+    contract = (REPO_ROOT / "specs" / "022-bot-supervision" / "contracts" / "cli.md").read_text(encoding="utf-8")
+    table = contract.split("## status 的 `action`", 1)[1].split("## PR", 1)[0]
+    actions = {name for line in table.splitlines() if line.startswith("| `") and not line.startswith("| `action`")
+               for name in re.findall(r"`([a-z-]+)`", line.split("|")[1])}
+    assert len(actions) > 15
+    tests = "".join((REPO_ROOT / "tests" / "unit" / name).read_text(encoding="utf-8")
+                    for name in ("test_supervise.py", "test_supervise_git.py"))
+    reached = set(re.findall(r'read_status\(bot, "([a-z-]+)"\)|\["action"\] == "([a-z-]+)"', tests))
+    assert actions <= {name for pair in reached for name in pair}
