@@ -1179,6 +1179,8 @@ def evaluate_gate(work: Work, delivery: dict, pull: dict | None, sdd: dict) -> d
             results[item] = judged(item)
         own = own_decisions(work.events, spec)
         results["decisions"] = ("fail", "events " + ", ".join(str(e["id"]) for e in own)) if own else ("pass", "")
+    waiting = [str(e["id"]) for e in pending_questions(work.events)]
+    results["questions"] = ("pending", "events " + ", ".join(waiting)) if waiting else ("pass", "")
     conditions = []
     for name, (result, detail) in results.items():
         if result != "pass" and name in CONFIRMABLE and tip and confirmation_of(work, spec, name, tip):
@@ -1497,9 +1499,13 @@ def decide(work: Work, sdd: dict, delivery: dict | None, pull: dict | None) -> t
     return nxt["action"] if nxt.get("action") in ("start", "test") else "blocked", None
 
 
-def latest_decision(events: list[dict], spec: str | None) -> dict | None:
-    """What the maintainer last answered about the checklists or the plan input of a spec."""
-    asked = {e["id"] for e in of_type(events, "question") if e["kind"] in ("checklist", "plan-input") and e["spec"] == spec}
+ASKED_ABOUT = {"checklists": "checklist", "plan-input": "plan-input"}  # the kind of question about an action
+
+
+def latest_decision(events: list[dict], action: str, spec: str | None) -> dict | None:
+    """What the maintainer last answered about what stops the work on a spec now."""
+    asked = {e["id"] for e in of_type(events, "question")
+             if action in ASKED_ABOUT and (e["kind"], e["spec"]) == (ASKED_ABOUT[action], spec)}
     return ([e for e in of_type(events, "answer") if e["question"] in asked] or [None])[-1]
 
 
@@ -1523,7 +1529,7 @@ def command_status(work: Work, options) -> dict:
         "workspace": str(clone),
         "sdd_drive": {key: sdd.get(key) for key in ("next", "open_step", "dirty", "reason", "error")},
         "worker": worker,
-        "answer": latest_decision(work.events, (sdd.get("next") or {}).get("spec")),
+        "answer": latest_decision(work.events, action, (sdd.get("next") or {}).get("spec")),
     }
 
 

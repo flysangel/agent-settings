@@ -328,8 +328,8 @@ def test_the_script_declares_no_dependencies_and_imports_only_the_standard_libra
 # ---------------------------------------------------- helpers of the commands
 
 SPEC_CONDITIONS = ["complete", "tests", "ci", "platforms", "pull-request", "protected", "secrets", "leftovers",
-                   "acceptance", "risk", "decisions"]
-DOCS_CONDITIONS = ["ci", "platforms", "pull-request", "secrets", "content"]
+                   "acceptance", "risk", "decisions", "questions"]
+DOCS_CONDITIONS = ["ci", "platforms", "pull-request", "secrets", "content", "questions"]
 CONFIRMABLE = {"protected", "secrets", "leftovers", "acceptance", "risk", "decisions"}
 
 
@@ -1366,3 +1366,48 @@ def test_a_step_of_a_new_clone_has_no_executor_of_the_old_one(bot, monkeypatch):
     first, second = bot.events("dispatch")
     assert second == event and first["started_at"] != second["started_at"]
     read_status(bot, "worker-running")
+
+
+def test_nothing_is_merged_while_a_question_waits(bot):
+    bot.deliver_ready()
+    assert gate(bot)["passed"] is True
+    for kind in ("decision", *RED_LINE_KINDS):
+        question = bot.ask(kind, background=f"{kind}？")
+        assert_not_merged(bot, {"questions": "pending"})
+        found = condition(bot, "questions")
+        assert str(question) in found["detail"] and found["confirmable"] is False
+        bot.ok("answer", "--question", question, "--text", "知道了")
+        assert gate(bot)["passed"] is True, kind
+    question = bot.ask("merge-confirmation", None, background="和任何 spec 無關？")
+    assert_not_merged(bot, {"questions": "pending"})
+    bot.ok("answer", "--question", question, "--text", "知道了")
+
+    question = bot.ask(background="要用哪一種格式？")
+    bot.time += 180
+    assert_not_merged(bot, {"questions": "pending"})
+    bot.ok("adopt", "--question", question, "--why", "沒有回覆")
+    bot.ok("merge", "--spec", "001-alpha")
+
+
+def test_a_question_does_not_stop_the_end_of_a_merge_that_happened(bot):
+    number = bot.deliver_ready()
+    bot.ask("spec-change")
+    bot.github.merge(number, "squash")
+    assert bot.ok("merge", "--spec", "001-alpha")["pr"] == number
+    assert bot.git("branch", "--format=%(refname:short)") == "main"
+
+
+@pytest.mark.parametrize("files, action, mine, other", [
+    ({"checklists/a.md": "# A\n\n- [ ] CHK001 Is it clear?\n"}, "checklists", "checklist", "plan-input"),
+    ({"plan-input.md": "# Plan input\n\n- [constraint] 只使用標準函式庫\n"}, "plan-input", "plan-input", "checklist"),
+], ids=["checklists", "plan-input"])
+def test_status_shows_only_the_answer_about_what_stopped_the_work(bot, files, action, mine, other):
+    bot.commit_source({f"specs/001-alpha/{name}": text for name, text in files.items()}, push=True)
+    bot.ok("handover")
+    bot.answered(other, text="可以")
+    assert read_status(bot, action)["answer"] is None
+    question = bot.answered(mine, text="照做")
+    answer = read_status(bot, action)["answer"]
+    assert (answer["question"], answer["text"]) == (question, "照做")
+    bot.answered(other, text="不行")
+    assert read_status(bot, action)["answer"] == answer

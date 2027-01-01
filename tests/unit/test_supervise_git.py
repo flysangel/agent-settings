@@ -430,7 +430,7 @@ def test_docs_pull_request_brings_the_documents_to_main(bot):
     (event,) = bot.events("delivery")
     assert fields(event, "branch", "spec", "pr", "head") == {"branch": branch, "spec": None, "pr": out["pr"],
                                                            "head": head}
-    assert set(bot.conditions("docs")) == {"ci", "platforms", "pull-request", "secrets", "content"}
+    assert set(bot.conditions("docs")) == {"ci", "platforms", "pull-request", "secrets", "content", "questions"}
 
     bot.github.check(out["pr"])
     bot.judge_all("docs")
