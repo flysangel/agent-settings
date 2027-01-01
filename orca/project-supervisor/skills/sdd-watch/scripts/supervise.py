@@ -45,6 +45,7 @@ LOCK_SECONDS = 1.0
 MAIN = "main"
 NO_PUSH = "no-push://only-the-supervisor-pushes"  # the push address of the clone; git has no such transport
 SOURCE_REF = "refs/agent-settings/source"  # the commit the maintainer handed over
+PUT_ASIDE = "refs/agent-settings/put-aside/"  # <branch>/<short commit>: work that was given up is kept here
 
 RED_LINES = ("maintainer-changes", "protected-or-diverged", "spec-change", "checklist", "plan-input",
              "usage-or-repeated-failure", "merge-confirmation")
@@ -220,6 +221,7 @@ EVENT_FIELDS = {
     "confirmation": ("spec", "condition", "question", "text", "head"),
     "wait": ("until", "reason"),
     "merge": ("pr", "spec", "head", "commit", "unapplied"),
+    "closed": ("pr", "branch", "spec", "head"),
     "report": ("kind",),
     "stop": ("reason",),
 }
@@ -342,11 +344,13 @@ def this_period(events: list[dict]) -> list[dict]:
 
 
 def open_delivery(events: list[dict]) -> dict | None:
-    """The delivery whose pull request is not merged yet."""
-    last = (of_type(events, "delivery") or [None])[-1]
-    if last is None or any(event["pr"] == last["pr"] for event in of_type(events, "merge")):
-        return None
-    return last
+    """The delivery whose pull request is not merged yet and was not given up."""
+    return still_open(events, (of_type(events, "delivery") or [None])[-1])
+
+
+def still_open(events: list[dict], delivery: dict | None) -> dict | None:
+    ended = {event["pr"] for event in of_type(events, "merge", "closed")}
+    return delivery if delivery is not None and delivery["pr"] not in ended else None
 
 
 def last_with(events: list[dict], event_type: str, /, **fields) -> dict | None:
@@ -519,6 +523,7 @@ def command_handover(project: Path, options) -> dict:
         work.load()
         created = make_workspace(work, url)
         clone = work.workspace
+        record_put_aside(work)
         # The maintainer's folder is only read. This ref is outside refs/remotes, where sdd-drive looks for pushes.
         git(clone, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", str(root), f"+HEAD:{SOURCE_REF}",
             timeout=NETWORK_SECONDS)
@@ -1004,7 +1009,8 @@ def leave_branch(work: Work, branch: str | None) -> None:
     was never delivered may be left; it is kept, and the documents get a new one."""
     if not git(work.workspace, "rev-list", f"origin/{MAIN}..HEAD"):
         return
-    if (branch or "").startswith(DOCS_BRANCH) and last_with(work.events, "delivery", branch=branch) is None:
+    if (branch or "").startswith(DOCS_BRANCH) \
+            and still_open(work.events, last_with(work.events, "delivery", branch=branch)) is None:
         return
     raise Failure("busy", "the clone is on a branch whose commits are not in main")
 
@@ -1026,6 +1032,19 @@ DOCS_BRANCH = "docs/sdd-"
 DOCS_TITLE = "docs: 併入 constitution 與 spec"
 
 
+def others_wanted(work: Work, delivery: dict | None, pull: dict | None) -> bool:
+    """Whether the maintainer closed the pull request of the documents and other ones, or none, are wanted now. The same
+    ones are not delivered again: the maintainer did not accept them."""
+    if delivery is None or delivery["spec"] is not None or pull is None or pull["state"] != "CLOSED":
+        return False
+    try:
+        return {path: list(entry) for path, entry in documents(work).items()} != delivery["files"]
+    except Failure as error:
+        if error.reason != "docs-conflict":
+            raise
+        return True  # the command docs tells about it
+
+
 def command_docs(work: Work, options) -> dict:
     work.handover
     clone = work.need_workspace()
@@ -1034,7 +1053,13 @@ def command_docs(work: Work, options) -> dict:
     if delivery is not None and delivery["spec"] is not None:
         raise Failure("pr-open", delivery["pr"])
     fetch(clone)
-    files, branch, current = documents(work), docs_branch(work), current_branch(clone)
+    files = documents(work)
+    pull = pull_request(clone, delivery["pr"]) if delivery else None
+    if pull is not None and pull["state"] == "CLOSED":
+        if not others_wanted(work, delivery, pull):
+            raise Failure("pr-closed", delivery["pr"])
+        put_aside(work, delivery["branch"], None, delivery["pr"])
+    branch, current = docs_branch(work), current_branch(clone)
     if not files:
         return {"needed": False, "branch": None, "files": []}
     if current not in (MAIN, branch):
@@ -1369,9 +1394,9 @@ def update_pull(clone: Path, pull: dict, title: str, body: str) -> None:
         raise Failure("command-failed", "gh could not update the pull request")
 
 
-def find_pull(clone: Path, branch: str, tip: str, known: dict | None) -> dict | None:
-    """The pull request to use for the branch. Refuses when it was closed without being merged."""
-    pulls = pulls_of(clone, branch)
+def find_pull(work: Work, branch: str, tip: str, known: dict | None) -> dict | None:
+    """The pull request to use for the branch. Refuses when it was closed without being merged, unless that is settled."""
+    pulls = open_ended_pulls(work, branch)
     for pull in pulls:
         if pull["state"] == "OPEN" or pull["state"] == "MERGED" and pull["headRefOid"] == tip:
             return pull
@@ -1409,7 +1434,7 @@ def command_deliver(work: Work, options) -> dict:
     work.check(title, body)
 
     remote = remote_tips(clone, branch).get(branch)
-    pull = find_pull(clone, branch, tip, known)
+    pull = find_pull(work, branch, tip, known)
     if pull is None or pull["state"] == "OPEN":
         if remote not in (None, tip, known and known["head"]) or known and remote is None:
             raise Failure("remote-changed", "the branch on origin is not as the supervisor left it")
@@ -1426,7 +1451,7 @@ def command_deliver(work: Work, options) -> dict:
     if created:
         call(["gh", "pr", "create", "--base", MAIN, "--head", branch, "--title", title, "--body-file", "-"], clone,
              stdin=body.encode("utf-8"))
-        pull = find_pull(clone, branch, tip, known)  # what counts is that it exists
+        pull = find_pull(work, branch, tip, known)  # what counts is that it exists
         if pull is None:
             raise Failure("command-failed", "gh could not create the pull request")
     elif pull["state"] == "OPEN":
@@ -1518,6 +1543,53 @@ def clean_up(clone: Path, branch: str, head: str) -> None:
         raise Failure("command-failed", "the branch on origin could not be deleted")
 
 
+# ------------------------------------------------------------------ work that is given up
+
+
+def open_ended_pulls(work: Work, branch: str) -> list[dict]:
+    """pulls_of without those whose end is recorded as closed."""
+    settled = {event["pr"] for event in of_type(work.events, "closed")}
+    return [pull for pull in pulls_of(work.workspace, branch) if pull["number"] not in settled]
+
+
+def kept_tips(work: Work) -> dict[str, tuple[str, str]]:
+    """{branch: (ref, commit)} of what was put aside without an event yet, because the command was interrupted."""
+    recorded = {(event["branch"], event["head"]) for event in of_type(work.events, "closed")}
+    found = {}
+    for line in git(work.workspace, "for-each-ref", "--format=%(objectname) %(refname)", PUT_ASIDE).splitlines():
+        commit, ref = line.split(" ", 1)
+        branch = ref.removeprefix(PUT_ASIDE).rsplit("/", 1)[0]
+        if (branch, commit) not in recorded and branch_tip(work.workspace, branch) is None:
+            found[branch] = (ref, commit)
+    return found
+
+
+def put_aside(work: Work, branch: str, spec: str | None, number: int | None) -> dict:
+    """Give up a branch without losing its commits: they stay under a ref of their own. Can be repeated after an
+    interruption. Only a branch on origin that is as it was delivered is deleted. number: its closed pull request."""
+    clone, delivered = work.workspace, still_open(work.events, last_with(work.events, "delivery", branch=branch))
+    tip = branch_tip(clone, branch)
+    clean_up(clone, branch, delivered and delivered["head"])
+    to_main(clone)
+    if tip is not None:
+        # Both at once, so that the ref without the branch means: only the event is missing.
+        git(clone, "update-ref", "--stdin", stdin=(f"update {PUT_ASIDE}{branch}/{tip[:8]} {tip}\n"
+                                                   f"delete refs/heads/{branch} {tip}\n").encode("utf-8"))
+    kept = kept_tips(work).get(branch)
+    if kept is None:
+        raise Failure("not-ready", "there is no such branch in the clone")
+    work.add("closed", pr=number, branch=branch, spec=spec, head=kept[1])
+    return {"branch": branch, "head": kept[1], "kept": kept[0]}
+
+
+def record_put_aside(work: Work) -> None:
+    """Write the event that an interrupted put_aside did not write, before a new handover changes what is wanted."""
+    for branch, (_, commit) in kept_tips(work).items():
+        delivery = open_delivery(work.events)
+        work.add("closed", pr=delivery["pr"] if delivery and delivery["branch"] == branch else None, branch=branch,
+                 spec=None if branch.startswith(DOCS_BRANCH) else branch, head=commit)
+
+
 # ------------------------------------------------------------------ status
 
 
@@ -1579,6 +1651,8 @@ def decide(work: Work, sdd: dict, delivery: dict | None, pull: dict | None,
         return "waiting", None
     if to_decide(work, changed) and not (pull is not None and pull["state"] == "MERGED"):
         return "spec-changed", None
+    if others_wanted(work, delivery, pull):
+        return "docs", None
     dirty = [] if sdd.get("leftovers") else changed_files(clone)
     if delivery is not None and is_settled(work, delivery, pull, nxt, dirty):
         return "pr", None
@@ -1716,15 +1790,19 @@ def progress_line(spec: str, rows: dict[str, dict], merged: set[str]) -> str:
     return f"`{spec}`：{STATE_NAMES.get(row['state'], row['state'])}{tasks}"
 
 
-def pull_line(clone: Path, delivery: dict, is_open: bool) -> str:
+PULL_ENDINGS = {None: "等待合併", "merge": "已合併", "closed": "已關閉"}
+
+
+def pull_line(clone: Path, delivery: dict, ending: str | None) -> str:
+    """ending: merge or closed, None while the pull request is open."""
     try:
         pull = pull_request(clone, delivery["pr"])
     except Failure:
         pull = None
-    line = f"#{delivery['pr']} `{delivery['spec'] or '文件'}`：{'等待合併' if is_open else '已合併'}"
+    line = f"#{delivery['pr']} `{delivery['spec'] or '文件'}`：{PULL_ENDINGS[ending]}"
     if pull is None:
         return f"{line}（GitHub 沒有回應）"
-    if is_open:
+    if ending is None:
         line += "；CI " + ("、".join(f"{name} {state}" for name, state in check_results(pull)) or "還沒有檢查")
     return f"{line} {pull['url']}"
 
@@ -1741,12 +1819,12 @@ def report_text(work: Work, kind: str, sdd: dict) -> str:
     questions = {e["id"]: e for e in of_type(work.events, "question")}
     specs = {*work.handover["specs"], *(e["spec"] for e in of_type(events, "merge") if e["spec"] in rows)}
     deliveries = {e["pr"]: e for e in of_type(events, "delivery")}
-    current, merged = open_delivery(work.events), merged_specs(work, rows)
+    endings, merged = {e["pr"]: e["type"] for e in of_type(events, "merge", "closed")}, merged_specs(work, rows)
     parts = [
         f"# {work.source.name}：{'結案回報' if kind == 'final' else '總回報'}\n",
         bullets("Spec 進度", [progress_line(spec, rows, merged) for spec in in_number_order(specs)]
                 + ([f"sdd-drive 無法判定：{sdd['reason']}"] if "error" in sdd else [])),
-        bullets("PR 與 CI", [pull_line(work.workspace, e, current is not None and current["pr"] == number)
+        bullets("PR 與 CI", [pull_line(work.workspace, e, endings.get(number))
                             for number, e in deliveries.items()]),
         bullets("介入", [f"`{e['spec']}` {describe_intervention(e)}" for e in of_type(events, "intervention")]),
         bullets("逾時後採用的推薦答案", [describe_adoption(e, questions) for e in of_type(events, "adoption")]),

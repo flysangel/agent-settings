@@ -1012,6 +1012,8 @@ class FakeGitHub:
             pr = self.prs.get(int(args[2]))
             return (0, json.dumps(pr, ensure_ascii=False)) if pr else (1, "")
         if what == ("pr", "create"):
+            if any(pr["state"] == "OPEN" and pr["headRefName"] == option["--head"] for pr in self.prs.values()):
+                return 1, ""
             assert self.tip(option["--head"]), "the branch was not pushed"
             assert (option["--body-file"], stdin is None) == ("-", False)
             pr = self.open_pr(option["--head"], option["--base"], option["--title"], stdin.decode("utf-8"))

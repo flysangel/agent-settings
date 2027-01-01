@@ -1205,6 +1205,19 @@ def test_the_reports_hold_everything_the_maintainer_needs(make_bot):
     assert "001-alpha" in bot.ok("report", "--hourly")["text"]
 
 
+def test_the_reports_tell_a_closed_pull_request_from_a_merged_one(bot):
+    bot.ok("handover")
+    for number, (kind, more) in enumerate([("merge", {"commit": "0" * 40, "unapplied": []}), ("closed", {"branch": "b"}),
+                                           (None, {})], start=1):
+        bot.github.prs[number] = {"number": number, "state": "CLOSED", "url": f"https://github.example/{number}", "statusCheckRollup": []}
+        add_event(bot, "delivery", branch="b", spec=None, pr=number, head="0" * 40, files={})
+        if kind:
+            add_event(bot, kind, pr=number, spec=None, head="0" * 40, **more)
+    for command in (("report", "--hourly"),):
+    text = bot.ok("report", "--hourly")["text"]
+    assert "#1 `文件`：已合併 " in text and "#2 `文件`：已關閉 " in text and "#3 `文件`：等待合併；" in text
+
+
 def test_the_final_report_ends_the_tracking(bot):
     bot.deliver_ready()
     intervene(bot)

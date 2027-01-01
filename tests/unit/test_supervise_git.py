@@ -751,6 +751,100 @@ def test_a_branch_of_a_spec_with_commits_is_not_left(bot):
     assert bot.git("symbolic-ref", "--short", "HEAD") == "001-alpha"
 
 
+ONE, TWO = "# Feature Specification: one\n", "# Feature Specification: two\n"
+
+
+def put_aside_refs(bot) -> dict[str, str]:
+    """{ref: commit} of the work that was given up."""
+    lines = bot.git("for-each-ref", "--format=%(refname) %(objectname)", "refs/agent-settings/put-aside/").splitlines()
+    return dict(line.split(" ") for line in lines)
+
+
+def rejected_documents(bot) -> tuple[str, str]:
+    """A pull request of the documents that the maintainer closed; its branch and commit."""
+    hand_over_documents(bot, {ALPHA: ONE})
+    deliver_docs(bot)
+    bot.github.prs[1]["state"] = "CLOSED"
+    return bot.git("branch", "--show-current"), bot.git("rev-parse", "HEAD")
+
+
+def test_documents_that_were_all_withdrawn_hold_up_nothing_after_their_pull_request_was_closed(bot):
+    original = (bot.source / ALPHA).read_bytes()
+    hand_over_documents(bot, {ALPHA: ONE})
+    deliver_docs(bot)
+    branch, head = bot.git("branch", "--show-current"), bot.git("rev-parse", "HEAD")
+    hand_over_documents(bot, {ALPHA: original})
+    assert bot.ok("status")["action"] == "pr" and bot.conditions("docs")["content"] == "fail"
+    assert bot.ok("docs")["needed"] is False and bot.github.prs[1]["state"] == "OPEN"  # the bot does not close it
+
+    bot.github.prs[1]["state"] = "CLOSED"
+    assert bot.ok("status")["action"] == "docs"
+    assert bot.ok("docs") == {"needed": False, "branch": None, "files": []}
+    (event,) = bot.events("closed")
+    assert fields(event, "pr", "branch", "spec", "head") == {"pr": 1, "branch": branch, "spec": None, "head": head}
+    assert put_aside_refs(bot) == {f"refs/agent-settings/put-aside/{branch}/{head[:8]}": head}
+    assert bot.github.tip(branch) is None and local_branch(bot, branch) == ""
+    assert bot.ok("status")["action"] == "start"
+    bot.deliver_ready()
+    bot.ok("merge", "--spec", "001-alpha")
+    assert bot.ok("status")["action"] == "final-report"
+    text = bot.ok("report", "--final")["text"]
+    assert "#1 `文件`：已關閉" in text and "#2 `001-alpha`：已合併" in text
+
+
+def test_other_documents_get_a_new_pull_request_after_the_first_was_closed(bot):
+    rejected_documents(bot)
+    for _ in range(2):  # the same again is what the maintainer did not want
+        assert bot.ok("status")["action"] == "pr"
+        bot.refused("pr-closed", "docs")
+        bot.refused("pr-closed", "deliver", "--docs")
+        hand_over_documents(bot, {"app.txt": "only code\n"})
+    assert not bot.events("closed")
+
+    commit = hand_over_documents(bot, {ALPHA: TWO})
+    bring_in(bot, commit, [ALPHA])
+    assert [pr["state"] for pr in bot.github.prs.values()] == ["CLOSED", "MERGED"]
+
+
+def test_a_closed_pull_request_does_not_count_for_a_new_branch_of_the_same_name(bot):
+    """Main took one of the two documents, so that the same commit needs another pull request."""
+    hand_over_documents(bot, {ALPHA: ONE, CONSTITUTION: "# Constitution\n\nNew.\n"})
+    branch = bot.ok("docs")["branch"]
+    bot.ok("deliver", "--docs")
+    bot.github.prs[1]["state"] = "CLOSED"
+    push_other(bot, {ALPHA: ONE})
+    out = bot.ok("docs")
+    assert (out["branch"], out["files"]) == (branch, [CONSTITUTION])
+    assert bot.ok("deliver", "--docs")["pr"] == 2
+
+
+def test_a_branch_with_commits_of_somebody_else_is_kept_when_documents_are_given_up(bot):
+    branch, head = rejected_documents(bot)
+    moved = push_other(bot, {"theirs.txt": "theirs\n"}, branch=branch)
+    hand_over_documents(bot, {ALPHA: TWO})
+    bot.refused("remote-changed", "docs")
+    assert bot.github.tip(branch) == moved and local_branch(bot, branch) == head and not bot.events("closed")
+
+
+# As for the merge: no word of an interruption in the names, because the temporary folder is named after them.
+@pytest.mark.parametrize("words", [("--force-with-lease",), ("git", "switch", "main"), ("--stdin",)], ids=["a", "b", "c"])
+@pytest.mark.parametrize("after", [False, True])
+@pytest.mark.parametrize("again", [False, True], ids=["repeated", "handed-over"])
+def test_interrupted_giving_up_of_documents_is_taken_up_again(bot, words, after, again):
+    branch, head = rejected_documents(bot)
+    commit = hand_over_documents(bot, {ALPHA: TWO})
+    bot._interrupt = (lambda args: args[:1] == ["git"] and all(word in " ".join(args) for word in words)
+                      and "update-index" not in args, after)
+    with pytest.raises(Interrupted):
+        bot.run("docs")
+    if again:
+        commit = hand_over_documents(bot, {ALPHA: "# Feature Specification: three\n"})
+    bring_in(bot, commit, [ALPHA])
+    (event,) = bot.events("closed")
+    assert fields(event, "pr", "branch", "spec", "head") == {"pr": 1, "branch": branch, "spec": None, "head": head}
+    assert list(put_aside_refs(bot).values()) == [head]
+
+
 LINES = [f"line {number}\n" for number in range(1, 21)]
 
 
