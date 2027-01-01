@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""Update the Spec Kit that sdd-init brought into the current project.
+"""Update the Spec Kit that sdd-init brought into the current project, for Claude and agy.
 
 Usage:
     uv run sdd_update.py      update to the latest stable Spec Kit
@@ -12,6 +12,10 @@ directory outside the project. Files nobody changed are replaced, created or
 removed; files somebody changed are left alone, and the new version is written
 next to them as a comparison copy under .specify/sdd-update/<path>.new.
 .specify/memory/ (the constitution) and specs/ are never touched.
+
+A project that only has Spec Kit for Claude gets agy's files as well, even when it
+already is at the latest release. When writing into the project fails, everything the
+run had written is undone.
 
 The record, the hashes, the version lookup, the official tool and the required
 tools all come from sdd-init's script, which is loaded from the sdd-init skill
@@ -54,6 +58,10 @@ BAD_RECORD = "Spec Kit was not updated: .specify/sdd-init.json cannot be used. N
 INTERRUPTED = (
     "Spec Kit was not updated: the setup by /sdd-init was interrupted. "
     "Run /sdd-init to finish it, then run /sdd-update again."
+)
+AGY_NOT_ADDED = (
+    "Agy: not added, because that would need a release as new as the project's. "
+    "Run /sdd-update again when there is one."
 )
 GIT_TAIL = "Review the update with git status, then commit it."
 GIT_NOT_A_REPO = (
@@ -123,13 +131,21 @@ def compare_versions(a: str, b: str) -> int:
     return (x > y) - (x < y)
 
 
-def decide(recorded: str, options: str | None, latest: str, status: str) -> str:
-    """newer, latest, interrupted or update, checked in that order (data-model.md, Versions)."""
+def decide(
+    recorded: str, options: str | None, latest: str, status: str, claude_only: bool = False, agy_started: bool = False
+) -> str:
+    """newer, latest, add-agy, interrupted or update, checked in that order (spec 018, data-model.md).
+
+    agy_started: the record already lists files under .agents/. Setting up Claude alone never
+    does that, so an unfinished record with such files is an interrupted add-agy.
+    """
     if compare_versions(recorded, latest) > 0 or (options is not None and compare_versions(options, latest) > 0):
         return "newer"
-    if compare_versions(recorded, latest) == 0:
-        return "latest" if status == "complete" else "interrupted"
-    return "update"
+    if compare_versions(recorded, latest) < 0:
+        return "update"
+    if claude_only and (status == "complete" or agy_started):
+        return "add-agy"
+    return "latest" if status == "complete" else "interrupted"
 
 
 def newer_of(recorded: str, options: str | None) -> str:
@@ -281,12 +297,16 @@ def cmd_update(S, resolve_version, run_official) -> int:
             return EXIT_UNAVAILABLE
 
         options = read_options_version(root)
-        decision = decide(record.speckit_version, options, latest, record.status)
+        claude_only = record.agents == S.CLAUDE_ONLY
+        agy_started = any(e.path.startswith(".agents/") for e in record.entries)
+        decision = decide(record.speckit_version, options, latest, record.status, claude_only, agy_started)
         if decision == "newer":
             print(
                 f"Spec Kit {newer_of(record.speckit_version, options)} is newer than the latest stable release "
                 f"{latest}. Nothing changed."
             )
+            if claude_only:
+                print(AGY_NOT_ADDED)
             return EXIT_OK
         if decision == "latest":
             return report_pending(S, root, record)
@@ -469,10 +489,18 @@ def apply_update(S, root: Path, record, version: str, plan: Plan, new_scripts: l
             "warning",
             f"{path} has no eol=lf rule in git; it will not run after a checkout that converts line endings",
         ))  # fmt: skip
+    adds_agy = record.agents == S.CLAUDE_ONLY
+    same_version = compare_versions(record.speckit_version, version) == 0
+    if adds_agy and same_version:
+        what = f"Spec Kit {version} now supports both Claude and agy"
+    else:
+        what = f"Spec Kit updated from {record.speckit_version} to {version}"
     print(
-        f"Spec Kit updated from {record.speckit_version} to {version}: {len(plan.update)} updated, "
+        f"{what}: {len(plan.update)} updated, "
         f"{len(plan.create)} created, {len(plan.remove)} removed, {len(plan.keep)} kept."
     )
+    if adds_agy and not same_version:
+        print(f"Agy: added, so both Claude and agy now use Spec Kit {version}.")
     if not in_git:
         print(GIT_NOT_A_REPO)
     elif staged:

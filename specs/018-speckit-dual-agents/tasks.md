@@ -85,7 +85,7 @@ description: "Spec Kit 同時導入 Claude 與 agy 的任務清單"
 
 ### Implementation for User Story 2
 
-- [ ] T022 [US2] 在 `claude/skills/sdd-update/scripts/sdd_update.py` 依 data-model.md「更新的判定」改寫 `decide` 與 `cmd_update`（含 research.md R6 被中斷的補上作業），並加入 contracts/cli.md「sdd_update.py」的摘要行與 `Agy:` 行
+- [X] T022 [US2] 在 `claude/skills/sdd-update/scripts/sdd_update.py` 依 data-model.md「更新的判定」改寫 `decide` 與 `cmd_update`（含 research.md R6 被中斷的補上作業），並加入 contracts/cli.md「sdd_update.py」的摘要行與 `Agy:` 行
 - [ ] T023 [US2] 在 `claude/skills/sdd-update/scripts/sdd_update.py` 於 `make_plan`／`apply_update` 接上 `sdd_init.py` 的同位置檢查與還原（含比對副本、舊副本、刪除的檔案與目錄、index），輸出「寫入失敗」訊息
 - [ ] T024 [P] [US2] 依 contracts/skill.md 更新 `claude/skills/sdd-update/SKILL.md`（英文）
 - [ ] T025 [P] [US2] 依 contracts/skill.md 更新 `claude/skills/sdd-update/README.md`（繁體中文）
