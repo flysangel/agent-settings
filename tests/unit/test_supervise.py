@@ -838,7 +838,8 @@ def test_asking_again_while_pending_returns_the_same_question(bot):
     assert bot.ok(*ask_args())["event"] == first["event"]
     assert record_bytes(bot) == written
 
-    others = [ask_args(background="另一個問題？"), ask_args(kind="spec-change"), ask_args(spec=None)]
+    others = [ask_args(background="另一個問題？"), ask_args(kind="spec-change"),
+              ask_args(kind="spec-change", spec=None)]
     ids = [bot.ok(*args)["event"]["id"] for args in others]
     assert len({first["event"]["id"], *ids}) == 4
 
@@ -1020,12 +1021,12 @@ def merge_documents(bot) -> None:
     bot.ok("merge", "--docs")
 
 
-def test_a_decision_about_no_spec_counts_until_a_spec_is_merged(make_bot):
-    """The merge of the documents does not settle it: the spec it is about is still to come."""
+def test_a_decision_counts_for_its_spec_from_before_the_documents_were_merged(make_bot):
+    """The merge of the documents does not settle it, and it does not belong to another spec."""
     bot = make_bot({"001-alpha": "tasks", "002-beta": "tasks"})
     bot.commit_source({"specs/001-alpha/spec.md": "# 改過的規格\n"})
     bot.ok("handover")
-    adopt(bot, "要不要支援空白？", spec=None, scope="requirement")
+    adopt(bot, "要不要支援空白？", scope="requirement")
     merge_documents(bot)
     bot.ok("sync")
     bot.deliver_ready()
@@ -1034,15 +1035,26 @@ def test_a_decision_about_no_spec_counts_until_a_spec_is_merged(make_bot):
     bot.ok("confirm", "--spec", "001-alpha", "--condition", "decisions", "--text", "同意")
     bot.ok("merge", "--spec", "001-alpha")
 
-    bot.deliver_ready("002-beta")
+    number = bot.deliver_ready("002-beta")
     assert bot.conditions("002-beta")["decisions"] == "pass"
+    assert "要不要支援空白？" in bot.github.prs[number - 1]["body"]
+    assert "要不要支援空白？" not in bot.github.prs[number]["body"]
+    assert bot.ok("report", "--hourly")["text"].count("要不要支援空白？") == 1
+
+
+def test_every_decision_names_a_spec_that_was_handed_over(bot):
+    bot.ok("handover")
+    before = record_bytes(bot)
+    for spec in (None, "009-none"):
+        bot.refused("usage", *ask_args(spec=spec))
+    assert record_bytes(bot) == before
+    bot.ok(*ask_args("merge-confirmation", spec=None))  # the maintainer can be asked about the whole project
 
 
 @pytest.mark.parametrize("decide", [
     lambda bot: adopt(bot, "要不要支援換行？", scope="requirement"),
-    lambda bot: adopt(bot, "要不要支援換行？", spec=None, scope="requirement"),
     lambda bot: intervene(bot, scope="requirement"),
-], ids=["adoption", "adoption-without-spec", "intervention"])
+], ids=["adoption", "intervention"])
 def test_a_confirmation_of_the_decisions_covers_only_earlier_ones(bot, decide):
     confirm = ["confirm", "--spec", "001-alpha", "--condition", "decisions", "--text", "同意"]
     bot.deliver_ready()
@@ -1065,11 +1077,11 @@ def test_a_confirmation_of_the_decisions_covers_only_earlier_ones(bot, decide):
     bot.ok("merge", "--spec", "001-alpha")
 
 
-def test_the_pull_request_lists_the_adoptions_about_no_spec(make_bot):
+def test_the_pull_request_lists_the_adoptions_about_its_spec(make_bot):
     bot = make_bot({"001-alpha": "tasks", "002-beta": "tasks"})
     bot.ok("handover")
-    adopt(bot, "要不要支援空白？", spec=None, scope="requirement")
-    adopt(bot, "要先做哪一項？", spec=None)
+    adopt(bot, "要不要支援空白？", scope="requirement")
+    adopt(bot, "要先做哪一項？")
     adopt(bot, "另一份的格式？", spec="002-beta")
     first = bot.deliver_ready()
     body = bot.github.prs[first]["body"]
@@ -1144,7 +1156,7 @@ def test_the_reports_include_what_happened_before_a_stop(bot):
     url = bot.github.prs[number]["url"]
     intervene(bot)
     adopt(bot, "要用哪一種格式？")
-    adopt(bot, "要先做哪一項？", spec=None)
+    adopt(bot, "要先做哪一項？")
     assert bot.ok("stop", "--reason", "暫停")["open_pr"] == number
     bot.ok("handover")
 
@@ -1176,7 +1188,7 @@ def test_the_reports_include_the_open_pull_request_of_the_documents_from_before_
 def test_the_reports_include_a_decision_from_before_the_documents_were_merged_and_a_stop(bot):
     bot.commit_source({"specs/001-alpha/spec.md": "# 改過的規格\n"})
     bot.ok("handover")
-    adopt(bot, "要先做哪一項？", spec=None)
+    adopt(bot, "要先做哪一項？")
     merge_documents(bot)
     bot.ok("stop", "--reason", "暫停")
     bot.ok("handover")
@@ -1188,7 +1200,7 @@ def test_the_reports_leave_out_specs_that_were_settled_before_a_stop(make_bot):
     number = bot.deliver_ready()
     intervene(bot)
     adopt(bot, "要用哪一種格式？")
-    adopt(bot, "要先做哪一項？", spec=None)
+    adopt(bot, "要先做哪一項？")
     bot.ok("merge", "--spec", "001-alpha")
     intervene(bot, "plan", spec="002-beta")
     bot.ok("stop", "--reason", "暫停")

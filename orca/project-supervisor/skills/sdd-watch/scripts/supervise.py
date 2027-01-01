@@ -49,6 +49,7 @@ SOURCE_REF = "refs/agent-settings/source"  # the commit the maintainer handed ov
 RED_LINES = ("maintainer-changes", "protected-or-diverged", "spec-change", "checklist", "plan-input",
              "usage-or-repeated-failure", "merge-confirmation")
 KINDS = ("decision", *RED_LINES)
+ABOUT_A_SPEC = ("decision",)  # questions that always belong to one spec
 SCOPES = ("technical", "requirement")
 STAGES = ("plan", "tasks", "implement", "test", "check", "ci", "merge")
 
@@ -584,6 +585,8 @@ def question_text(event: dict) -> str:
 
 
 def command_ask(work: Work, options) -> dict:
+    if options.kind in ABOUT_A_SPEC and options.spec not in work.handover["specs"]:
+        raise Failure("usage", "this kind of question needs --spec with a spec that was handed over")
     work.handover
     work.check(options.background, *options.option)
     about = {"kind": options.kind, "spec": options.spec, "background": options.background}
@@ -1084,20 +1087,12 @@ def content_condition(work: Work, base: str, tip: str) -> tuple[str, str]:
     return ("fail", ", ".join(map(drive().clean_path, sorted(wrong)))) if wrong else ("pass", "")
 
 
-def last_spec_merge(events: list[dict]) -> int:
-    """The ID of the latest merge of a spec, or 0. What was decided about no spec after it belongs to the spec in work;
-    the merge of the documents settles nothing, because their specs are still to come."""
-    return max((e["id"] for e in of_type(events, "merge") if e["spec"] is not None), default=0)
-
-
 def decisions_about(events: list[dict], spec: str) -> list[tuple[dict, dict]]:
-    """(event, what holds its spec and scope) of the adoptions and interventions of the spec in work."""
+    """(event, what holds its spec and scope) of the adoptions and interventions of a spec."""
     questions = {e["id"]: e for e in of_type(events, "question")}
-    since = last_spec_merge(events)
     found = [(e, questions[e["question"]] if e["type"] == "adoption" else e)
              for e in of_type(events, "adoption", "intervention")]
-    return [(e, about) for e, about in found
-            if about["spec"] == spec or about["spec"] is None and e["id"] > since]
+    return [(e, about) for e, about in found if about["spec"] == spec]
 
 
 def own_decisions(events: list[dict], spec: str) -> list[dict]:
@@ -1581,15 +1576,14 @@ def reported_events(work: Work) -> list[dict]:
     the pull request that was open then. Without the earlier ones an interrupted supervision would leave them out."""
     current = this_period(work.events)
     before = work.events[:len(work.events) - len(current)]
-    left, since = open_delivery(before), last_spec_merge(before)
+    left = open_delivery(before)
     questions = {e["id"]: e for e in of_type(before, "question")}
     specs = {*work.handover["specs"], *([left["spec"]] if left and left["spec"] else [])}
 
     def belongs(event: dict) -> bool:
         if event["type"] == "delivery":
             return event["spec"] in specs or left is not None and event["pr"] == left["pr"]
-        spec = (questions[event["question"]] if event["type"] == "adoption" else event)["spec"]
-        return spec in specs or spec is None and event["id"] > since  # as in decisions_about
+        return (questions[event["question"]] if event["type"] == "adoption" else event)["spec"] in specs
 
     return [e for e in of_type(before, "delivery", "intervention", "adoption") if belongs(e)] + current
 
