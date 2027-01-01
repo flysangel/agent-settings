@@ -1180,3 +1180,125 @@ def test_the_description_is_right_after_a_merge_by_hand_and_an_interruption(bot,
     bot.ok("merge", "--spec", "001-alpha")
     assert_described(bot, number)
     assert_cleaned_up(bot, "001-alpha")
+
+
+# ------------------------------------------------------------ the maintainer changes a spec that is under way
+
+CHECKLIST, PLAN_INPUT = "specs/001-alpha/checklists/a.md", "specs/001-alpha/plan-input.md"
+
+
+def under_way(bot, delivered: bool) -> None:
+    """The spec 001-alpha has a checklist and a branch, and a pull request that may be merged when delivered."""
+    bot.commit_source({CHECKLIST: "# A\n\n- [x] CHK001 Clear\n"}, push=True)
+    if delivered:
+        bot.deliver_ready()
+    else:
+        bot.ok("handover")
+        bot.drive("abandon", "--id", str(bot.start("001-alpha")))
+        assert bot.ok("status")["action"] == "start"
+
+
+def change(path: str, text: str):
+    def by_the_maintainer(bot) -> str:
+        hand_over_documents(bot, {path: text})
+        return path
+    return by_the_maintainer
+
+
+def delete_the_checklist(bot) -> str:
+    git_run(bot.source, "rm", "--quiet", CHECKLIST)
+    git_commit_all(bot.source, "not needed")
+    bot.ok("handover")
+    return CHECKLIST
+
+
+def change_only_main(bot) -> str:
+    push_other(bot, {ALPHA: "# Feature Specification: changed on main\n"})
+    return ALPHA
+
+
+change_the_spec = change(ALPHA, "# Feature Specification: the second version\n")
+
+
+@pytest.mark.parametrize("edit", [
+    change_the_spec, change(CHECKLIST, "# A\n\n- [x] CHK001 Clearer\n"), change(PLAN_INPUT, "# Plan input\n"),
+    delete_the_checklist, change_only_main,
+], ids=["spec", "checklist", "plan-input", "deleted", "only-main"])
+@pytest.mark.parametrize("delivered", [False, True], ids=["before", "after"])
+def test_a_spec_that_was_changed_during_the_work_is_not_merged(bot, edit, delivered):
+    under_way(bot, delivered)
+    assert bot.ok("status")["changed_documents"] == []
+    path = edit(bot)
+    if delivered:
+        refused = bot.refused("gate", "merge", "--spec", "001-alpha")  # this fetches, so it also sees only main
+        (found,) = [c for c in refused["conditions"] if c["name"] == "spec-version"]
+        assert (found["result"], found["detail"], found["confirmable"]) == ("fail", path, True)
+    else:
+        bot.git("fetch", "--quiet", "origin")
+    status = bot.ok("status")
+    assert (status["action"], status["changed_documents"]) == ("spec-changed", [path])
+    assert bot.github.merges == 0
+
+
+def test_a_change_of_something_else_does_not_stop_the_spec(make_bot):
+    bot = make_bot({"001-alpha": "tasks", "002-beta": "tasks"})
+    under_way(bot, True)
+    hand_over_documents(bot, {CONSTITUTION: "# Constitution\n\nNew.\n", "specs/002-beta/spec.md": "# Changed\n"})
+    status = bot.ok("status")
+    assert (status["action"], status["changed_documents"]) == ("pr", [])
+    bot.ok("merge", "--spec", "001-alpha")
+    assert bot.ok("docs")["files"] == [CONSTITUTION, "specs/002-beta/spec.md"]
+
+
+def test_a_changed_spec_does_not_interrupt_a_step(bot):
+    under_way(bot, False)
+    step = bot.start("001-alpha")
+    change_the_spec(bot)
+    status = bot.ok("status")
+    assert (status["action"], status["changed_documents"]) == ("worker-unknown", [ALPHA])
+    bot.drive("abandon", "--id", str(step))
+    assert bot.ok("status")["action"] == "spec-changed"
+
+
+@pytest.mark.parametrize("delivered", [False, True], ids=["before", "after"])
+def test_the_maintainer_can_keep_the_version_that_was_implemented(bot, delivered):
+    under_way(bot, delivered)
+    change_the_spec(bot)
+    out = bot.ok("ask", "--kind", "spec-change", "--spec", "001-alpha", "--background", "要用哪一版？", "--option", "重做",
+                 "--option", "以舊版合併", "--recommended", "1", "--scope", "requirement")
+    question = out["event"]["id"]
+    assert list(out["event"]["covers"]["files"]) == [ALPHA] and f"`{ALPHA}`" in out["text"]
+    bot.time += 86400
+    assert bot.ok("status")["action"] == "waiting"
+    bot.refused("red-line", "adopt", "--question", question, "--why", "沒有回覆")
+    answer = bot.ok("answer", "--question", question, "--text", "以舊版合併")["event"]
+    status = bot.ok("status")
+    assert (status["action"], status["answer"]) == ("spec-changed", answer)
+
+    bot.ok(*bot.confirm_args("spec-version", question, text="以舊版合併"))
+    status = bot.ok("status")
+    assert (status["action"], status["changed_documents"]) == ("pr" if delivered else "start", [ALPHA])
+    if not delivered:
+        bot.complete("001-alpha")
+        bot.github.check(bot.ok("deliver", "--spec", "001-alpha")["pr"])
+        bot.judge_all("001-alpha")
+    assert bot.conditions()["spec-version"] == "pass"
+
+    hand_over_documents(bot, {ALPHA: "# Feature Specification: the third version\n"})
+    status = bot.ok("status")
+    assert (status["action"], status["answer"]) == ("spec-changed", None)  # the answer was about the second
+    bot.refused("gate", "merge", "--spec", "001-alpha")
+    bot.confirm("spec-version", text="還是舊版")
+    bot.ok("merge", "--spec", "001-alpha")
+    assert bot.github.prs[1]["body"].count("spec-version：還是舊版") == 1
+    assert "spec-version：以舊版合併" not in bot.github.prs[1]["body"]
+    assert bot.git("show", f"main:{ALPHA}") == "# Feature Specification: 001-alpha 功能\n\n- **FR-001**: requirement"
+
+
+def test_a_changed_spec_that_github_has_merged_is_only_cleaned_up(bot):
+    under_way(bot, True)
+    change_the_spec(bot)
+    bot.github.merge(1, "merge")
+    assert bot.ok("status")["action"] == "pr"
+    bot.ok("merge", "--spec", "001-alpha")
+    assert_cleaned_up(bot, "001-alpha")

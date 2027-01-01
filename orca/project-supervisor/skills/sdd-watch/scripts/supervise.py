@@ -586,6 +586,10 @@ def question_text(event: dict, events: list[dict]) -> str:
         lines += ["這次確認涵蓋我自行決定的需求：",
                   *(f"- {describe_intervention(e) if e['type'] == 'intervention' else describe_adoption(e, questions)}"
                     for e in of_type(events, "adoption", "intervention") if e["id"] in decisions), ""]
+    files = (event["covers"] or {}).get("files")
+    if files:
+        lines += ["實作期間你修改過的文件：", *(f"- `{drive().clean_path(path)}`{'' if entry else '（已刪除）'}"
+                                    for path, entry in files.items()), ""]
     lines += [f"{number}. {option}{'（建議）' if number == event['recommended'] else ''}"
               for number, option in enumerate(event["options"], 1)]
     return "\n".join([*lines, "", DECISION_NOTE if event["kind"] == "decision" else RED_LINE_NOTE])
@@ -596,7 +600,7 @@ def facts_of(work: Work, kind: str, spec: str | None) -> dict | None:
     if spec and kind == "merge-confirmation":
         return {"decisions": [e["id"] for e in own_decisions(work.events, spec)]}
     if spec and kind == "spec-change":
-        return {"files": {}}
+        return {"files": changed_documents(work, spec)}
     return None
 
 
@@ -946,6 +950,27 @@ def documents(work: Work) -> dict[str, tuple[str, str]]:
     return {path: document.theirs for path, document in open_ones.items()}
 
 
+def newest_documents(work: Work, spec: str) -> dict[str, tuple[str, str] | None]:
+    """The documents of a spec as the maintainer wants them now; None for one that was deleted."""
+    fork = git_try(work.workspace, "merge-base", f"origin/{MAIN}", work.handover["commit"])
+    found = compare_documents(work, fork, lambda name: name == spec)
+    return {path: document.main if document.settled else document.theirs
+            for path, document in found.items() if path.startswith(f"specs/{spec}/")}
+
+
+def changed_documents(work: Work, spec: str, tip: str | None = None) -> dict[str, list[str] | None]:
+    """The documents of a spec under way that the maintainer changed since its branch began, in their newest version.
+    tip: the commit to compare with, when it is not the one of the branch."""
+    clone = work.workspace
+    tip = tip or branch_tip(clone, spec)
+    if tip is None:
+        return {}
+    start = git_try(clone, "merge-base", f"origin/{MAIN}", tip)
+    ours, before = tree_entries(clone, tip), tree_entries(clone, start) if start else {}
+    return {path: newest and list(newest) for path, newest in newest_documents(work, spec).items()
+            if newest not in (ours.get(path), before.get(path))}
+
+
 def documents_left(work: Work) -> bool:
     """Whether main still lacks documents, also those that are in conflict: the command docs tells about them."""
     try:
@@ -1027,9 +1052,10 @@ def command_sync(work: Work, options) -> dict:
 
 # ------------------------------------------------------------------ the merge gate
 
-CONFIRMABLE = ("protected", "secrets", "leftovers", "acceptance", "risk", "decisions")
+CONFIRMABLE = ("protected", "secrets", "leftovers", "acceptance", "risk", "decisions", "spec-version")
 # The kind of question that asks the maintainer about a condition; merge-confirmation for the others.
-CONFIRMED_BY = {"protected": "protected-or-diverged", "secrets": "protected-or-diverged"}
+CONFIRMED_BY = {"protected": "protected-or-diverged", "secrets": "protected-or-diverged",
+                "spec-version": "spec-change"}
 NO_GITHUB = ("pending", "GitHub gave no answer")
 
 
@@ -1130,18 +1156,18 @@ def own_decisions(events: list[dict], spec: str) -> list[dict]:
     return [e for e, about in decisions_about(events, spec) if about["scope"] == "requirement"]
 
 
-def still_confirms(events: list[dict], confirmation: dict) -> bool:
-    """The maintainer can only have agreed to what the question told."""
-    if confirmation["condition"] != "decisions":
-        return True
-    covers = last_with(events, "question", id=confirmation["question"])["covers"]
-    return {e["id"] for e in own_decisions(events, confirmation["spec"])} <= set(covers["decisions"])
-
-
 def confirmation_of(work: Work, spec: str | None, condition: str, tip: str | None) -> dict | None:
-    """The latest confirmation of a condition that holds for this commit."""
-    found = [e for e in of_type(work.events, "confirmation")
-             if (e["spec"], e["condition"], e["head"]) == (spec, condition, tip) and still_confirms(work.events, e)]
+    """The latest confirmation of a condition that holds for this commit. The maintainer can only have agreed to what
+    the question told; the one about the version of the spec belongs to that version, not to the commit."""
+    found = [e for e in of_type(work.events, "confirmation") if (e["spec"], e["condition"]) == (spec, condition)
+             and (e["head"] == tip or condition == "spec-version")]
+    covers = [last_with(work.events, "question", id=e["question"])["covers"] for e in found]
+    if condition == "decisions":
+        own = {e["id"] for e in own_decisions(work.events, spec)}
+        found = [e for e, told in zip(found, covers) if own <= set(told["decisions"])]
+    elif condition == "spec-version" and found:
+        changed = changed_documents(work, spec, tip)
+        found = [e for e, told in zip(found, covers) if changed and told["files"] == changed]
     return found[-1] if found else None
 
 
@@ -1180,6 +1206,9 @@ def evaluate_gate(work: Work, delivery: dict, pull: dict | None, sdd: dict) -> d
             results[item] = judged(item)
         own = own_decisions(work.events, spec)
         results["decisions"] = ("fail", "events " + ", ".join(str(e["id"]) for e in own)) if own else ("pass", "")
+        changed = changed_documents(work, spec) if base else {}
+        results["spec-version"] = unknown if not base else \
+            ("fail", ", ".join(map(drive().clean_path, changed))) if changed else ("pass", "")
     waiting = [str(e["id"]) for e in pending_questions(work.events)]
     results["questions"] = ("pending", "events " + ", ".join(waiting)) if waiting else ("pass", "")
     conditions = []
@@ -1223,7 +1252,7 @@ def command_confirm(work: Work, options) -> dict:
         raise Failure("usage", "this condition does not belong to the pull request of the documents")
     question = answered_question(work, options.question, options.spec, CONFIRMED_BY.get(options.condition, "merge-confirmation"))
     branch = options.spec or docs_branch(work)
-    if options.condition != "secrets":  # deliver looks for secrets before there is a pull request
+    if options.condition not in ("secrets", "spec-version"):  # these two can matter before there is a pull request
         delivery_of(work, options.spec)
     head = branch_tip(clone, branch)
     if head is None:
@@ -1479,8 +1508,9 @@ def is_settled(work: Work, delivery: dict, pull: dict | None, nxt: dict, dirty: 
         return True  # the condition content tells about it
 
 
-def decide(work: Work, sdd: dict, delivery: dict | None, pull: dict | None) -> tuple[str, dict | None]:
-    """(the action of contracts/cli.md, the executor of the open step)."""
+def decide(work: Work, sdd: dict, delivery: dict | None, pull: dict | None,
+           changed: dict[str, dict]) -> tuple[str, dict | None]:
+    """(the action of contracts/cli.md, the executor of the open step). changed: changed_documents of every spec under way."""
     clone, nxt, refused = work.workspace, sdd.get("next") or {}, "error" in sdd
     branch, spec = current_branch(clone), nxt.get("spec")
     pending = pending_questions(work.events)
@@ -1494,6 +1524,8 @@ def decide(work: Work, sdd: dict, delivery: dict | None, pull: dict | None) -> t
         return "testing", None
     if pending or current_wait(work.events):
         return "waiting", None
+    if to_decide(work, changed) and not (pull is not None and pull["state"] == "MERGED"):
+        return "spec-changed", None
     dirty = [] if sdd.get("leftovers") else changed_files(clone)
     if delivery is not None and is_settled(work, delivery, pull, nxt, dirty):
         return "pr", None
@@ -1521,13 +1553,20 @@ def decide(work: Work, sdd: dict, delivery: dict | None, pull: dict | None) -> t
     return nxt["action"] if nxt.get("action") in ("start", "test") else "blocked", None
 
 
-ASKED_ABOUT = {"checklists": "checklist", "plan-input": "plan-input"}  # the kind of question about an action
+def to_decide(work: Work, changed: dict[str, dict]) -> str | None:
+    """The spec under way that was changed without a decision of the maintainer about this version."""
+    return next((spec for spec, files in changed.items() if files and not confirmation_of(
+        work, spec, "spec-version", branch_tip(work.workspace, spec))), None)
 
 
-def latest_decision(events: list[dict], action: str, spec: str | None) -> dict | None:
-    """What the maintainer last answered about what stops the work on a spec now."""
+ASKED_ABOUT = {"checklists": "checklist", "plan-input": "plan-input", "spec-changed": "spec-change"}  # the kind of question about an action
+
+
+def latest_decision(events: list[dict], action: str, spec: str | None, changed: dict | None) -> dict | None:
+    """What the maintainer last answered about what stops the work on a spec now. changed: its changed documents."""
     asked = {e["id"] for e in of_type(events, "question")
-             if action in ASKED_ABOUT and (e["kind"], e["spec"]) == (ASKED_ABOUT[action], spec)}
+             if action in ASKED_ABOUT and (e["kind"], e["spec"]) == (ASKED_ABOUT[action], spec)
+             and (action != "spec-changed" or e["covers"]["files"] == changed)}
     return ([e for e in of_type(events, "answer") if e["question"] in asked] or [None])[-1]
 
 
@@ -1536,7 +1575,9 @@ def command_status(work: Work, options) -> dict:
     sdd = drive_status(clone)
     delivery = open_delivery(work.events)
     pull = pull_request(clone, delivery["pr"]) if delivery else None
-    action, worker = decide(work, sdd, delivery, pull)
+    changed = {spec: changed_documents(work, spec) for spec in in_progress(work)}
+    action, worker = decide(work, sdd, delivery, pull, changed)
+    about = to_decide(work, changed) if action == "spec-changed" else (sdd.get("next") or {}).get("spec")
     merged = merged_specs(work, {row["spec"]: row for row in sdd.get("specs") or []})
     return {
         "action": action,
@@ -1551,7 +1592,8 @@ def command_status(work: Work, options) -> dict:
         "workspace": str(clone),
         "sdd_drive": {key: sdd.get(key) for key in ("next", "open_step", "dirty", "reason", "error")},
         "worker": worker,
-        "answer": latest_decision(work.events, action, (sdd.get("next") or {}).get("spec")),
+        "answer": latest_decision(work.events, action, about, changed.get(about)),
+        "changed_documents": [drive().clean_path(path) for files in changed.values() for path in files],
     }
 
 
@@ -1644,7 +1686,7 @@ def report_text(work: Work, kind: str, sdd: dict) -> str:
     """Everything from the records, so that no intervention can be missing."""
     events, rows = reported_events(work.events), {row["spec"]: row for row in sdd.get("specs") or []}
     questions = {e["id"]: e for e in of_type(work.events, "question")}
-    specs = {*work.handover["specs"], *(e["spec"] for e in of_type(events, "merge") if e["spec"])}
+    specs = {*work.handover["specs"], *(e["spec"] for e in of_type(events, "merge") if e["spec"] in rows)}
     deliveries = {e["pr"]: e for e in of_type(events, "delivery")}
     current, merged = open_delivery(work.events), merged_specs(work, rows)
     parts = [
@@ -1751,7 +1793,7 @@ def make_parser() -> Parser:
     sub = command("confirm")
     target(sub)
     sub.add_argument("--condition", required=True,
-                     choices=("protected", "secrets", "leftovers", "acceptance", "risk", "decisions"))
+                     choices=CONFIRMABLE)
     sub.add_argument("--question", required=True, type=positive)
     text(sub, "--text")
     sub = command("ask")

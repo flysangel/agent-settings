@@ -328,9 +328,9 @@ def test_the_script_declares_no_dependencies_and_imports_only_the_standard_libra
 # ---------------------------------------------------- helpers of the commands
 
 SPEC_CONDITIONS = ["complete", "tests", "ci", "platforms", "pull-request", "protected", "secrets", "leftovers",
-                   "acceptance", "risk", "decisions", "questions"]
+                   "acceptance", "risk", "decisions", "spec-version", "questions"]
 DOCS_CONDITIONS = ["ci", "platforms", "pull-request", "secrets", "content", "questions"]
-CONFIRMABLE = {"protected", "secrets", "leftovers", "acceptance", "risk", "decisions"}
+CONFIRMABLE = {"protected", "secrets", "leftovers", "acceptance", "risk", "decisions", "spec-version"}
 
 
 def unchanged_by(bot) -> tuple:
