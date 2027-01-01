@@ -115,7 +115,7 @@ description: "Spec Kit 同時導入 Claude 與 agy 的任務清單"
 
 ## Phase 6: Polish & Cross-Cutting Concerns
 
-- [ ] T029 [P] 在 `README.md` 的「在專案導入 Spec Kit」一節說明導入、更新與移除同時涵蓋 Claude 與 agy，不需要安裝 agy
+- [X] T029 [P] 在 `README.md` 的「在專案導入 Spec Kit」一節說明導入、更新與移除同時涵蓋 Claude 與 agy，不需要安裝 agy
 
 ---
 
