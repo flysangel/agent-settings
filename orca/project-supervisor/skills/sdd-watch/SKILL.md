@@ -165,10 +165,22 @@ committed on that branch in `<workspace>` by them; the gate then asks them to co
    |---|---|
    | `problems` has `protected-changed`, `branch-changed` or `pushed` | Red line `protected-or-diverged`; name the `paths`. |
    | `succeeded` | Go on. |
-   | `gaps-found` | Go on. The missing work is already in `tasks.md` as new tasks, and the next step does it. |
+   | `gaps-found` | "Gaps". |
    | `failed` with `kind: requirements` | Red line `spec-change`. |
    | `failed` with `kind: blocked-task` | Ask; name the tasks and what they need. |
    | other `failed`, or `verify-failed` | "Repairing", with the phase as the stage. |
+
+**Gaps.** The check has already added the missing work to `tasks.md` as new tasks. Before the next step does them:
+
+1. Look at every item in the `findings` of `finish`; when `findings_total` is higher than their number, read the rest in
+   `tasks.md`. A plain omission has the `gap_type` `missing` or `partial` and leaves no doubt about what the spec wants.
+2. Anything else is not yours to decide alone: `contradicts`, `unrequested` (more than the spec asks for), no
+   `gap_type`, or a doubt about the requirement. Ask with `--scope requirement`; when the spec or the constitution would
+   have to change, it is the red line `spec-change`. Go on with the next point only after the answer or the adoption.
+3. Record the result once with `supervise intervene --stage check` (see "Repairing"), without `--repair-task`, because
+   the tasks are already there. Name their IDs in the problem. Then go back to `status`.
+4. Refused with `limit`: the check has found gaps again after 2 repairs. Start nothing; red line
+   `usage-or-repeated-failure`.
 
 **The quota is used up.** An executor that stopped for this reason has not failed. Make sure it has stopped, `abandon` the
 step, and run `supervise wait --until <UTC time of the reset> --reason <text>`; do not record an intervention. The

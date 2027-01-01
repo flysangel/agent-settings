@@ -98,7 +98,7 @@
 ## R10. 自動修補
 
 - **Decision**: 以 spec 與階段（`plan`、`tasks`、`implement`、`test`、`check`、`ci`、`merge`）為一個卡點，`intervene` 最多接受 2 次，第三次拒絕並要求提問；維護者回覆後才重新計算。
-  需要改程式時，以 `--repair-task` 在 `tasks.md` 結尾附加未完成的任務並 commit，由 `sdd-drive` 重新判定為 implement、test、check。對照檢查的漏項已由該步驟附加，直接進行下一步。
+  需要改程式時，以 `--repair-task` 在 `tasks.md` 結尾附加未完成的任務並 commit，由 `sdd-drive` 重新判定為 implement、test、check。對照檢查的漏項已由該步驟附加，以 `intervene --stage check` 登記（不加 `--repair-task`）後進行下一步，同樣最多 2 次。
 - **Rationale**: FR-011、US3 情境 3。修補仍經過測試與對照檢查，完成與否不由 bot 認定（FR-001）。
   「連續失敗 2 次」依 US3 情境 3 解讀為修補 2 次後仍失敗。步驟成功不重新計數，避免測試與 CI 之間反覆循環。
 - **Alternatives considered**: bot 直接修改程式並 commit：`sdd-drive` 仍顯示 `done`，改動沒有經過對照檢查。
@@ -130,6 +130,10 @@
   它出現在 `main` 時以 `not-handed-over-spec` 詢問。
 - **帶入的 Spec Kit 檔案**：`.specify/` 內已入庫的檔案與兩家的 `speckit-*` skill。執行紀錄的資料夾本來就不入庫。
 - **文件分支以 git 的底層指令產生**：在暫存的 index 建立 commit，再切換分支。中斷時不會留下未提交的檔案，內容與交付的 commit 逐位元組相同。
+- **重新交付後的文件**：在一份 spec 進行中重新交付時，文件等該 spec 合併後才併入，所以派工不代表文件已處理完。不再併入的只有：文件 PR 已在這次交付後合併、
+  spec 在這次交付後派過工或已合併，以及 `main` 自分岔點後曾有相同內容的檔案。最後一項讓 `main` 之後的修改不會被當成衝突。
+- **對照檢查的漏項也登記介入**：`sdd-drive` 附加任務後會自行繼續，不登記就不會出現在 PR 說明與回報，也沒有次數上限。多做、與規格牴觸或需求有疑義的先提問，
+  因為 `SOUL.md` 只允許直接處理單純的漏做。
 - **修補中的 PR**：`status` 的 `pr` 只用於沒有待做步驟的 PR。否則 `intervene --repair-task` 之後會停在 `pr`，無法進行 R10 的修補。
 - **沒有 CI 檢查的 PR**：`ci` 在交付後 10 分鐘內是 `pending`，之後是 `fail`；全部略過也不算通過。
 - **`judge` 與 `confirm` 綁定本地分支的 commit**：`pull-request` 條件要求本地、遠端與 PR 相同，所以等於 PR 的 commit。

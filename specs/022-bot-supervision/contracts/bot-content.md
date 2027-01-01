@@ -24,6 +24,7 @@
   1. 接手：`handover`，再建立每 3 分鐘的 automation（precheck 為 `check.py`，逾時 120 秒，在目前的對話執行）。交付即為開始範圍內所有 spec 的授權，不再逐份詢問。
   2. 派工：`start` → `orca agent launch`（`--agent claude`，工作目錄是 clone，`prompt` 原樣）→ `dispatch` → 結束該回合。啟動的回覆遺失時以 `--retry-launch` 重送，不另開一個。
   3. 驗收：執行者結束後讀取 `SDD-REPORT`，執行 `finish`，以輸出為準。沒有報告時先確認執行者已停止，再 `abandon` 並重新派工。
+     `gaps-found` 先看 `findings`：單純漏做以 `intervene --stage check` 登記後繼續，其他的先提問或列為紅線；超過 2 次時是紅線。
   4. 用量用完：能得知重置時間時 `wait`，不計為失敗；無法自動恢復時是紅線。
   5. `--ignore-checklists` 與 `keep-plan` 只在維護者明確決定後使用；不勾選 checklist，不修改 `plan-input.md`。
   6. 執行者留下未提交的變更：檢查沒有機密與受保護的檔案後，由 bot commit 到 spec 分支並登記介入，不捨棄。

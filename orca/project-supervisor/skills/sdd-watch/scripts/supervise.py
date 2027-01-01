@@ -847,20 +847,32 @@ def command_dispatch(work: Work, options) -> dict:
 # ------------------------------------------------------------------ the documents of a handover
 
 
+def main_had(clone: Path, base: str, path: str, entry: tuple[str, str]) -> bool:
+    """Whether origin's main has held this content of a file since base."""
+    commits = git(clone, "rev-list", "--first-parent", f"{base}..origin/{MAIN}", "--", f":(literal){path}")
+    return any(git_try(clone, "rev-parse", "--verify", "--quiet", f"{commit}:{path}") == entry[1]
+               for commit in commits.splitlines())
+
+
 def documents(work: Work) -> dict[str, tuple[str, str]]:
-    """The files that have to be brought into main before the specs are done, as (mode, object)."""
+    """The files that have to be brought into main before the next spec starts, as (mode, object)."""
     clone, handover = work.workspace, work.handover
     later = [e for e in work.events if e["id"] > handover["id"]]
-    if of_type(later, "dispatch") or any(e["spec"] is None for e in of_type(later, "merge")):
+    if any(e["spec"] is None for e in of_type(later, "merge")):
         return {}  # settled; a later change of main is not in conflict with them
+    # So are those of a spec that has started. The others still count: the handover may have come during that spec.
+    started = {e["spec"] for e in of_type(later, "dispatch") + of_type(work.events, "merge")}
+    wanted = set(handover["specs"]) - started
     commit, main = handover["commit"], f"origin/{MAIN}"
     base = git_try(clone, "merge-base", main, commit)
     if base is None:
         raise Failure("docs-conflict", paths=[])
     current, files, conflicts = tree_entries(clone, main), {}, []
     for path, (old, new) in changes(clone, base, commit).items():
-        if not is_document(path, lambda spec: spec in handover["specs"]) or current.get(path) == new:
+        if not is_document(path, lambda spec: spec in wanted) or current.get(path) == new:
             continue
+        if new is not None and main_had(clone, base, path, new):
+            continue  # main received it and has moved on
         if new is None or current.get(path) != old:
             conflicts.append(drive().clean_path(path))
         else:

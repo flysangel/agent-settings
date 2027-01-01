@@ -809,6 +809,20 @@ def test_the_skill_covers_the_quota_and_late_answers():
         assert words in text, words
 
 
+def test_the_skill_records_the_gaps_of_a_check_before_it_goes_on():
+    text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+    (row,) = [line for line in text.splitlines() if line.strip().startswith("| `gaps-found` |")]
+    assert '"Gaps"' in row and "Go on" not in row
+    gaps = re.search(r"^\*\*Gaps\.\*\*.*?(?=^\*\*|^## )", text, re.MULTILINE | re.DOTALL).group()
+    assert "supervise intervene --stage check" in gaps
+    assert re.search(r"without\s+`--repair-task`", gaps)
+    for words in ("`findings`", "`missing`", "`partial`", "`contradicts`", "`unrequested`", "`limit`",
+                  "`usage-or-repeated-failure`", "`spec-change`", "--scope requirement"):
+        assert words in gaps, words
+    # What is no plain omission is settled first; only then it is recorded and the work goes on.
+    assert gaps.index("`unrequested`") < gaps.index("supervise intervene") < gaps.index("`limit`")
+
+
 # ---------------------------------------------------------------- reports (US4)
 
 

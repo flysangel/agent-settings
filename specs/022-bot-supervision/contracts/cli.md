@@ -100,7 +100,7 @@ uv run <skill>/scripts/check.py <專案路徑>
 | `testing` | `sdd-drive` 正在執行測試 |
 | `waiting` | 有待回覆的提問，或未到期的 `wait` |
 | `pr` | 有進行中的 PR，而且它的內容已交付完：spec 沒有待做的步驟，clone 也沒有未交付的 commit 或未提交的變更；附門檻結果 |
-| `docs` | 交付的文件還沒有進入 `main`，且沒有做到一半的 spec |
+| `docs` | 交付的文件還沒有進入 `main`，且沒有做到一半的 spec；在 spec 進行中重新交付的文件，於該 spec 合併後處理 |
 | `dirty` | clone 有未提交的變更，且 `sdd-drive` 不接受它作為被放棄步驟的延續 |
 | `deliver` | 目前分支的 spec 已完成而沒有合併 |
 | `sync` | 下一份 spec 還沒有分支，而 clone 不在最新的 `main` |

@@ -445,6 +445,72 @@ def test_docs_pull_request_brings_the_documents_to_main(bot):
     assert bot.ok("docs")["needed"] is False
 
 
+def register_every_step(bot) -> None:
+    """From now on every step that starts is also registered with dispatch, as the supervisor does."""
+    start = bot.start
+
+    def registered(spec: str, phase: str = "implement") -> int:
+        step = start(spec, phase)
+        bot.ok("dispatch", "--step", str(step), "--session", f"s{step}")
+        return step
+
+    bot.start = registered
+
+
+@pytest.mark.parametrize("on_main", [False, True], ids=["new", "changed"])
+def test_documents_handed_over_during_a_spec_come_in_after_it(make_bot, on_main):
+    bot = make_bot({"001-alpha": "tasks", **({"002-new": "tasks"} if on_main else {})})
+    register_every_step(bot)
+    bot.ok("handover")
+    bot.drive("abandon", "--id", str(bot.start("001-alpha")))
+    path = "specs/002-new/spec.md"
+    commit = bot.commit_source({path: "# Feature Specification: 002-new 功能\n\n- **FR-001**: the newest\n"})
+    assert bot.ok("handover")["recorded"] is True
+    assert bot.ok("status")["action"] == "start"  # first the spec that is under way
+
+    bot.complete("001-alpha")
+    bot.github.check(bot.ok("deliver", "--spec", "001-alpha")["pr"])
+    bot.judge_all("001-alpha")
+    bot.ok("merge", "--spec", "001-alpha")
+
+    assert bot.ok("status")["action"] == "docs"
+    out = bot.ok("docs")
+    assert (out["needed"], out["files"]) == (True, [path])
+    bot.github.check(bot.ok("deliver", "--docs")["pr"])
+    bot.judge_all("docs")
+    bot.ok("merge", "--docs")
+    assert tree_of(bot, "HEAD", [path]) == tree_of(bot, commit, [path])
+    status = bot.ok("status")
+    assert (status["action"], status["sdd_drive"]["next"]["spec"]) == ("start", "002-new")
+
+
+def test_documents_that_are_settled_are_no_conflict_later(make_bot):
+    bot = make_bot({"001-alpha": "tasks", "002-beta": "tasks"})
+    register_every_step(bot)
+    first, second = "specs/001-alpha/spec.md", "specs/002-beta/spec.md"
+
+    def nothing_needed():
+        assert bot.ok("docs") == {"needed": False, "branch": None, "files": []}
+
+    bot.commit_source({second: "# Feature Specification: handed over\n"})
+    bot.ok("handover")
+    bot.ok("docs")
+    bot.github.check(bot.ok("deliver", "--docs")["pr"])
+    bot.judge_all("docs")
+    bot.ok("merge", "--docs")
+    push_other(bot, {second: "# Feature Specification: changed after the merge\n"})
+    nothing_needed()
+
+    # Handed over again, with a change of the spec that is under way: main has had the other one already.
+    bot.ok("sync")
+    bot.drive("abandon", "--id", str(bot.start("001-alpha")))
+    bot.commit_source({first: "# Feature Specification: changed during the work\n"})
+    bot.ok("handover")
+    bot.complete("001-alpha")
+    push_other(bot, {first: "# Feature Specification: changed on main\n"})
+    nothing_needed()
+
+
 # --------------------------------------------------------- sync
 
 def test_sync_follows_origin_only_when_nothing_would_be_lost(bot):
