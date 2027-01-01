@@ -104,7 +104,7 @@ uv run <skill>/scripts/check.py <專案路徑>
 - `status.pr` 是 `number`、`branch`、`spec`、`head`、`state`、`url`；`status.specs` 是 `sdd-drive` 的清單，另加 `handed_over` 與 `merged`（依 data-model.md §4「已合併的 spec」）；
   `status.interventions` 是 `spec`、`stage`、`count` 的清單；`status.questions` 是待回覆的 `question` 事件，另加 `due`；
   `status.worker` 是 `session` 與 `state`；`status.answer` 只在 `action` 是 `checklists`、`plan-input` 或 `spec-changed` 時有值：維護者對該 spec 同種類提問（`checklist`、`plan-input`、`spec-change`）最近的回覆；
-  提問的 `covers` 必須等於目前的情況，`spec-changed` 的提問還必須屬於這次實作（data-model.md §5）。`status.changed_documents` 是實作中被修改的文件路徑，沒有時是空清單。`status.unwanted` 是進行中而不再需要的 spec，沒有時是空清單。
+  提問的 `covers` 必須等於目前的情況，且提問必須屬於這次實作：在該 spec 最近一次 `merge` 或 `closed` 之後（data-model.md §5）。`status.changed_documents` 是實作中被修改的文件路徑，沒有時是空清單。`status.unwanted` 是進行中而不再需要的 spec，沒有時是空清單。
 - 結束碼 3：`dependency`、`not-handed-over`、`no-origin`、`default-branch`、`workspace-conflict`、`records-unreadable`。其他拒絕是 1。
 - `deliver` 在 push 之前檢查要交付的每一個 commit，含疑似機密時以 `secret` 拒絕並附 `findings`（檔案與行號）；維護者以 `confirm --condition secrets` 確認後才 push。
 
@@ -153,5 +153,5 @@ uv run <skill>/scripts/check.py <專案路徑>
 | `sdd-drive` 狀態、PR（含 GitHub 算出能否合併）或 CI 有變化 | 第二次看到相同變化時一次（021 的規則） |
 | 紀錄或狀態無法讀取 | 第二次看到時一次 |
 
-CI 的比對區分沒有檢查、執行中、失敗、全部略過與通過。同時檢查多個專案時，寫入 `state.json` 持有檔案鎖；取得不到時不喚醒，下次再檢查。
+CI 的比對區分沒有檢查、執行中、失敗、全部略過與通過。同時檢查多個專案時，寫入 `state.json` 持有檔案鎖；取得不到，或在 Windows 重試 2 秒後仍不能讀取時，不寫入也不喚醒，下次再檢查。
 沒有交付紀錄的專案維持 021 的行為；參數、輸出與 `state.json` 的格式相容。已停止追蹤時一律不喚醒。

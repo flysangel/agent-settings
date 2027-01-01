@@ -110,4 +110,5 @@
 - 實作中的 spec 被維護者修改、離開交付範圍或已由他人在 `main` 完成時 MUST NOT 合併：`redo` 之後回到 plan、由維護者確認照原版完成，或以 `drop` 放下。`redo` 只用於仍需要的 spec，`drop` 只用於不再需要的。
 - `judgement` 與 `confirmation` 只在 `head` 等於 PR 目前的 commit 時有效，`spec-version` 除外。`decisions` 的確認還要求目前的自行決定都在 `covers.decisions` 內；
   `spec-version` 的確認要求目前的情況與 `covers` 完全相同，且提問在該 spec 最近一次 `merge` 或 `closed` 之後，不比對 `head`。
+  `checklist` 與 `plan-input` 的回覆同樣要求 `covers` 等於目前的情況，且提問在該 spec 最近一次 `merge` 或 `closed` 之後。
   `platforms` 的 `judgement` 還要求 `checks` 等於目前的檢查結果；提問的 `covers.head` MUST 等於確認時的分支頂端。

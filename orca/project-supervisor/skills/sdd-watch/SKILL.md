@@ -127,7 +127,8 @@ spec. Without one, ask:
 
 - `checklists` (red line `checklist`): name every file in `sdd_drive.next.checklists` with its open items. Options: they
   finish the review and commit it, or they go on anyway. Only after the maintainer explicitly chose to go on, start this step with
-  `--ignore-checklists`. When the files change, `answer` is empty again: ask again.
+  `--ignore-checklists`. When the files change, or after the spec was merged or dropped, `answer` is
+  empty again: ask again.
 - `plan-input` (red line `plan-input`): run `sdd-drive status` and list the `unapplied` items or the `problem` of every
   entry in `plan_inputs`, never the content of a line that looks like a secret. Options: they have the plan made again,
   or the plan stays as it is.

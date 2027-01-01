@@ -26,7 +26,7 @@
 ## 文件 PR
 
 - `ci`、`platforms`、`pull-request`、`secrets`、`questions` 與上表相同。
-- `content`：對目前的 `origin/main` 重新計算 `docs` 要併入的文件；每一項差異必須與它逐位元組相同，或 `main` 已有相同內容。有 `docs-conflict`，或含已撤回、已完成 spec 的文件時是 `fail`。不能由維護者在對話中代替，必須重新交付；全部撤回時由維護者關閉 PR。
+- `content`：對目前的 `origin/main` 重新計算 `docs` 要併入的文件；每一項差異必須與它逐位元組相同，或 `main` 已有相同內容。`main` 在分岔後改過同一份文件而還沒有相同內容，有 `docs-conflict`，或含已撤回、已完成 spec 的文件時是 `fail`。不能由維護者在對話中代替，必須重新交付；全部撤回時由維護者關閉 PR。
 
 ## 結果的處理
 

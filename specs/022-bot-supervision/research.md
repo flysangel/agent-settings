@@ -288,6 +288,7 @@
 
 - **Decision**:
   - `content` 使用與 `docs` 相同的 `documents`，不另寫規則。PR 對 `main` 的每一項差異必須是目前要併入的版本，或 `main` 已有相同內容；有 `docs-conflict` 時不通過並列出路徑。
+  - `main` 在分岔後改過同一份文件而還沒有 PR 的內容時，`content` 也不通過：GitHub 會合併兩邊的改動，結果不是維護者的版本。規則與 `docs` 判斷是否需要新 commit 共用（`moved_on_main`）。
   - 還沒有交付的文件分支可以離開，`docs` 與 `sync` 不再因它而是 `busy`。分支保留，新的 commit 從最新的 `main` 建立自己的分支。
   - 文件分支需要新的 commit，而 `origin/main` 已前進時，新的 commit 以原分支與 `origin/main` 為上層，內容是 `origin/main` 加上要併入的文件。不改寫歷史，也不 force push。
   - 內容全部撤回時 PR 保留（FR-010），請維護者關閉它或重新交付。PR 已關閉，且目前要併入的文件與它交付的不同時，`docs` 記錄 `closed` 並繼續；文件相同表示維護者不接受，仍以 `pr-closed` 告知。
@@ -311,7 +312,7 @@
   - `platforms` 在 `ci` 通過之前是 `pending`，`judge` 也拒絕。判斷時記錄 GitHub 對該 commit 的檢查與結果，兩者改變就必須重新判斷。
   - `merge-confirmation` 與 `protected-or-diverged` 的提問記錄分支頂端，`confirm` 要求它等於目前的 commit。
   - `checklist` 與 `plan-input` 的提問記錄 clone 中這些檔案的版本，`status.answer` 只輸出版本相同的回覆。
-  - `spec-change` 的提問與確認只在同一次實作有效：該 spec 合併或放下之後，先前的都不再使用。
+  - `spec-change`、`checklist` 與 `plan-input` 的提問，以及 `spec-version` 的確認，只在同一次實作有效：該 spec 合併或放下之後，先前的都不再使用，檔案內容相同時也一樣。
 - **Rationale**: 沿用 R15 的做法，在提問或判斷時記下事實。一次實作何時結束本來就是先後問題，所以使用 `merge` 與 `closed` 事件。
 - **Alternatives considered**: 只改 `SKILL.md` 的順序，讓 bot 等 CI 結束再判斷：腳本仍接受過早的判斷。由腳本要求固定的平台名稱：每個專案不同。
 
@@ -325,6 +326,7 @@
 ### check.py（A7、A8）
 
 - **Decision**: 使用 `supervise.run` 啟動子程序，逾時維持 45 秒。讀取、修改與寫入 `state.json` 的期間持有 `supervise.Lock`，檢查專案的期間不持有；取得不到時結束碼是 1，下次再檢查。
+  在 Windows，另一個檢查正在讀取或取代 `state.json` 時會有短暫的 `PermissionError`，讀取與取代都重試，最多 2 秒。讀取仍失敗時不當成沒有紀錄，不寫入並以 1 結束；取代仍失敗時照舊拋出。其他系統不重試。
   有交付紀錄的 PR 另外區分沒有檢查、全部略過與通過；沒有交付紀錄的專案維持原有的比對值。
 - **Rationale**: 啟動方式只實作一次，兩個平台才會相同。實際影響取決於 Windows 上的指令是否只有 `.cmd`；`uv` 與 `gh` 通常是執行檔，所以沒有實機驗證前不認定會失敗。
 
