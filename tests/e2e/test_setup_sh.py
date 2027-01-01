@@ -8,7 +8,17 @@ import sys
 
 import pytest
 
-from _common import HOME_FILES, REPO_ROOT, base_env, commit_change, make_source_repo, use_old_names
+from _common import (
+    BOT_FILES,
+    HOME_FILES,
+    REPO_ROOT,
+    base_env,
+    bot_source,
+    commit_change,
+    make_bot,
+    make_source_repo,
+    use_old_names,
+)
 
 pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="setup.sh is the Linux bootstrap")
 
@@ -117,6 +127,46 @@ def test_agy_conflict_stops_both_parts_and_remove_restores_the_original(tmp_path
     assert left == ["hooks.json", "plugins/agent-settings/plugin.json"]
     assert (config / "hooks.json").read_bytes() == b"{}\n"
     assert plugin.read_bytes() == b"mine\n"
+
+
+def test_bot_conflict_replace_update_and_remove(tmp_path):
+    home = tmp_path / "home"
+    bot = make_bot(home)
+    repo = make_source_repo(tmp_path)
+    env = base_env(home, repo)
+
+    def bot_files():
+        return {path.relative_to(bot).as_posix(): path.read_bytes() for path in bot.rglob("*") if path.is_file()}
+
+    original = bot_files()
+    assert set(original) == {"bot.json", *BOT_FILES}
+
+    result = run(env)
+    assert result.returncode == 2, result.stderr
+    assert "conflict  ~/.orca/bots/project-supervisor/SOUL.md (not installed by this tool)" in result.stdout.splitlines()
+    assert not (home / ".claude").exists()
+    assert bot_files() == original
+    assert not (bot / ".agent-settings").exists()
+
+    result = run(env, "--replace")
+    assert result.returncode == 0, result.stderr
+    source = bot_source(repo)
+    assert source
+    for rel, content in source.items():
+        assert (bot / rel).read_bytes() == content
+    assert (bot / ".agent-settings" / "backups" / "SOUL.md").read_bytes() == original["SOUL.md"]
+    for rel, content in original.items():
+        if rel != "SOUL.md":
+            assert (bot / rel).read_bytes() == content
+
+    result = run(env)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines()[-1] == "Already up to date."
+
+    result = run(env, "remove")
+    assert result.returncode == 0, result.stderr
+    assert bot_files() == original
+    assert not (home / ".claude").exists()
 
 
 def test_conflict_exit_code_and_replace_are_passed_through(tmp_path):
