@@ -496,3 +496,59 @@ def test_remove_replace_says_where_modified_files_were_kept(env, parts):
         assert not (state / "manifest.json").exists()
         contents = [path.read_bytes() for path in state.rglob("*") if path.is_file()]
         assert contents == ([b"edited by hand\n"] if part in parts else [])
+
+
+def replace_with(path, existing: str) -> None:
+    """Put a file ("file") or a folder with a file in it ("folder") where path is."""
+    if path.is_dir():
+        shutil.rmtree(path)
+    else:
+        path.unlink(missing_ok=True)
+    write_tree(path.parent, {path.name if existing == "file" else f"{path.name}/notes.txt": "mine\n"})
+
+
+@pytest.mark.parametrize("args", [("remove",), ("remove", "--replace")], ids=["remove", "replace"])
+@pytest.mark.parametrize(
+    "blocked, existing, edited",
+    [
+        (PLUGIN_JSON, "folder", False),
+        (PLUGIN, "file", False),
+        (".agent-settings/discarded", "file", True),
+        (".agent-settings/discarded", "file", False),
+        (".agent-settings/backups", "file", False),
+    ],
+    ids=["original-folder", "parent-file", "discarded-edited", "discarded", "backups"],
+)
+def test_something_in_the_way_of_the_agy_removal_stops_both_parts(env, blocked, existing, edited, args):
+    write_tree(env.agy_target, {PLUGIN_JSON: "original\n"})
+    env.install_agy()
+    assert env.run("--replace")[0] == 0
+    if edited:
+        write_tree(env.agy_target, {RULES: "edited by hand\n"})
+    replace_with(env.agy_target / blocked, existing)
+    before = snapshot(env.home, with_mtime=True)
+
+    env.capsys.readouterr()
+    code = env.deploy.main(list(args), source=env.source, target=env.target)
+    error = env.capsys.readouterr().err
+
+    assert code == 1
+    assert error.rstrip().endswith(f": {PREFIX}{blocked}")
+    assert snapshot(env.home, with_mtime=True) == before
+
+
+@pytest.mark.parametrize(
+    "blocked, existing, left",
+    [(PLUGIN_JSON, "folder", f"{PLUGIN_JSON}/notes.txt"), (PLUGIN, "file", PLUGIN)],
+    ids=["original-folder", "parent-file"],
+)
+def test_remove_without_a_backup_leaves_what_replaced_the_files(env, blocked, existing, left):
+    install_both(env)
+    replace_with(env.agy_target / blocked, existing)
+
+    code, out = env.run("remove")
+
+    assert code == 0, out
+    assert not env.target.exists()
+    assert deployed_to_agy(env) == {left: b"mine\n"}
+    assert not env.agy_state.exists()

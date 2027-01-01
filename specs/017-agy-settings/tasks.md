@@ -164,4 +164,4 @@ T009–T014 各改一個檔案，T008 完成後同時執行
 
 ## Phase 9: Convergence
 
-- [ ] T027 修正 `tools/deploy.py` 的移除規劃（`RemovePart.prepare`）：目前沒有檢查移除時要寫入的位置是否被擋住，Claude 部分全部移除後 agy 部分才失敗（結束碼 1）。已重現的情況：有備份的 `~/.gemini/config/plugins/agent-settings/plugin.json` 被換成資料夾（`remove` 與 `remove --replace`）、有備份時 `~/.gemini/config/plugins/agent-settings` 被換成檔案（`remove`）、有手動修改且 `~/.gemini/config/.agent-settings/discarded` 是檔案（`remove --replace`）；改為規劃每個部分時檢查要還原備份的位置與 `discarded/` 沒有被資料夾或檔案擋住，在任何異動之前以結束碼 1 停止並以 `~/.gemini/config/` 前綴指出擋住的路徑，沒有備份要還原的檔案維持現有行為，並在 `tests/unit/test_deploy_agy.py` 新增上述情況兩部分都沒有異動的測試 per FR-008 (partial)
+- [X] T027 修正 `tools/deploy.py` 的移除規劃（`RemovePart.prepare`）：目前沒有檢查移除時要寫入的位置是否被擋住，Claude 部分全部移除後 agy 部分才失敗（結束碼 1）。已重現的情況：有備份的 `~/.gemini/config/plugins/agent-settings/plugin.json` 被換成資料夾（`remove` 與 `remove --replace`）、有備份時 `~/.gemini/config/plugins/agent-settings` 被換成檔案（`remove`）、有手動修改且 `~/.gemini/config/.agent-settings/discarded` 是檔案（`remove --replace`）；改為規劃每個部分時檢查要還原備份的位置與 `discarded/` 沒有被資料夾或檔案擋住，在任何異動之前以結束碼 1 停止並以 `~/.gemini/config/` 前綴指出擋住的路徑，沒有備份要還原的檔案維持現有行為，並在 `tests/unit/test_deploy_agy.py` 新增上述情況兩部分都沒有異動的測試 per FR-008 (partial)

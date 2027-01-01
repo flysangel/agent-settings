@@ -24,6 +24,7 @@ import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -354,7 +355,7 @@ def migrate(layout: Layout, manifest: Manifest, clone: Move, record: Move) -> bo
 # ---------------------------------------------------------------- install
 
 
-def check_folders(layout: Layout, rel: str, source: dict[str, bytes], manifest: Manifest) -> None:
+def check_folders(layout: Layout, rel: str, source: Collection[str], manifest: Manifest) -> None:
     """Stop when a file is where a folder is needed, unless this run deletes that file first.
 
     The search goes up to the first folder that exists, which may be above the target.
@@ -567,6 +568,20 @@ def apply_install(part: InstallPart, commit: str) -> dict[str, int] | None:
 # ----------------------------------------------------------------- remove
 
 
+def check_removal(layout: Layout, manifest: Manifest, plan: dict[str, str]) -> None:
+    """Stop when something is in the way of a backup to restore, or of the folders this run cleans up."""
+    restored = [rel for rel in manifest.entries if layout.backup(rel).exists()]
+    # Files that are still there after the removal; any other installed file is out of the way by then.
+    staying = {*restored, *(rel for rel, action in plan.items() if action == "gone")}
+    for rel in restored:
+        if layout.file(rel).is_dir():
+            raise DeployError(f"a directory is in the way of a file: {layout.show(rel)}")
+        check_folders(layout, rel, staying, manifest)
+    # The names below backups/ and discarded/ only stand for any file in those folders.
+    for path in (layout.backups / "file", layout.discarded / "file"):
+        check_folders(layout, layout.rel(path), staying, manifest)
+
+
 @dataclass
 class RemovePart:
     """One installed part that will be removed, planned but not yet touched."""
@@ -588,6 +603,7 @@ class RemovePart:
                 plan[rel] = "gone"
             else:
                 plan[rel] = "conflict-modified"
+        check_removal(layout, manifest, plan)
         return cls(layout, manifest, plan)
 
     def conflicts(self) -> list[tuple[str, str]]:
