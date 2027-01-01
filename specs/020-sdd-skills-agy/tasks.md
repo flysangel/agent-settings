@@ -94,13 +94,13 @@ contracts/skills.md 列出的工具名稱、skill 資料夾與模型名稱只出
 
 **Purpose**: 文件（FR-011，繁體中文）與整體驗證。README 依 contracts/skills.md「README（繁體中文）」。
 
-- [ ] T020 [P] 更新 `claude/skills/sdd-init/README.md`：兩家的用法、agy 只能以規則限制啟動且保證程度較低；需要時更新 `tests/unit/test_sdd_init_skill.py`
-- [ ] T021 [P] 更新 `claude/skills/sdd-update/README.md`：同上；需要時更新 `tests/unit/test_sdd_update_skill.py`
-- [ ] T022 [P] 更新 `claude/skills/sdd-grill/README.md`：兩家的用法、換另一家接續、兩種下一步；需要時更新 `tests/unit/test_sdd_grill_skill.py`
-- [ ] T023 [P] 更新 `claude/skills/sdd-rebuild/README.md`：兩家的用法、啟動限制、換另一家接續、兩種下一步；需要時更新 `tests/unit/test_sdd_rebuild_skill.py`
-- [ ] T024 [P] 更新 `claude/skills/sdd-drive/README.md`：兩家的用法、啟動限制、使用的模型、顯示佔用者；需要時更新 `tests/unit/test_sdd_drive_skill.py`
-- [ ] T025 [P] 更新 `agy/README.md`：部署的檔案加上 `skills/`、兩項改寫、不要直接修改安裝後的檔案
-- [ ] T026 [P] 更新根目錄 `README.md`：刪除 SDD skill 在 agy 不能使用的說明，更新目錄表與各節；不得加入 constitution 原則 V 禁止的內容
+- [X] T020 [P] 更新 `claude/skills/sdd-init/README.md`：兩家的用法、agy 只能以規則限制啟動且保證程度較低；需要時更新 `tests/unit/test_sdd_init_skill.py`
+- [X] T021 [P] 更新 `claude/skills/sdd-update/README.md`：同上；需要時更新 `tests/unit/test_sdd_update_skill.py`
+- [X] T022 [P] 更新 `claude/skills/sdd-grill/README.md`：兩家的用法、換另一家接續、兩種下一步；需要時更新 `tests/unit/test_sdd_grill_skill.py`
+- [X] T023 [P] 更新 `claude/skills/sdd-rebuild/README.md`：兩家的用法、啟動限制、換另一家接續、兩種下一步；需要時更新 `tests/unit/test_sdd_rebuild_skill.py`
+- [X] T024 [P] 更新 `claude/skills/sdd-drive/README.md`：兩家的用法、啟動限制、使用的模型、顯示佔用者；需要時更新 `tests/unit/test_sdd_drive_skill.py`
+- [X] T025 [P] 更新 `agy/README.md`：部署的檔案加上 `skills/`、兩項改寫、不要直接修改安裝後的檔案
+- [X] T026 [P] 更新根目錄 `README.md`：刪除 SDD skill 在 agy 不能使用的說明，更新目錄表與各節；不得加入 constitution 原則 V 禁止的內容
 - [ ] T027 對照 `specs/020-sdd-skills-agy/quickstart.md`「自動測試」表逐列確認有測試涵蓋，缺少的補在 `tests/unit/test_sdd_skills_agents.py`，並執行 `uv run --with pytest pytest` 全部通過（依賴 T020 至 T026）
 
 ## Dependencies & Execution Order

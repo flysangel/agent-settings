@@ -10,8 +10,21 @@
 | `/sdd-grill <需求描述>` | 以這段需求開始追問；有先前的進度時，先列出已決定的事項並詢問接續或重新開始 |
 | `/sdd-grill` | 沒有附需求時：有先前的進度就接續，沒有就先請你說明需求 |
 
-全新專案、有新需求或方向未定時，Claude 也可能主動使用它（`disable-model-invocation` 沒有設定）。
+Claude 與 agy 都用同一個指令 `/sdd-grill`（`agy` 在 PATH 上時，`tools/deploy.py` 會一併安裝到 agy）。
+全新專案、有新需求或方向未定時，兩家也可能主動使用它（`disable-model-invocation` 沒有設定）。
 單純的意見詢問、技術選型或實作既有的 spec 不會使用它。
+
+## 兩家的差異與接續
+
+| 項目 | Claude | agy |
+|---|---|---|
+| 提問 | `AskUserQuestion` | `ask_question`，建議的選項標 `(Recommended)` |
+| 產生文件 | 以 Skill 工具呼叫 `speckit-*` | 讀取專案的 `.agents/skills/<name>/SKILL.md` 並完整照做 |
+| 儲存進度 | 以 here-document 傳給 `save` | 寫出 `.specify/sdd-grill/draft.json`，再執行 `save --draft`（腳本讀取後即刪除） |
+
+提問工具不能用時改以文字提問並等你回答，空白的回答不算同意。
+進度存在專案內，所以可以在一家中斷後，換另一家在同一個專案執行 `/sdd-grill` 接續。
+接手的那一家需要自己的 Spec Kit skill（Claude 為 `.claude/skills/`，agy 為 `.agents/skills/`）；缺少時會列出並請你執行 `/sdd-update`。
 
 ## 前置需求
 
@@ -25,20 +38,24 @@
 1. 先執行 `check`（只讀），確認 Spec Kit 可用並取得專案現況，再讀取既有的 constitution、spec、README 與程式碼；
    能查到的事自己查，不問你。
 2. 依序追問：先 constitution 的**原則**，再**功能清單**與相依關係，然後**逐一**討論每個功能的使用情境、範圍與邊界情況。
-   每則訊息只有一題，以 `AskUserQuestion` 呈現，建議排第一並附理由；含糊的回答會繼續追問，矛盾會被指出；
+   每則訊息只有一題，以提問工具呈現，建議排第一並附理由；含糊的回答會繼續追問，矛盾會被指出；
    不討論也不推薦技術，你提到的技術內容依[技術內容](#技術內容)一節記錄。
 3. 全部有結論或已延後時，呈現摘要：已決定、[建議的治理條文](#治理條文與同步報告)、已延後與原因、
    每項技術內容（是否為限制與去處）、依相依排列的功能順序。
    **你確認之前，constitution 與 `specs/` 不會有任何寫入。**
-4. 確認後依序以 Skill 工具呼叫 `speckit-constitution`（只在需要新建或你同意修訂時）與 `speckit-specify`（一次一個功能，
+4. 確認後依序使用 `speckit-constitution`（只在需要新建或你同意修訂時）與 `speckit-specify`（一次一個功能，
    被依賴的在前），所以 spec 的編號就是建議的施工順序，並接在既有 spec 之後。產生後逐條比對摘要，
    沒有依據的規則移除或先問你，spec 中的技術內容一律移除。修改過 spec 就依最後版本重新檢查品質，
    更新該 spec 的 `checklists/requirements.md`（只切換有變的勾選標記；檔案不存在時不建立）；沒有修改就不重新檢查，
    只有中斷後接續時，會對最後一份已記錄的 spec 重做一次比對與檢查。
 5. 執行 `plan-input` 寫出各 spec 的 `plan-input.md`、`verify` 檢查結果、`focus` 指向第一份新 spec、`clear` 清除進度，
    列出每份 spec 的位置、相依、要交給 plan 的內容、品質檢查仍不通過的項目與建議順序。
-   品質檢查不通過不算失敗，但 `/sdd-drive` 會在實作該 spec 前因此停止。下一步是由你輸入 `/sdd-drive`（自動使用 `plan-input.md`），
-   也可以依序用原生的 `/speckit-plan`（要自己把該檔作為輸入）。sdd-grill 在這裡停止。
+   品質檢查不通過不算失敗，但 `/sdd-drive` 會在實作該 spec 前因此停止。產生了 spec 時，下一步有兩種，由你決定：
+   - 自己輸入 `/sdd-drive`（自動使用 `plan-input.md`）。
+   - 交給 Orca 的「Project Supervisor」監督；需要 Orca 與該 bot，沒有時用上一種。
+
+   也可以改用原生的 `/speckit-plan`，依序逐一執行（要自己把 `plan-input.md` 作為輸入）。
+   sdd-grill 在這裡停止，不執行 `/sdd-drive`，也不啟動或聯絡 bot。
    需求只涉及原則、沒有任何功能時，只建立或修訂 constitution，不產生 spec，`.specify/feature.json` 不變；
    下一步是檢查既有 spec 是否需要依新原則調整。
 
@@ -93,7 +110,7 @@ spec 只寫「做什麼」與「為什麼」。你提到的技術內容分成**�
   確認摘要之後接續時，同樣可以選擇重新開始：只清除進度，已產生的 constitution 與 spec 原樣保留給你處理。
   檢查不通過的原因若是既有 spec 或 constitution 在期間被修改，重跑也會停在同一處：把它還原後再執行，或選擇重新開始。
 - 這次更新前存下的進度無法接續（顯示為無法讀取）；部署更新前，先完成或放棄進行中的討論。
-- 不記錄機密：Claude 只記下「需要什麼」，腳本也會拒絕寫入看起來像密碼、金鑰、權杖的值（樣式比對，無法涵蓋所有情況）。
+- 不記錄機密：agent 只記下「需要什麼」，腳本也會拒絕寫入看起來像密碼、金鑰、權杖的值（樣式比對，無法涵蓋所有情況）。
   進度檔被手動加入這類內容時，腳本把它當成無法讀取、不顯示內容；請自行移除後重新執行，或選擇重新開始（會刪除該檔）。
 - 「專案在上次討論之後有變更」只看三件事：constitution、每份 `spec.md` 的內容，以及 git 的 `HEAD`。
   未 commit 的程式碼變更不會被偵測（constitution 與 spec 的未 commit 修改會）。

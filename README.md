@@ -4,15 +4,15 @@
 
 | 目錄 | 內容 | 安裝位置 |
 |---|---|---|
-| `claude/` | Claude Code 的全域 `CLAUDE.md`，加上以 [Spec Kit](https://github.com/github/spec-kit) 進行規格驅動開發（SDD）的 skill | `~/.claude` |
-| `agy/` | agy（Antigravity）的 plugin `agent-settings`：與 Claude 相同的個人偏好，以及攔截 worker 的 push | `~/.gemini/config/plugins/agent-settings`（有安裝 agy 時） |
+| `claude/` | Claude Code 的全域 `CLAUDE.md`，加上以 [Spec Kit](https://github.com/github/spec-kit) 進行規格驅動開發（SDD）的 skill（Claude 與 agy 共用） | `~/.claude`；skill 另裝到 agy 的 plugin |
+| `agy/` | agy（Antigravity）的 plugin `agent-settings`：與 Claude 相同的個人偏好與 SDD skill，以及攔截 worker 的 push | `~/.gemini/config/plugins/agent-settings`（有安裝 agy 時） |
 | `orca/` | Orca bot 的設定，尚無內容 | 不安裝 |
 
 > **目前狀態**：部署工具（spec 001）已合併進 `main`，Linux 與 Windows 的 CI 都通過，下方的指令已可使用。
 > `claude/` 目前有全域 `CLAUDE.md`（spec 002）、`sdd-init` skill（spec 003）、`sdd-update` skill（spec 004）、`sdd-grill` skill（spec 005）、
 > `sdd-rebuild` skill（spec 007，spec 012 起改以舊專案的 constitution 與 spec 重建）與 `sdd-drive` skill（spec 008）；
 > `CLAUDE.md` 引用的 5 個 SDD skill 都已提供。
-> agy 已有相同的個人偏好與 push 攔截（spec 017）；SDD skill 目前在 agy 還不能使用。
+> agy 已有相同的個人偏好與 push 攔截（spec 017），5 個 SDD skill 也能在 agy 使用（spec 020）。
 
 ## 安裝與更新
 
@@ -36,7 +36,7 @@ irm https://raw.githubusercontent.com/flysangel/agent-settings/main/tools/setup.
 `PATH` 上有 `agy` 時，同一行指令也把 agy 的部分安裝到 `~/.gemini/config/plugins/agent-settings`。
 沒有時輸出一行 `skipped`，其餘照常安裝，結束碼仍是 0；之後才安裝 agy，再執行一次同一行指令即可。
 agy 自己的全域檔案（`hooks.json`、`AGENTS.md`、`config.json`、`GEMINI.md`）不會被修改。
-兩邊的個人偏好都只來自 `claude/CLAUDE.md`。
+兩邊的個人偏好都只來自 `claude/CLAUDE.md`，SDD skill 都只來自 `claude/skills/`；不要直接修改安裝後的檔案。
 
 ## 從舊名稱 claude-settings 更新
 
@@ -111,7 +111,10 @@ Claude 與 agy 兩部分一起移除；agy 已經解除安裝時也一樣。
 
 ## 在專案導入 Spec Kit
 
-安裝後，在要使用 Spec Kit 的專案開啟 Claude Code：
+5 個 SDD skill 在 Claude 與 agy 都以相同的 `/<skill>` 指令使用。`sdd-init`、`sdd-update`、`sdd-rebuild`、`sdd-drive`
+只由維護者啟動；agy 沒有「只能由人啟動」的設定，只能靠 skill 內的規則限制，保證程度比 Claude 低。`sdd-grill` 沒有這項限制。
+
+安裝後，在要使用 Spec Kit 的專案開啟 Claude Code 或 agy：
 
 | 指令 | 作用 |
 |---|---|
@@ -165,8 +168,9 @@ Claude 與 agy 兩部分一起移除；agy 已經解除安裝時也一樣。
 |---|---|
 | `/sdd-grill <需求描述>` | 一次一題追問到 constitution 的原則與每個功能都有結論；你確認摘要後由 Spec Kit 產生 constitution 與 spec，然後停止 |
 
-確認摘要之前不寫入 constitution 與 `specs/`；進度存在不入庫的 `.specify/sdd-grill/`，中斷後再執行會接續。
-產生完畢後 `.specify/feature.json` 指向這一批編號最小的 spec，下一步是 `/sdd-drive`。
+確認摘要之前不寫入 constitution 與 `specs/`；進度存在不入庫的 `.specify/sdd-grill/`，中斷後再執行會接續，也可以換另一家接續。
+產生完畢後 `.specify/feature.json` 指向這一批編號最小的 spec。有產生 spec 時，回報列出兩種下一步，由你決定：
+自己輸入 `/sdd-drive`，或交給 Orca 的「Project Supervisor」監督（需要 Orca 與該 bot，沒有時選前者）。
 技術內容不寫進 spec：整個專案的限制列入 constitution，其餘存成該 spec 的 `plan-input.md`，交給 plan。
 缺少的治理條文（修訂程序、版本規則、遵循檢查）會以建議值列在摘要，同步報告只在回報中呈現；修改過產生的 spec 會重新檢查品質。
 前置需求：專案已導入 Spec Kit（`/sdd-init`）、`uv`。細節見 [claude/skills/sdd-grill/README.md](claude/skills/sdd-grill/README.md)。
@@ -179,10 +183,10 @@ Claude 與 agy 兩部分一起移除；agy 已經解除安裝時也一樣。
 
 只有這一個指令，不需要先在舊專案執行任何指令。舊專案只被讀取、從頭到尾不會被寫入；沒有 spec 或只有部分時，
 從舊專案的文件、設定、測試與程式碼導出，每項需求附依據。確認摘要之前不寫入 constitution 與 `specs/`；全新的需求不納入，
-重建完成後以 `/sdd-grill` 處理。進度存在不入庫的 `.specify/sdd-rebuild/`，中斷後再執行會接續。
+重建完成後以 `/sdd-grill` 處理。進度存在不入庫的 `.specify/sdd-rebuild/`，中斷後再執行會接續，也可以換另一家接續。
 舊 spec 的技術內容會列出，由你決定是否沿用；沿用的依相同規則放到 constitution 或 `plan-input.md`。
 治理條文的建議、同步報告與品質檢查的處理和 `/sdd-grill` 相同。
-完成後下一步是 `/sdd-drive`。前置需求：新專案已導入 Spec Kit（`/sdd-init`）、同時部署 `sdd-grill`、`uv`。
+有產生 spec 時，下一步的兩種選擇和 `/sdd-grill` 相同。前置需求：新專案已導入 Spec Kit（`/sdd-init`）、同時部署 `sdd-grill`、`uv`。
 細節見 [claude/skills/sdd-rebuild/README.md](claude/skills/sdd-rebuild/README.md)。
 
 ## 依序把每份 spec 做到完成
@@ -191,8 +195,9 @@ Claude 與 agy 兩部分一起移除；agy 已經解除安裝時也一樣。
 |---|---|
 | `/sdd-drive` | spec 確認後，依編號一份一份做完 plan、tasks、implement，腳本親自執行測試，再以 Spec Kit 的對照檢查確認沒有漏做，才開始下一份 |
 
-只能由維護者在主 session 輸入。`sdd-drive` 只判定下一步、登記、驗收、執行測試，不啟動模型；主 session 把每一步交給它自己的 subagent，
-agy 的 subagent 與 Orca bot 的 worker 也可使用同一套介面。過程不等核可，只在失敗、驗收不符、對照檢查找到漏做、測試不通過或步驟未結束時
+只由維護者在主 session 輸入。`sdd-drive` 只判定下一步、登記、驗收、執行測試，不啟動模型；主 session 把每一步交給它自己的 subagent
+（Claude 派 Claude 的、agy 派 agy 的，不啟動另一家），Orca bot 的 worker 也可使用同一套介面。
+進度在兩家之間可以接續；另一個指令正在佔用專案時，會顯示是哪一家、從何時、在測試哪份 spec。過程不等核可，只在失敗、驗收不符、對照檢查找到漏做、測試不通過或步驟未結束時
 停止並回報；再輸入一次 `/sdd-drive` 會依檔案與紀錄接續。未結束的步驟一直佔用專案，直到完成或由你明確放棄（放棄不算失敗，變更保留）。
 導入前已全部勾選的 spec 是既有的基準，只測試、不做對照檢查。
 implement 時，標 `[P]` 的任務由多個 subagent 同時執行，最多 5 個；執行者無法啟動 subagent 時依序執行。

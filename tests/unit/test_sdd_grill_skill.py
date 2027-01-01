@@ -827,6 +827,13 @@ def test_readme_covers_the_flow():
         assert needle in readme, needle
 
 
+def test_readme_covers_both_agents_and_the_next_steps():
+    readme = text(README_MD)
+
+    for needle in ("agy", "換另一家", "接續", "draft.json", "save --draft", "/sdd-drive", "Project Supervisor"):
+        assert needle in readme, needle
+
+
 def test_readme_covers_governance_rules_and_the_sync_report():
     readme = text(README_MD)
 

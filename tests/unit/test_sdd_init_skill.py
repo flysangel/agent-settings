@@ -233,6 +233,13 @@ def test_readme_covers_claude_and_agy():
         assert needle in flat, needle
 
 
+def test_readme_says_who_starts_it_in_each_agent():
+    flat = flatten(text(README_MD))
+
+    for needle in ("指令相同", "只由維護者啟動", "只能靠 skill 內的規則限制", "保證程度比 Claude 低", "`tools/deploy.py`"):
+        assert needle in flat, needle
+
+
 def test_readme_says_remove_covers_both_agents():
     content = text(README_MD)
     # A paragraph, list item or table row that ties the command to both agents.

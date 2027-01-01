@@ -8,7 +8,8 @@ spec 確認之後，依編號一份一份地把每份 spec 做完：plan、tasks
 `sdd-drive` 只做四件事：判定下一步、登記步驟、驗收、執行測試。它不啟動模型。
 
 步驟的執行者可以是 Claude 的 subagent、agy 的 subagent，或 Orca bot 派出的 worker。三者使用同一套介面，
-以相同的標準驗收。目前 `/sdd-drive` 只部署在 Claude，只派自己的 subagent。
+以相同的標準驗收。`/sdd-drive` 在 Claude 與 agy 都能使用（`tools/deploy.py` 在 `PATH` 上有 `agy` 時也部署到 agy），
+由哪一家執行就只派哪一家自己的 subagent，不啟動另一家。兩家共用同一份紀錄，停止後可以換另一家接續。
 
 ## 用法
 
@@ -16,18 +17,20 @@ spec 確認之後，依編號一份一份地把每份 spec 做完：plan、tasks
 |---|---|
 | `/sdd-drive` | 從第一份未完成的 spec 的下一個步驟開始，依序做到全部完成或停止 |
 
-- 只能由維護者在主 session 輸入（`disable-model-invocation: true`），Claude 不會主動使用；沒有參數。
+- 兩家的指令相同，沒有參數；只由維護者在主 session 啟動。
+- Claude 以 `disable-model-invocation: true` 保證不會主動使用。agy 沒有這種設定，只能靠 skill 內的規則
+  （維護者沒有要求時先詢問，同意前不執行指令），保證程度較低。
 - 主 session 只協調：執行腳本、派 subagent、回報，不親自做任何步驟。沒有 subagent 可用時回報並停止。
 
 腳本 `scripts/sdd_drive.py` 的指令（一般不需要你自己執行）：
 
 | 指令 | 作用 |
 |---|---|
-| `status` | 唯讀查詢各 spec 的進度與下一步 |
+| `status` | 唯讀查詢各 spec 的進度、下一步與佔用者（`holder`） |
 | `start` | 登記一個步驟、切換到該 spec 的分支並寫出工作說明 |
 | `finish` | 驗收未結束的步驟並記錄結果 |
 | `abandon` | 放棄未結束的步驟，保留所有變更 |
-| `test` | 親自執行該 spec 的測試並記錄結果 |
+| `test --spec <dir> --agent claude\|agy` | 親自執行該 spec 的測試並記錄結果 |
 | `keep-plan` | 記下 `plan-input.md` 的變動不需要重做 plan |
 | `clear` | 清除紀錄 |
 
@@ -74,7 +77,7 @@ spec 確認之後，依編號一份一份地把每份 spec 做完：plan、tasks
 只刪除或重新排列不會停止。兩個選擇：
 
 1. **重做 plan**：你刪除該 spec 的 `plan.md` 與 `tasks.md`（若有）、commit，再輸入 `/sdd-drive`。skill 不會替你刪除。
-2. **維持原樣**（包括 plan 其實已考慮過）：明確告訴 Claude，它以 `keep-plan --spec <dir>` 記下後繼續。
+2. **維持原樣**（包括 plan 其實已考慮過）：明確告訴主 session，它以 `keep-plan --spec <dir>` 記下後繼續。
 
 `plan-input.md` 有無法判讀的行或疑似機密時也會停止（只指出檔案、行號與原因，不顯示內容），須由你修正，
 `keep-plan` 不接受。你自己以 `/speckit-plan` 產生的 plan 沒有套用紀錄，所以會停一次。
@@ -85,7 +88,7 @@ spec 確認之後，依編號一份一份地把每份 spec 做完：plan、tasks
 就會停止，列出每個 checklist 與未完成數量。這不算失敗，不增加失敗次數，也不會替你勾選。兩個選擇：
 
 1. **審完**：勾選全部項目、commit，再輸入 `/sdd-drive`。
-2. **仍要繼續**：看過清單後明確告訴 Claude，它就開始實作。
+2. **仍要繼續**：看過清單後明確告訴主 session，它就開始實作。
    實作結束前不要修改 checklist，否則這次實作會被計為失敗。
 
 - 仍要繼續**只有一次有效**：只適用這份 spec 的這一次 `/sdd-drive`；之後再輸入 `/sdd-drive` 而要進入實作時
@@ -109,6 +112,13 @@ spec 確認之後，依編號一份一份地把每份 spec 做完：plan、tasks
 ## 未結束的步驟與放棄
 
 已開始、未結束的步驟一直佔用專案：沒有時間限制，也不偵測執行者是否仍在執行。
+
+### 顯示佔用者
+
+- 未結束的步驟：`status` 的 `open_step` 顯示由哪一家登記。另一家登記的步驟處理方式相同，不會替它完成，
+  只有你明確表示後才放棄。
+- 正在執行測試：`status` 的 `holder` 顯示由哪一家、從何時、在測試哪份 spec；無法得知時為 `null`。
+  `/sdd-drive` 會再查詢一次，仍被佔用就停止並說明，不做任何變更。
 
 - 再輸入 `/sdd-drive` 時，會顯示這個步驟由誰、何時開始，並詢問你要放棄並接續，或維持佔用。
 - 放棄不算失敗，變更保留在原處。放棄前請先確認執行者已停止，腳本無法替你確認。
@@ -134,7 +144,7 @@ spec 確認之後，依編號一份一份地把每份 spec 做完：plan、tasks
 
 ## 權限確認
 
-依主 session 的權限設定：subagent 沿用它，會跳出確認時需要你回應，否則流程停在那裡。
+依執行本 skill 那一家的權限設定（Claude 的 subagent 沿用主 session 的設定）；跳出確認時需要你回應，否則流程停在那裡。
 
 ## git 與 push
 
@@ -145,9 +155,14 @@ spec 確認之後，依編號一份一份地把每份 spec 做完：plan、tasks
 
 ## 模型的選擇
 
-每次登記步驟前，主 session 依步驟與該 spec 的規模選模型，並寫一句理由：plan 與對照檢查預設 `opus`、
-tasks 預設 `sonnet`、implement 依工作性質（機械性的修改用 `sonnet`，需要新設計或先前失敗時用 `opus`）。
-不一律使用最強的模型。
+每次登記步驟前，主 session 依步驟與該 spec 的規模選模型，並寫一句理由。不一律使用最強的模型。預設如下：
+
+| 步驟 | Claude | agy |
+|---|---|---|
+| plan、對照檢查 | `opus` | `pro` |
+| tasks | `sonnet` | `flash` |
+| implement：機械性的修改 | `sonnet` | `flash` |
+| implement：需要新設計或先前失敗 | `opus` | `pro` |
 
 ## 紀錄
 
@@ -158,11 +173,12 @@ tasks 預設 `sonnet`、implement 依工作性質（機械性的修改用 `sonne
 | `state.json` | 每個步驟的執行者、模型、理由與結果，測試紀錄，既有的基準 |
 | `plan-inputs.json` | 各 spec 的 plan 已套用、以及你決定維持原樣的項目，只存雜湊、不含內容 |
 | `open-step.json` | 未結束步驟開始時的快照，供驗收使用 |
+| `test-run.json` | 測試執行期間記下由哪一家、哪份 spec、何時開始，供顯示佔用者 |
 | `brief.md` | 未結束步驟的工作說明 |
 | `lock` | 單一指令執行期間的鎖 |
 | `.gitignore` | 固定內容，讓整個資料夾不入庫 |
 
-- `open-step.json` 與 `brief.md` 在步驟結束或放棄時刪除。
+- `open-step.json` 與 `brief.md` 在步驟結束或放棄時刪除；`test-run.json` 在測試結束時刪除。
 - 要重設紀錄時請說「清除紀錄」，由 `clear` 處理；有未結束的步驟時須先放棄。`clear` 之後沒有任何 spec 是既有的基準，
   已完成的 spec 會各再測試與對照檢查一次。`plan-inputs.json` 可讀取時保留，無法讀取時移除（之後可能再停一次）。
 - **不要手動刪除這個資料夾**：下一次執行會重新認定既有的基準，可能把本 skill 做過的 spec 誤當成不需要檢查。

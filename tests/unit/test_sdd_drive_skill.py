@@ -396,6 +396,14 @@ def test_readme_covers_the_topics():
         "speckit-implement", "speckit-converge", "/sdd-update")
 
 
+def test_readme_covers_both_agents():
+    raw = README_MD.read_text(encoding="utf-8")
+    has(raw, "Claude 與 agy 都能使用", "disable-model-invocation: true", "保證程度較低",
+        "test --spec <dir> --agent claude\\|agy", "### 顯示佔用者", "`holder`", "test-run.json",
+        "| plan、對照檢查 | `opus` | `pro` |", "| tasks | `sonnet` | `flash` |")
+    assert "只部署在 Claude" not in raw
+
+
 def test_readme_keeps_the_sections_of_specs_014_and_015():
     raw = README_MD.read_text(encoding="utf-8")
     has(raw, "- [constraint] ", "- [not-a-constraint] ", "### plan 之後修改或新增項目", "keep-plan --spec <dir>",

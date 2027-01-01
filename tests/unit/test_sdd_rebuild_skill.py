@@ -524,6 +524,19 @@ def test_stage_9_reports_open_quality_items_from_verify():
         assert words in report, words
 
 
+def test_readme_covers_both_agents_handover_and_both_next_steps():
+    body = text(README_MD)
+    usage = section(body, "## 用法", "## 前置需求")
+    for word in ("Claude", "agy", "/sdd-rebuild", "disable-model-invocation", "保證程度較低"):
+        assert word in usage, word
+    next_steps = section(body, "## 下一步", "## 治理條文")
+    for word in ("/sdd-drive", "Orca", "Project Supervisor", "沒有產生 spec 時不列出"):
+        assert word in next_steps, word
+    resume = section(body, "## 進度與接續")
+    assert "換另一家接續" in resume and "agy" in resume
+    assert "/sdd-update" in section(body, "## 前置需求", "## 流程")
+
+
 def test_readme_explains_the_quality_recheck():
     body = text(README_MD)
     for words in ("重新檢查品質", "`checklists/requirements.md`", "只回報", "品質檢查不通過的項目", "實作該份 spec 前停止"):

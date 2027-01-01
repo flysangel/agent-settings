@@ -276,6 +276,14 @@ def test_readme_covers_claude_and_agy():
         assert needle in flat, needle
 
 
+def test_readme_says_how_each_agent_starts_the_skill():
+    flat = flatten(text(README_MD))
+
+    for needle in ("同一個指令 `/sdd-update`", "`tools/deploy.py`", "agy 沒有這種設定", "保證程度較 Claude 低"):
+        assert needle in flat, needle
+    assert "Claude 不會自行觸發" not in flat
+
+
 def test_readme_says_an_up_to_date_project_still_gets_agy():
     # A paragraph, list item or table row that ties the latest version to adding agy.
     blocks = re.split(r"\n\s*\n|\n(?=\s*[-|])", text(README_MD))
