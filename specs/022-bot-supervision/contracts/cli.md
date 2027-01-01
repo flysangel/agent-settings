@@ -1,0 +1,104 @@
+# Contract: supervise.py 與 check.py
+
+資料格式見 [data-model.md](../data-model.md)，門檻見 [merge-gate.md](./merge-gate.md)。
+
+```text
+uv run <skill>/scripts/supervise.py <command> --project <專案路徑> [選項]
+uv run <skill>/scripts/check.py <專案路徑>
+```
+
+`<專案路徑>` 是維護者的專案目錄；除了 `handover` 從它讀取 commit 與狀態，其他指令只用它找到紀錄。
+
+## 共通規定
+
+- stdout 只有一份 JSON（UTF-8）；失敗時含 `error` 與 `reason`。結束碼：0 成功，1 拒絕或失敗，3 前置條件不足。
+- 不啟動模型，不寫入維護者的目錄，不寫入 `.specify/sdd-drive/`，不 force push、不 reset、不捨棄變更。
+- 以 UTF-8 處理子程序的輸出；指令以參數陣列執行，不經過 shell。Windows 與 Linux 的行為相同。
+- `deliver`、`merge` 與 `sync` 在 clone 有未結束的步驟或未提交的變更時拒絕。中斷後重新執行會從 git 與 GitHub 的實際狀態接續，結果相同。
+- 自由文字符合機密樣式時以 `secret` 拒絕，輸出不含該值。
+
+| `reason` | 意義 | 處理 |
+|---|---|---|
+| `usage` | 用法錯誤 | 修正後重試 |
+| `dependency` | 缺少 `git`、`gh`、已部署的 `sdd-drive` 或 `sdd-grill` | 告知維護者 |
+| `not-handed-over` | 沒有監督中的工作 | 不處理該專案 |
+| `no-origin`、`default-branch` | 沒有 `origin`，或預設分支不是 `main` | 告知維護者 |
+| `workspace-conflict` | clone 的位置已有其他內容 | 告知維護者，不刪除 |
+| `source-dirty` | 要帶入的文件在維護者目錄有未提交的變更 | 紅線 `maintainer-changes` |
+| `docs-conflict`、`diverged`、`remote-changed` | `main`、本地與遠端的內容無法直接接續 | 紅線 `protected-or-diverged` |
+| `secret`、`private` | 文字或差異含疑似機密；對外文字含信箱或本機路徑 | `private` 與自己寫的文字：改寫。差異：紅線 `protected-or-diverged` |
+| `busy` | 有未結束的步驟、未提交的變更，或另一個指令正在執行 | 稍後重試 |
+| `pr-open` | 前一個 PR 還沒有合併 | 先完成它 |
+| `red-line`、`too-early` | 不能採用推薦答案 | 繼續等待 |
+| `limit` | 同一卡點已修補 2 次 | 紅線 `usage-or-repeated-failure` |
+| `gate` | 門檻沒有全部通過；附每項結果 | 依 merge-gate |
+| `records-unreadable` | 紀錄損壞 | 告知維護者，不修改 |
+
+## 指令
+
+| 指令 | 作用 |
+|---|---|
+| `handover` | 驗證專案，建立或沿用 clone，記錄維護者目前的 commit 與未完成的 spec。重複執行不會建立第二個 clone |
+| `status` | 只讀。輸出下一個動作與依據（見下表） |
+| `docs` | 依 research R3 建立文件分支並 commit；沒有差異時輸出 `needed: false` |
+| `sync` | 取得遠端，切換到 `main` 並 fast-forward。有進行中的 PR 時拒絕 |
+| `dispatch --step <id> --session <id>` | 記錄執行者；步驟的其他欄位取自 `open_step` |
+| `deliver (--spec <dir> \| --docs)` | 檢查後 push，建立或更新以 `main` 為 base 的 PR |
+| `judge --spec <dir>\|--docs --item <item> --value <value> --why <text>` | 記錄 bot 對門檻項目的判斷 |
+| `confirm --spec <dir>\|--docs --condition <condition> --text <text>` | 記錄維護者對門檻條件的確認；只在維護者明確回覆後使用 |
+| `gate (--spec <dir> \| --docs)` | 只讀。輸出每項條件的結果 |
+| `merge (--spec <dir> \| --docs)` | 重新檢查門檻，合併、確認、清理分支並更新 `main` |
+| `ask --kind <kind> [--spec <dir>] --background <text> --option <text>… --recommended <n> --scope technical\|requirement` | 登記提問，輸出要發給維護者的文字 |
+| `answer --question <id> --text <text>` | 記錄維護者的回覆 |
+| `adopt --question <id> --why <text>` | 滿 180 秒後採用推薦答案；紅線一律拒絕 |
+| `intervene --spec <dir> --stage <stage> --problem <text> --option <text>… --action <text> --why <text> --scope technical\|requirement [--repair-task <text>]` | 登記介入；超過 2 次時拒絕。`--repair-task` 在 `tasks.md` 結尾附加一項未完成的任務並 commit |
+| `wait --until <UTC> --reason <text>` | 登記等待的期限 |
+| `report --hourly\|--final` | 產生回報文字。加上 `--sent` 時只記錄已送出 |
+| `stop --reason <text>` | 停止追蹤；有進行中的 PR 仍可停止，會列在輸出 |
+
+- `ask` 在已有相同 `kind`、`spec` 與背景的待回覆提問時傳回該筆，不重複登記。
+- `deliver --spec` 要求 `sdd-drive` 的該 spec 是 `done`，且目前分支與 spec 同名。
+- `report --final` 在仍有交付範圍內的 spec 未合併，或有待回覆事項時拒絕。加上 `--sent` 後同時停止追蹤。
+
+## status 的 `action`
+
+由上而下，第一個符合的決定。輸出另含 `specs`、`pr`、`questions`、`interventions`（各卡點次數）、`workspace` 與 `sdd_drive`（原始的 `next`、`open_step`、`dirty`）。
+
+| `action` | 條件 |
+|---|---|
+| `question-due` | 有到期的提問 |
+| `worker-running`、`worker-ended`、`worker-unknown` | 有未結束的步驟；依執行者的狀態區分。`blocked`、`waiting` 與 `done` 都是 `worker-ended` |
+| `testing` | `sdd-drive` 正在執行測試 |
+| `waiting` | 有待回覆的提問，或未到期的 `wait` |
+| `pr` | 有進行中的 PR；附門檻結果 |
+| `docs` | 交付的文件還沒有進入 `main` |
+| `dirty` | clone 有未提交的變更，且 `sdd-drive` 不接受它作為被放棄步驟的延續 |
+| `deliver` | 目前分支的 spec 已完成而沒有合併 |
+| `sync` | 下一份 spec 還沒有分支，而 clone 不在最新的 `main` |
+| `plan-input`、`checklists` | `sdd-drive` 因此停止；都是紅線 |
+| `not-handed-over-spec` | 下一份 spec 不在交付範圍，先問維護者 |
+| `start`、`test` | 執行 `sdd_drive.next` |
+| `final-report` | 交付的 spec 全部完成且已合併 |
+
+`start`、`test` 以外的動作都不執行 `sdd-drive` 的步驟。`sdd-drive` 的其他拒絕原因原樣放在 `sdd_drive.reason`，`action` 為 `blocked`。
+
+## PR
+
+- 標題是 spec 的標題；說明含 spec 的位置、測試指令與結果、介入、採用的推薦答案與由維護者確認的項目。文件 PR 列出帶入的檔案。
+- 先以分支查詢既有的 PR；已存在時只更新說明，不建立第二個。已關閉而未合併時拒絕並告知維護者。
+
+## check.py 的喚醒條件
+
+結束碼 0 喚醒，1 不喚醒。對專案與 clone 只讀取。有交付紀錄時依序判斷：
+
+| 情況 | 喚醒 |
+|---|---|
+| 提問到期、`wait` 到期、總回報到期 | 每個期限一次；6 小時後仍未處理時再一次 |
+| 步驟的執行者已結束或在等待輸入 | 一次 |
+| 步驟 30 分鐘沒有進展 | 一次 |
+| 步驟進行中、測試執行中 | 否 |
+| 只等待紅線的回覆 | 否 |
+| `sdd-drive` 狀態、PR 或 CI 有變化 | 第二次看到相同變化時一次（021 的規則） |
+| 紀錄或狀態無法讀取 | 第二次看到時一次 |
+
+沒有交付紀錄的專案維持 021 的行為；參數、輸出與 `state.json` 的格式相容。已停止追蹤時一律不喚醒。
