@@ -48,10 +48,11 @@ uv run <skill>/scripts/check.py <專案路徑>
 | `dispatch --step <id> --session <id>` | 記錄執行者；步驟的其他欄位取自 `open_step` |
 | `deliver (--spec <dir> \| --docs)` | 檢查後 push，建立或更新以 `main` 為 base 的 PR |
 | `judge --spec <dir>\|--docs --item <item> --value <value> --why <text>` | 記錄 bot 對門檻項目的判斷 |
-| `confirm --spec <dir>\|--docs --condition <condition> --text <text>` | 記錄維護者對門檻條件的確認；只在維護者明確回覆後使用 |
+| `confirm --spec <dir>\|--docs --condition <condition> --question <id> --text <text>` | 記錄維護者對門檻條件的確認；`--question` 是維護者已回覆的提問 |
+| `redo --spec <dir> --question <id>` | 實作中的 spec 被修改而維護者選擇重做時，把最新的文件提交到該 spec 的分支，並移除 `plan.md` 與 `tasks.md` |
 | `gate (--spec <dir> \| --docs)` | 只讀。輸出每項條件的結果 |
-| `merge (--spec <dir> \| --docs)` | 重新檢查門檻，合併、確認、清理分支並更新 `main` |
-| `ask --kind <kind> [--spec <dir>] --background <text> --option <text>… --recommended <n> --scope technical\|requirement` | 登記提問，輸出要發給維護者的文字 |
+| `merge (--spec <dir> \| --docs)` | 重新檢查門檻，更新 spec 的 PR 說明，合併、確認、清理分支並更新 `main` |
+| `ask --kind <kind> [--spec <dir>] [--stage <stage>] --background <text> --option <text>… --recommended <n> --scope technical\|requirement` | 登記提問，輸出要發給維護者的文字 |
 | `answer --question <id> --text <text>` | 記錄維護者的回覆 |
 | `adopt --question <id> --why <text>` | 滿 180 秒後採用推薦答案；紅線一律拒絕 |
 | `intervene --spec <dir> --stage <stage> --problem <text> --option <text>… --action <text> --why <text> --scope technical\|requirement [--repair-task <text>]` | 登記介入；超過 2 次時拒絕。`--repair-task` 在 `tasks.md` 結尾附加一項未完成的任務並 commit |
@@ -59,7 +60,15 @@ uv run <skill>/scripts/check.py <專案路徑>
 | `report --hourly\|--final` | 產生回報文字。加上 `--sent` 時只記錄已送出 |
 | `stop --reason <text>` | 停止追蹤；有進行中的 PR 仍可停止，會列在輸出 |
 
-- `ask` 在已有相同 `kind`、`spec` 與背景的待回覆提問時傳回該筆，不重複登記。
+- `ask` 在已有相同 `kind`、`spec`、`stage` 與背景的待回覆提問時傳回該筆，不重複登記。
+- `ask` 的 `kind` 是 `decision` 或 `usage-or-repeated-failure` 時必須帶交付範圍內的 `--spec`；`--stage` 只能用於後者。不符合時以 `usage` 拒絕。
+  `text` 在 `merge-confirmation` 附上該 spec 的自行決定，在 `spec-change` 附上實作中被修改的文件路徑；涵蓋的內容記在 `question.covers`。
+- `confirm` 的提問不存在、`spec` 不同（`--docs` 為沒有 `spec`）或種類不符時以 `usage` 拒絕，還沒有回覆時以 `not-ready` 拒絕。
+- `redo` 要求提問是該 spec 已回覆的 `spec-change`，且 `covers.files` 等於目前被修改的文件；不同時以 `not-ready` 拒絕，要重新提問。clone 必須在該 spec 的分支，
+  有未結束的步驟或未提交的變更時以 `busy` 拒絕。一次 commit 完成，中斷時不留下部分變更；文件已是最新版本時重複執行不產生 commit。
+  最新版本刪除了 `spec.md` 時以 `not-ready` 拒絕，因為沒有可重做的規格。不 push，PR 保留，之後由 `deliver` 更新。
+- `merge` 對已合併的目標重複執行時傳回原結果；`--spec` 的該 spec 又有未完成的任務，或 `--docs` 還有文件要併入時以 `not-ready` 拒絕，不沿用先前的合併。
+- `handover` 的 commit 與上次相同時，仍會加入 `main` 新增的未完成 spec，並移除維護者的 commit 與 `main` 都已沒有的 spec；範圍有變化就寫入新的事件。
 - `deliver --spec` 要求 `sdd-drive` 的該 spec 是 `done`，且目前分支與 spec 同名。
 - `report --final` 在仍有交付範圍內的 spec 未合併，或有待回覆事項時拒絕。加上 `--sent` 後同時停止追蹤。
 
@@ -70,10 +79,11 @@ uv run <skill>/scripts/check.py <專案路徑>
 | 指令 | 欄位 |
 |---|---|
 | `handover` | `project`（專案鍵）、`source`、`workspace`、`commit`、`specs`、`created`（這次建立了 clone）、`recorded`（這次寫入了事件） |
-| `status` | `action`、`specs`、`pr`、`gate`、`questions`、`interventions`、`workspace`、`sdd_drive`、`worker`、`answer` |
+| `status` | `action`、`specs`、`pr`、`gate`、`questions`、`interventions`、`workspace`、`sdd_drive`、`worker`、`answer`、`changed_documents` |
 | `docs` | `needed`、`branch`、`files` |
 | `sync` | `branch`、`head` |
-| `dispatch`、`judge`、`confirm`、`answer`、`adopt`、`wait` | `event`：寫入的事件；內容相同而已存在時傳回既有的；`decisions` 的確認已不涵蓋新的自行決定時，`confirm` 寫入新的 |
+| `dispatch`、`judge`、`confirm`、`answer`、`adopt`、`wait` | `event`：寫入的事件；內容相同而已存在時傳回既有的 |
+| `redo` | `head`（分支目前的 commit）、`files`（帶入或刪除的文件）、`changed`（這次產生了 commit） |
 | `deliver` | `pr`、`url`、`branch`、`head`、`created`（這次建立了 PR） |
 | `gate` | `passed`、`pr`、`head`、`conditions`：每項為 `name`、`result`、`detail`、`confirmable` |
 | `merge` | `merged`、`pr`、`head`、`main`（合併後 `main` 的 commit） |
@@ -83,9 +93,10 @@ uv run <skill>/scripts/check.py <專案路徑>
 | `stop` | `event`、`open_pr` |
 
 - `gate` 沒有通過時 `merge` 以 `gate` 拒絕並附相同的 `conditions`。
-- `status.pr` 是 `number`、`branch`、`spec`、`head`、`state`、`url`；`status.specs` 是 `sdd-drive` 的清單，另加 `handed_over` 與 `merged`；
+- `status.pr` 是 `number`、`branch`、`spec`、`head`、`state`、`url`；`status.specs` 是 `sdd-drive` 的清單，另加 `handed_over` 與 `merged`（依 data-model.md §4「已合併的 spec」）；
   `status.interventions` 是 `spec`、`stage`、`count` 的清單；`status.questions` 是待回覆的 `question` 事件，另加 `due`；
-  `status.worker` 是 `session` 與 `state`；`status.answer` 是維護者對目前 spec 的 `checklist` 或 `plan-input` 提問最近的回覆。
+  `status.worker` 是 `session` 與 `state`；`status.answer` 只在 `action` 是 `checklists`、`plan-input` 或 `spec-changed` 時有值：維護者對該 spec 同種類提問（`checklist`、`plan-input`、`spec-change`）最近的回覆；
+  `spec-changed` 另外要求提問的 `covers.files` 等於目前被修改的文件。`status.changed_documents` 是實作中被修改的文件路徑，沒有時是空清單。
 - 結束碼 3：`dependency`、`not-handed-over`、`no-origin`、`default-branch`、`workspace-conflict`、`records-unreadable`。其他拒絕是 1。
 - `deliver` 在 push 之前檢查要交付的每一個 commit，含疑似機密時以 `secret` 拒絕並附 `findings`（檔案與行號）；維護者以 `confirm --condition secrets` 確認後才 push。
 
@@ -99,8 +110,9 @@ uv run <skill>/scripts/check.py <專案路徑>
 | `worker-running`、`worker-ended`、`worker-unknown` | 有未結束的步驟；依執行者的狀態區分。`blocked`、`waiting` 與 `done` 都是 `worker-ended` |
 | `testing` | `sdd-drive` 正在執行測試 |
 | `waiting` | 有待回覆的提問，或未到期的 `wait` |
+| `spec-changed` | 進行中的 spec 的文件被維護者修改，且沒有涵蓋目前版本的 `spec-version` 確認；PR 已在 GitHub 合併時不適用。紅線 `spec-change` |
 | `pr` | 有進行中的 PR，而且它的內容已交付完：spec 沒有待做的步驟，clone 也沒有未交付的 commit 或未提交的變更；附門檻結果 |
-| `docs` | 交付的文件還沒有進入 `main`，且沒有做到一半的 spec；在 spec 進行中重新交付的文件，於該 spec 合併後處理 |
+| `docs` | 交付的文件還沒有進入 `main`，且沒有做到一半的 spec；在 spec 進行中重新交付的其他文件，於該 spec 合併後處理 |
 | `dirty` | clone 有未提交的變更，且 `sdd-drive` 不接受它作為被放棄步驟的延續 |
 | `deliver` | 目前分支的 spec 已完成而沒有合併 |
 | `sync` | 下一份 spec 還沒有分支，而 clone 不在最新的 `main` |
@@ -114,6 +126,8 @@ uv run <skill>/scripts/check.py <專案路徑>
 ## PR
 
 - 標題是 spec 的標題；說明含 spec 的位置、測試指令與結果、介入、採用的推薦答案與由維護者確認的項目。文件 PR 列出帶入的檔案。
+- spec 的 PR 在合併之前由 `merge` 重新產生說明，所以交付之後才登記的介入、採用與確認也會列入；更新失敗時不合併。`spec.md` 的標題取自交付的 commit。
+- 回報列出 `merge.unapplied` 的文件：維護者修改過而合併的版本沒有實作。
 - 先以分支查詢既有的 PR；已存在時只更新說明，不建立第二個。已關閉而未合併時拒絕並告知維護者。
 
 ## check.py 的喚醒條件

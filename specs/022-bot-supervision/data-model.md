@@ -31,22 +31,32 @@
 | `type` | 其他欄位 | 說明 |
 |---|---|---|
 | `handover` | `source`、`workspace`、`commit`、`specs` | 監督工作。`specs` 是當時未完成的 spec |
-| `dispatch` | `spec`、`phase`、`step`、`agent`、`model`、`session`、`reason` | 步驟的執行者 |
-| `delivery` | `branch`、`spec`（文件 PR 為 `null`）、`pr`、`head` | 每次 push 後一筆 |
-| `question` | `kind`、`spec`、`background`、`options`、`recommended`、`scope` | 待決定事項 |
+| `dispatch` | `spec`、`phase`、`step`、`started_at`、`agent`、`model`、`session`、`reason` | 步驟的執行者；`step` 與 `started_at` 一起識別步驟 |
+| `delivery` | `branch`、`spec`（文件 PR 為 `null`）、`pr`、`head`、`files` | 每次 push 後一筆。`files` 是文件 PR 帶入的檔案，spec 的 PR 為 `null` |
+| `question` | `kind`、`spec`、`stage`、`background`、`options`、`recommended`、`scope`、`covers` | 待決定事項。`stage` 只用於卡點達上限的提問，其他為 `null` |
 | `answer` | `question`、`text` | 維護者的回覆 |
 | `adoption` | `question`、`option`、`why` | 逾時後採用推薦答案 |
 | `intervention` | `spec`、`stage`、`problem`、`options`、`action`、`why`、`scope`、`repair_task` | bot 自行處理 |
 | `judgement` | `spec`、`item`、`value`、`why`、`head` | 門檻中由 bot 判斷的項目 |
-| `confirmation` | `spec`、`condition`、`text`、`head` | 維護者確認某個門檻條件 |
+| `confirmation` | `spec`、`condition`、`question`、`text`、`head` | 維護者確認某個門檻條件；`question` 是已回覆的提問 |
 | `wait` | `until`、`reason` | 等待用量重置或 CI 出現 |
-| `merge` | `pr`、`spec`、`head` | 已確認合併並完成清理 |
+| `merge` | `pr`、`spec`、`head`、`commit`、`unapplied` | 已確認合併並完成清理。`commit` 是 `main` 上的合併 commit；`unapplied` 是維護者修改過而這次沒有實作的文件路徑，沒有時是空清單 |
 | `report` | `kind`（`hourly`、`final`） | 已送出的回報 |
 | `stop` | `reason` | 停止追蹤 |
+
+`files` 是 `{路徑: [mode, 物件編號]}`。`question.covers` 是提問當時的事實（research R15），由 `ask` 填入：
+
+| `question.kind` | `covers` |
+|---|---|
+| `merge-confirmation`，有 `spec` | `{"decisions": [事件 id]}`：該 spec 所有 `scope: requirement` 的 `adoption` 與 `intervention` |
+| `spec-change`，有 `spec` | `{"files": {路徑: [mode, 物件編號] 或 null}}`：實作中被修改的文件與最新版本，`null` 是已刪除；沒有時是空物件 |
+| 其他 | `null` |
 
 驗證規則：
 
 - `options` 至少兩個，`recommended` 是其中一個。`scope` 是 `technical` 或 `requirement`；需求取捨與規格邊界 MUST 用 `requirement`。
+- `kind` 是 `decision` 或 `usage-or-repeated-failure` 時，`spec` MUST 在交付範圍內。
+- `confirmation.question` MUST 是已有 `answer`、`spec` 相同且種類符合條件的提問（對應見 [merge-gate.md](./contracts/merge-gate.md)）。
 - `question.kind` 是 `decision`，或下列紅線之一。
 
 | 紅線 | FR-013 |
@@ -68,9 +78,18 @@
 - **監督中**：最近一次 `handover` 之後沒有 `stop`。重新交付時沿用同一個 clone，先前的事件仍保留。
 - **待回覆**：沒有對應 `answer` 或 `adoption` 的 `question`。
 - **到期**：待回覆、`kind` 是 `decision`，且已滿 180 秒。紅線永遠不會到期。
-- **卡點次數**：同一 `spec` 與 `stage` 的 `intervention` 數，從最近一次與該 spec 有關的 `answer` 之後計算。上限為 2。
+- **卡點次數**：同一 `spec` 與 `stage` 的 `intervention` 數，從最近一次回覆同一 `spec` 與 `stage` 的 `usage-or-repeated-failure` 提問之後計算。上限為 2。
 - **進行中的 PR**：最近一次 `delivery` 沒有對應的 `merge`。最多一個。
-- **總回報到期**：監督中，距離最近一次 `report` 或 `handover` 滿一小時。
+- **總回報到期**：監督中，距離這次監督最近一次 `report` 滿一小時；還沒有 `report` 時從這次監督的第一個 `handover` 計算。這次監督從最近一次 `stop` 之後開始。
+- **回報範圍**：最近一次 `kind: final` 的 `report` 之後的所有事件；沒有時是全部。
+- **自行決定**：`scope: requirement` 的 `adoption`（取其提問的 `spec` 與 `scope`）與 `intervention`，只以 `spec` 判斷屬於哪一份。
+
+下列狀態不由事件推得，直接讀取 git 與 `sdd-drive`（research R15）：
+
+- **已合併的 spec**：`sdd-drive` 是 `done`、clone 沒有它的分支，也沒有它的未合併 PR。
+- **進行中的 spec**：在交付範圍內，且 clone 有它的分支或有它的未合併 PR。
+- **待併入的文件**：三方比較的結果；只用事件取得已合併的文件 PR 帶入了什麼。
+- **實作中被修改的文件**：進行中 spec 的文件，其最新版本不同於分支頂端與分支的分岔點。
 
 ## 5. 一份 spec 的流程
 
@@ -83,4 +102,6 @@
 ```
 
 - 已交付而未合併時 MUST NOT 開始下一份 spec。
-- `judgement` 與 `confirmation` 只在 `head` 等於 PR 目前的 commit 時有效；`decisions` 的 `confirmation` 之後若有新的自行決定也失效。
+- 實作中的 spec 被維護者修改時 MUST NOT 合併：`redo` 之後回到 plan，或由維護者確認以舊版合併。
+- `judgement` 與 `confirmation` 只在 `head` 等於 PR 目前的 commit 時有效，`spec-version` 除外。`decisions` 的確認還要求目前的自行決定都在 `covers.decisions` 內；
+  `spec-version` 的確認要求目前被修改的文件與 `covers.files` 完全相同，不比對 `head`。

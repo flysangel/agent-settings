@@ -16,13 +16,16 @@
 | `leftovers` | 3 | bot 判斷：沒有除錯殘留 | 是 |
 | `acceptance` | 4 | bot 判斷：`tasks.md` 的備註沒有需要維護者親自驗收的阻斷事項 | 是 |
 | `risk` | 4 | bot 判斷 `low` 才通過；`high` 的範圍見 research R7 | 是 |
-| `decisions` | 5 | 該 spec 沒有 `scope: requirement` 的 `adoption` 或 `intervention`；未指明 spec 的，從最近一次 spec 的合併之後計入 | 是 |
+| `decisions` | 5 | 該 spec 沒有 `scope: requirement` 的 `adoption` 或 `intervention` | 是 |
+| `spec-version` | 3、FR-013 | 實作期間維護者沒有修改這份 spec 的文件（data-model.md §4）；有修改時是 `fail` 並列出路徑 | 是 |
+| `questions` | FR-013 | 沒有待回覆的提問；有時是 `pending` 並列出編號，不分 spec 與種類 | 否 |
 
 受保護的檔案：constitution、所有 `spec.md`、`checklists/`、`plan-input.md`、其他 spec 的資料夾、Spec Kit 的檔案（與 `sdd_drive.py` 的 `PROTECTED_DIRS`、`PROTECTED_FILES` 相同）與兩家的 `speckit-*` skill。
+這份 spec 的文件在分支頂端與維護者的最新版本相同時（`redo` 帶入），不算意外改動。
 
 ## 文件 PR
 
-- `ci`、`platforms`、`pull-request`、`secrets` 與上表相同。
+- `ci`、`platforms`、`pull-request`、`secrets`、`questions` 與上表相同。
 - `content`：差異只有 research R3 列出的檔案，且與交付的 commit 逐位元組相同。不能由維護者在對話中代替，必須重新交付。
 
 ## 結果的處理
@@ -34,7 +37,11 @@
 | `tests`、`ci` 為 `fail` | 依介入規則修補，最多 2 次；沒有設定 CI 時改問維護者 |
 | `pull-request` 為 `fail` | 依原因處理；衝突是紅線 |
 | `protected`、`secrets` 為 `fail` | 紅線 `protected-or-diverged` |
+| `questions` 為 `pending` | 結束該回合，等維護者回覆 |
+| `spec-version` 為 `fail` | 紅線 `spec-change`：保留 PR，詢問依新版重做（`redo`）或以舊版合併（`confirm`） |
 | 其他 `fail` | 保留 PR，以 `merge-confirmation` 提問並說明原因 |
 
-- `confirm` 只能用於「可確認」的條件，且綁定 PR 目前的 commit。`decisions` 的確認只涵蓋它之前的自行決定，之後有新的就必須重新確認。確認後由 `merge` 重新檢查其餘條件再合併。
+- `confirm` 只能用於「可確認」的條件，且綁定 PR 目前的 commit；`spec-version` 改為綁定文件的版本。
+  必須指出維護者已回覆的提問：`protected` 與 `secrets` 用 `protected-or-diverged`，`spec-version` 用 `spec-change`，其餘用 `merge-confirmation`。
+  `decisions` 與 `spec-version` 的確認只涵蓋提問時記下的內容，之後有新的決定或修改就必須重新提問。確認後由 `merge` 重新檢查其餘條件再合併。
 - 合併時指定已檢查的 commit，檢查之後有新的 push 就會失敗。

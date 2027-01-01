@@ -11,6 +11,7 @@
 | 保持工作區乾淨 | 在專用工作目錄進行，不更動管理者的目錄 | FR-004、FR-005 |
 | 新增一項 | 只有 bot push 與合併；執行步驟的 agent 不得 push | FR-007 |
 | 紅線 | 加上 checklist 有未勾選的項目、`plan-input.md` 有尚未套用或無法判讀的項目；管理者未提交的改動限定為會受影響的 | FR-013 |
+| 紅線 | 實作中的 spec 被管理者修改時停止並保留 PR，詢問依新版重做或以舊版合併 | FR-013、research R15 |
 | 合併門檻第 4 項 | 加上高風險的範圍，以及在跨家驗證提供之前等管理者確認 | research R7 |
 | 合併門檻第 5 項 | 自行決定需求取捨或規格邊界時保留 PR；其他技術決定照常合併 | FR-009 |
 | 切回主分支更新 | 指專用工作目錄 | FR-004 |
@@ -32,6 +33,9 @@
   8. `adopt` 前先確認對話中沒有維護者的回覆。之後才收到的不同意見，等目前的步驟結束再處理。
   9. 沒有需要處理的事項時回 `NO_REPLY`。
   10. 結案回報送出後移除 automation；clone 保留。
+  11. `spec-changed`：以紅線 `spec-change` 提問並說明哪些文件被修改。維護者選擇重做時 `redo`，選擇以舊版合併時 `confirm --condition spec-version`；不自行選擇。
+  12. 提問的 `--spec` 與 `--stage`：`decision` 一律指明 spec，影響整個專案的記在進行中或下一份；`limit` 之後的提問帶該卡點的 `--stage`，用量的提問不帶。
+  13. `confirm` 帶維護者已回覆的提問編號；沒有對應的提問時先提問。
 - `README.md`：繁體中文簡述，包含 clone 的位置與紀錄的位置。
 - `scripts/supervise.py`、`scripts/check.py`：`dependencies = []`，只用標準函式庫。
 
