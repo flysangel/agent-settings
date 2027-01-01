@@ -1,5 +1,5 @@
 {
   "name": "agent-settings",
-  "version": "1.0.0",
-  "description": "Personal preferences shared with Claude, and a guard that stops agy workers from pushing."
+  "version": "1.1.0",
+  "description": "Personal preferences and SDD skills shared with Claude, and a guard that stops agy workers from pushing."
 }

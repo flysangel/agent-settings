@@ -13,7 +13,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
 HOME_FILES = {
     "CLAUDE.md": "# Global preferences\n",
-    "skills/sdd-init/SKILL.md": "init\n",
+    "skills/sdd-init/SKILL.md": "---\nname: sdd-init\n---\ninit\n",
 }
 
 

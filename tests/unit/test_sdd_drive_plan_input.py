@@ -308,7 +308,7 @@ def test_the_first_write_of_the_records_notes_the_items_of_the_baseline(m, tmp_p
     commit_all(root)
     assert status(m, root)["plan_inputs"] == []  # no records yet: the baseline counts as applied
     assert not state_file(root).exists() and not inputs_file(root).exists()
-    assert drive(m, root, "test", "--spec", SPEC).json["passed"]
+    assert drive(m, root, "test", "--spec", SPEC, "--agent", "claude").json["passed"]
     noted = {"applied": hashes(m, ITEMS), "kept": []}
     assert read_state(root)["baseline"] == [SPEC]
     assert recorded(root) == {SPEC: noted}
@@ -332,7 +332,7 @@ def test_a_start_as_the_first_write_notes_the_baseline_too(m, tmp_path):
 ])
 def test_a_baseline_spec_stops_when_its_items_change_after_the_first_write(m, tmp_path, before, after):
     root = baseline_project(tmp_path, before)
-    assert drive(m, root, "test", "--spec", SPEC).json["passed"]
+    assert drive(m, root, "test", "--spec", SPEC, "--agent", "claude").json["passed"]
     assert inputs_file(root).exists() is (before is not None)
     data = status(m, root)
     assert (data["plan_inputs"], data["next"]["action"], data["next"]["spec"]) == ([], "start", OTHER)
@@ -351,7 +351,7 @@ def test_a_new_plan_does_not_hide_items_added_to_a_baseline_spec(m, tmp_path):
     root = baseline_project(tmp_path, None)
     write_input(root, "- [constraint] Beta\n", OTHER)
     commit_all(root)
-    assert drive(m, root, "test", "--spec", SPEC).json["passed"]
+    assert drive(m, root, "test", "--spec", SPEC, "--agent", "claude").json["passed"]
     run_phase(m, root, OTHER, "plan")  # writes the first plan-inputs.json
     assert list(recorded(root)) == [OTHER]
     write_input(root, "- [constraint] New\n")
@@ -394,7 +394,7 @@ def test_unreadable_plan_inputs_stop_every_command_until_clear(m, tmp_path, raw)
     write_state(root, blank_state())
     inputs_file(root).write_bytes(raw)
     state = state_file(root).read_bytes()
-    for argv in (("status",), ("test", "--spec", SPEC), ("keep-plan", "--spec", SPEC),
+    for argv in (("status",), ("test", "--spec", SPEC, "--agent", "claude"), ("keep-plan", "--spec", SPEC),
                  ("start", "--spec", SPEC, "--phase", "plan", "--agent", "claude", "--model", "opus", "--reason", "x"),
                  ("finish", "--id", "1", "--status", "completed", "--summary", "x")):
         result = drive(m, root, *argv)
@@ -517,7 +517,7 @@ def test_a_problem_stops_the_next_step_and_shows_no_content(m, tmp_path, text, p
 def test_test_refuses_while_items_are_not_applied(m, tmp_path):
     root = project(tmp_path, plan=True, tasks=(1, 1))
     write_state(root, blank_state())
-    refused = drive(m, root, "test", "--spec", SPEC).json
+    refused = drive(m, root, "test", "--spec", SPEC, "--agent", "claude").json
     assert (refused["reason"], refused["plan_inputs"]) == ("plan-input", [entry(unapplied=ITEMS)])
 
 

@@ -7,14 +7,17 @@
 
 | 指令 | 作用 |
 |---|---|
-| `/sdd-rebuild <舊專案路徑>` | 在新專案重建；沒有給路徑時 Claude 會問你，不會自行搜尋 |
+| `/sdd-rebuild <舊專案路徑>` | 在新專案重建；沒有給路徑時會問你，不會自行搜尋 |
 
-- 只能由維護者輸入 `/sdd-rebuild` 啟動（`disable-model-invocation: true`）。
+- Claude 與 agy 用同一個指令；agy 的部分由 `tools/deploy.py` 安裝（`PATH` 上有 `agy` 時）。
+- 只由維護者啟動：輸入 `/sdd-rebuild` 或明確要求執行。Claude 另以 `disable-model-invocation: true` 阻止模型自行啟動；
+  agy 沒有這種設定，只靠 skill 內的規則，保證程度較低。
 - 只有這一個指令：不需要先在舊專案執行任何指令，舊專案也不必導入 Spec Kit。
 
 ## 前置需求
 
-- 新專案已導入 Spec Kit（沒有時請先執行 `/sdd-init`）。
+- 新專案已導入 Spec Kit（沒有時請先執行 `/sdd-init`）。執行中的那一家缺少 `speckit-*` skill 時，
+  列出缺少的項目並停止，請你執行 `/sdd-update`；不會改用另一家的檔案。
 - `uv`：腳本 `scripts/sdd_rebuild.py` 一律以 `uv run` 執行，只用 Python 標準函式庫。
 - 同時部署 `sdd-grill`：腳本載入它的 Spec Kit 狀態檢查與機密樣式。缺少時所有指令都會停止。
 
@@ -24,13 +27,21 @@
    與 `plan-input.md`）。舊的 `plan.md` 不讀。
 2. 舊專案沒有 spec 或只有部分時，從文件、設定、測試與程式碼導出；每項需求附依據，疑點另列，過大時先縮小範圍。
 3. 逐項決定保留、修改、合併或捨棄，一次一題並附建議；全新的需求不納入，重建完成後以 `/sdd-grill` 處理。
-   技術內容另外決定（見[下一節](#技術內容)）。
+   技術內容另外決定（見[技術內容](#技術內容)）。
 4. 確認摘要後，才經 `speckit-constitution` 與 `speckit-specify` 在新專案產生文件；確認前新專案的
    constitution 與 `specs/` 都不會改變。
    比對後修改過 spec 時，會依最後版本重新檢查品質，只更新 `checklists/requirements.md` 的勾選標記；
    仍不通過的只回報，不會為此再改 spec。
-5. 結束時列出每份 spec 的位置、順序與要交給 plan 的內容，以及 constitution 同步報告的重點；下一步是 `/sdd-drive`。
+5. 結束時列出每份 spec 的位置、順序與要交給 plan 的內容，以及 constitution 同步報告的重點。
    品質檢查不通過的項目也會列出，`/sdd-drive` 會因它們在實作該份 spec 前停止；沒有可讀取的品質檢查檔案時會說明。
+   有產生 spec 時，最後列出兩種下一步（見[下一節](#下一步)）。
+
+## 下一步
+
+由你決定，skill 不會自行開始任何一種，也不啟動或聯絡 bot；沒有產生 spec 時不列出。
+
+1. 自己輸入 `/sdd-drive`，它會自動使用各 spec 的 `plan-input.md`。
+2. 交給 Orca 的「Project Supervisor」監督；需要 Orca 與該 bot，沒有時選 1。
 
 ## 治理條文與同步報告
 
@@ -73,3 +84,5 @@ spec 不含技術內容。舊 spec 與舊 `plan-input.md` 中的技術內容會�
 進度存在新專案的 `.specify/sdd-rebuild/`（不入庫，完成後清除）。中斷後再次執行 `/sdd-rebuild` 會從上次的位置接續，
 已產生的 spec 不會重複產生。進度是由舊版寫入時會請你確認後清除並重新開始；
 因此這次更新前存下的進度無法接續，部署更新前先完成或放棄進行中的重建。
+
+可以換另一家接續：Claude 與 agy 讀寫同一份進度，在另一家於同一個新專案執行 `/sdd-rebuild` 即可（該家也要有 `speckit-*` skill）。

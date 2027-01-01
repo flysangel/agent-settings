@@ -171,9 +171,8 @@ def test_every_rule_naming_a_question_tool_labels_both_tools():
             assert label in rule, rule
 
 
-def test_sdd_preamble_says_the_sdd_skills_are_claude_only():
-    lines = dict(parse_sections(read_text()))["規格驅動開發"]
-    first_rule = next(i for i, l in enumerate(lines) if l.startswith("- "))
-    preamble = "\n".join(lines[:first_rule])
+def test_no_line_says_the_sdd_skills_are_claude_only():
+    text = read_text()
 
-    assert "SDD skill 目前只在 Claude 提供" in preamble
+    assert "SDD skill 目前只在 Claude 提供" not in text
+    assert "使用 agy 時請我改在 Claude 執行" not in text

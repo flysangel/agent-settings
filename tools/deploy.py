@@ -4,8 +4,9 @@
 # ///
 """Deploy claude/ into ~/.claude and, when agy is installed, the agy plugin into ~/.gemini/config.
 
-The plugin is agy/plugins/ plus the shared preferences (claude/CLAUDE.md) as its rules file. Both parts
-are planned before anything is written, so a conflict in one of them leaves both untouched.
+The plugin is agy/plugins/ plus the shared preferences (claude/CLAUDE.md) as its rules file and the
+skills (claude/skills/), whose SKILL.md files are adapted to agy. Both parts are planned before anything
+is written, so a conflict or an unusable source in one of them leaves both untouched.
 
 Usage:
     uv run tools/deploy.py                   install or update
@@ -47,6 +48,7 @@ OLD_TMP_SUFFIX = ".claude-settings-tmp"
 OLD_DEFAULT_ORIGIN = "https://github.com/flysangel/claude-settings.git"
 
 AGY_RULES = "plugins/agent-settings/rules/AGENTS.md"  # in agy's target; the content is claude/CLAUDE.md
+AGY_PLUGIN = "plugins/agent-settings"  # in agy's target
 AGY_SKIPPED = "agy (no agy command on PATH; install agy, then run this again)"
 
 IGNORED_NAMES = {".gitkeep", "__pycache__"}  # files or folders, at any depth
@@ -85,7 +87,35 @@ def scan_source(source: Path) -> dict[str, bytes]:
     return files
 
 
-def agy_source(source: Path, shared: dict[str, bytes]) -> dict[str, bytes]:
+def agy_skill(rel: str, data: bytes, folder: str) -> bytes:
+    """A SKILL.md as agy needs it. rel names the source file; folder is where the skill is installed.
+
+    agy hides a skill that only the maintainer may start, and does not expand ${CLAUDE_SKILL_DIR}.
+    Nothing else changes, line endings included.
+    """
+    try:
+        lines = data.decode("utf-8").split("\n")
+    except UnicodeDecodeError as error:
+        raise DeployError(f"not UTF-8: claude/{rel}") from error
+    fences = [number for number, line in enumerate(lines) if line.removesuffix("\r") == "---"]
+    if len(fences) < 2 or fences[0] != 0:
+        raise DeployError(f"no frontmatter between two --- lines: claude/{rel}")
+    end = fences[1]
+    head = [line for line in lines[:end] if line.removesuffix("\r") != "disable-model-invocation: true"]
+    text = "\n".join(head + lines[end:])
+    if "${CLAUDE_SKILL_DIR}" in text:
+        if any(char in folder for char in '"$`'):
+            raise DeployError(
+                f"claude/{rel} needs the install path, which cannot be used in a command "
+                f'because it contains ", $ or a backtick: {folder}'
+            )
+        text = text.replace("${CLAUDE_SKILL_DIR}", folder)
+    if "${CLAUDE_" in text:
+        raise DeployError(f"agy cannot expand a ${{CLAUDE_...}} variable left in claude/{rel}")
+    return text.encode("utf-8")
+
+
+def agy_source(source: Path, shared: dict[str, bytes], target: Path) -> dict[str, bytes]:
     """The files of the agy part, keyed by their path in agy's target. source is the claude/ folder."""
     files = {f"plugins/{rel}": data for rel, data in scan_source(source.parent / "agy" / "plugins").items()}
     if AGY_RULES in files:
@@ -93,6 +123,17 @@ def agy_source(source: Path, shared: dict[str, bytes]) -> dict[str, bytes]:
     if "CLAUDE.md" not in shared:
         raise DeployError("the shared preferences are missing: claude/CLAUDE.md")
     files[AGY_RULES] = shared["CLAUDE.md"]
+    for rel, data in shared.items():
+        parts = rel.split("/")
+        if parts[0] != "skills":
+            continue
+        dest = f"{AGY_PLUGIN}/{rel}"
+        if dest in files:
+            raise DeployError(f"two sources for one file: agy/{dest} and claude/{rel}")
+        if len(parts) == 3 and parts[2] == "SKILL.md":
+            folder = target.absolute().joinpath(*dest.split("/")[:-1]).as_posix()
+            data = agy_skill(rel, data, folder)
+        files[dest] = data
     return files
 
 
@@ -451,7 +492,8 @@ def install(layout: Layout, source_dir: Path, replace: bool, clone: Move, record
     parts = [claude]
     has_agy = shutil.which("agy") is not None
     if has_agy:
-        parts.append(InstallPart.prepare(agy_layout(layout.target), agy_source(source_dir, shared)))
+        agy = agy_layout(layout.target)
+        parts.append(InstallPart.prepare(agy, agy_source(source_dir, shared, agy.target)))
 
     conflicts = [conflict for part in parts for conflict in part.conflicts()]
     if conflicts and not replace:

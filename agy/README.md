@@ -1,8 +1,8 @@
 # agy
 
-這個目錄存放 agy（Antigravity）的設定：一個名為 `agent-settings` 的 plugin，提供共用偏好與 push 攔截。
+這個目錄存放 agy（Antigravity）的設定：一個名為 `agent-settings` 的 plugin，提供共用偏好、push 攔截與五個 SDD skill。
 
-`agy/plugins/` 會部署到 `~/.gemini/config/plugins/`；本 README 不部署。
+`agy/plugins/` 會部署到 `~/.gemini/config/plugins/`；SDD skill 的來源是 `claude/skills/`，部署到同一個 plugin 的 `skills/`；本 README 不部署。
 
 ## 部署的檔案
 
@@ -14,6 +14,15 @@
 | `hooks.json` | `agy/plugins/agent-settings/hooks.json` | push 攔截的 `PreToolUse` hook |
 | `hooks/block_push.py` | `agy/plugins/agent-settings/hooks/block_push.py` | 判斷是否攔截 |
 | `rules/AGENTS.md` | `claude/CLAUDE.md` | 與 Claude 共用的偏好，內容相同 |
+| `skills/<skill>/SKILL.md` | `claude/skills/<skill>/SKILL.md` | 五個 SDD skill（`sdd-init`、`sdd-update`、`sdd-grill`、`sdd-rebuild`、`sdd-drive`），經下列改寫 |
+| `skills/<skill>/` 的其他檔案 | `claude/skills/<skill>/` 的同一位置 | 腳本與說明，內容相同 |
+
+部署時 `SKILL.md` 只有兩項改寫：
+
+1. 刪除 frontmatter 的 `disable-model-invocation: true` 這一行，否則 agy 會隱藏該 skill。
+2. 把 `${CLAUDE_SKILL_DIR}` 換成該 skill 安裝資料夾的絕對路徑，因為 agy 不會展開它。
+
+不要直接修改安裝後的檔案；要改就改本 repo 的來源，再重新部署。
 
 共用偏好只改 `claude/CLAUDE.md`。不要在本目錄新增 `rules/AGENTS.md`，否則同一個目標有兩個來源，部署工具會以錯誤停止。
 

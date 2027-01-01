@@ -1,7 +1,7 @@
 # sdd-update
 
 把目前專案中由 `/sdd-init` 導入的 [Spec Kit](https://github.com/github/spec-kit) 更新到當下最新的穩定版，
-並保留你改過的檔案。只由維護者手動執行，Claude 不會自行觸發。
+並保留你改過的檔案。只由維護者啟動。
 
 ## 用法
 
@@ -12,6 +12,10 @@
 沒有任何參數：一律更新到執行當下的最新穩定版，不能指定版本，也不能降版。
 已是最新穩定版、且專案已有 Claude 與 agy 兩家時只回報版本，不產生任何異動（只有 Claude 的專案見下一節）；
 專案的版本比最新穩定版還新時不會降版。
+
+Claude 與 agy 用同一個指令 `/sdd-update`。`agy` 在 `PATH` 上時，`tools/deploy.py` 會把這個 skill 安裝到 agy 的 plugin。
+Claude 以 skill 的設定限制只能由你啟動；agy 沒有這種設定，只能靠 skill 內的規則在開始前確認是你要求的，
+因此保證程度較 Claude 低。
 
 完成後會回報版本變化，以及每一個被更新（`updated`）、建立（`created`）、移除（`removed`）與保留（`kept`）的檔案。
 

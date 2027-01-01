@@ -137,7 +137,7 @@ def test_loading_the_module_does_nothing(tmp_path, monkeypatch, capsys):
 def test_stdout_is_one_json_object_utf8_lf_indent_2(sdd_grill, grill_project):
     root = grill_project()
 
-    result = run_grill(sdd_grill, root, "check")
+    result = run_grill(sdd_grill, root, "check", "--agent", "claude")
 
     assert result.code == 0
     raw = result.raw
@@ -150,7 +150,7 @@ def test_stdout_is_one_json_object_utf8_lf_indent_2(sdd_grill, grill_project):
 def test_failure_puts_the_same_sentence_in_json_and_stderr(sdd_grill, grill_project):
     root = grill_project(speckit=False)
 
-    result = run_grill(sdd_grill, root, "check")
+    result = run_grill(sdd_grill, root, "check", "--agent", "claude")
 
     assert result.code == 3
     assert result.out["error"]
@@ -364,7 +364,7 @@ INCOMPLETE_SENTENCE = (
 def test_check_without_specify_folder(sdd_grill, grill_project):
     root = grill_project(speckit=False)
 
-    result = run_grill(sdd_grill, root, "check")
+    result = run_grill(sdd_grill, root, "check", "--agent", "claude")
 
     assert result.code == 3
     assert result.out["speckit"] == "missing"
@@ -388,19 +388,23 @@ def test_check_with_incomplete_speckit(sdd_grill, grill_project, omit):
     root = grill_project(omit=omit)
     before = snapshot(root)
 
-    result = run_grill(sdd_grill, root, "check")
+    result = run_grill(sdd_grill, root, "check", "--agent", "claude")
 
     assert result.code == 3
     assert result.out["speckit"] == "incomplete"
     assert result.out["missing"] == sorted(omit)
-    assert result.out["error"] == INCOMPLETE_SENTENCE
+    if result.out["reason"] == "agent-missing":
+        assert all("/skills/" in rel for rel in omit)
+    else:
+        assert result.out["reason"] == "speckit-incomplete"
+        assert result.out["error"] == INCOMPLETE_SENTENCE
     assert snapshot(root) == before
 
 
 def test_check_with_complete_speckit(sdd_grill, grill_project):
     root = grill_project()
 
-    result = run_grill(sdd_grill, root, "check")
+    result = run_grill(sdd_grill, root, "check", "--agent", "claude")
 
     assert result.code == 0
     assert result.out == {
@@ -428,7 +432,7 @@ def test_check_with_complete_speckit(sdd_grill, grill_project):
 def test_check_constitution_state(sdd_grill, grill_project, content, expected):
     root = grill_project(constitution=content)
 
-    assert run_grill(sdd_grill, root, "check").out["constitution"] == expected
+    assert run_grill(sdd_grill, root, "check", "--agent", "claude").out["constitution"] == expected
 
 
 def test_check_lists_specs_with_numbers(sdd_grill, grill_project):
@@ -445,7 +449,7 @@ def test_check_lists_specs_with_numbers(sdd_grill, grill_project):
     (root / "specs" / "003-no-spec").mkdir()
     write_tree(root, {"specs/004-deep/inner/spec.md": "deep\n", "specs/loose.md": "x\n"})
 
-    specs = run_grill(sdd_grill, root, "check").out["specs"]
+    specs = run_grill(sdd_grill, root, "check", "--agent", "claude").out["specs"]
 
     assert specs == [
         {"dir": "specs/001-a", "number": "001"},
@@ -473,7 +477,7 @@ def test_check_lists_specs_with_numbers(sdd_grill, grill_project):
 def test_check_numbering(sdd_grill, grill_project, options, expected):
     root = grill_project(init_options=options)
 
-    assert run_grill(sdd_grill, root, "check").out["numbering"] == expected
+    assert run_grill(sdd_grill, root, "check", "--agent", "claude").out["numbering"] == expected
 
 
 def test_check_writes_nothing(sdd_grill, grill_project):
@@ -482,8 +486,8 @@ def test_check_writes_nothing(sdd_grill, grill_project):
     assert save(sdd_grill, root, minimal_progress()).code == 0
     before = snapshot(root, with_mtime=True)
 
-    run_grill(sdd_grill, root, "check")
-    run_grill(sdd_grill, root, "check")
+    run_grill(sdd_grill, root, "check", "--agent", "claude")
+    run_grill(sdd_grill, root, "check", "--agent", "claude")
 
     assert snapshot(root, with_mtime=True) == before
 
@@ -700,7 +704,7 @@ def test_save_accepts_technical_content_that_is_not_placed_yet(sdd_grill, grill_
     stored = read_progress(root)["technical"]
     assert stored == entries
     assert all(list(entry) == ["item", "constraint", "scope", "principle", "features"] for entry in stored)
-    assert run_grill(sdd_grill, root, "check").out["saved"]["technical"] == entries
+    assert run_grill(sdd_grill, root, "check", "--agent", "claude").out["saved"]["technical"] == entries
 
 
 def test_technical_messages_do_not_repeat_a_secret(sdd_grill, grill_project):
@@ -1377,7 +1381,8 @@ def test_other_commands_never_write_feature_json(sdd_grill, grill_project, comma
     progress = read_progress(root)
 
     stdin = json.dumps(progress) if command == "save" else None
-    run_grill(sdd_grill, root, command, stdin=stdin)
+    options = ("--agent", "claude") if command == "check" else ()
+    run_grill(sdd_grill, root, command, *options, stdin=stdin)
 
     assert (root / FEATURE_JSON).read_bytes() == b'{"feature_directory": "specs/002-b"}'
 
@@ -1399,10 +1404,10 @@ def test_focus_without_features_changes_nothing(sdd_grill, grill_project):
 
 def test_check_reports_saved_progress(sdd_grill, grill_project):
     root = grill_project()
-    assert run_grill(sdd_grill, root, "check").out["saved"] is None
+    assert run_grill(sdd_grill, root, "check", "--agent", "claude").out["saved"] is None
     save(sdd_grill, root, minimal_progress())
 
-    result = run_grill(sdd_grill, root, "check")
+    result = run_grill(sdd_grill, root, "check", "--agent", "claude")
 
     assert result.out["progress"] == "present"
     assert result.out["saved"] == read_progress(root)
@@ -1415,13 +1420,13 @@ def test_check_lists_what_changed_in_a_fixed_order(sdd_grill, grill_project):
     save(sdd_grill, root, minimal_progress())
 
     git_commit_all(root, "another")
-    assert run_grill(sdd_grill, root, "check").out["changed"] == ["head"]
+    assert run_grill(sdd_grill, root, "check", "--agent", "claude").out["changed"] == ["head"]
 
     write_tree(root, {"specs/002-b/spec.md": "b\n"})
-    assert run_grill(sdd_grill, root, "check").out["changed"] == ["specs", "head"]
+    assert run_grill(sdd_grill, root, "check", "--agent", "claude").out["changed"] == ["specs", "head"]
 
     write_tree(root, {".specify/memory/constitution.md": "# Other\n"})
-    assert run_grill(sdd_grill, root, "check").out["changed"] == ["constitution", "specs", "head"]
+    assert run_grill(sdd_grill, root, "check", "--agent", "claude").out["changed"] == ["constitution", "specs", "head"]
 
 
 def test_check_sees_an_edited_spec(sdd_grill, grill_project):
@@ -1429,21 +1434,21 @@ def test_check_sees_an_edited_spec(sdd_grill, grill_project):
     save(sdd_grill, root, minimal_progress())
 
     write_tree(root, {"specs/001-a/spec.md": b"a\r\n"})
-    assert run_grill(sdd_grill, root, "check").out["changed"] == []
+    assert run_grill(sdd_grill, root, "check", "--agent", "claude").out["changed"] == []
     write_tree(root, {"specs/001-a/spec.md": "edited\n"})
-    assert run_grill(sdd_grill, root, "check").out["changed"] == ["specs"]
+    assert run_grill(sdd_grill, root, "check", "--agent", "claude").out["changed"] == ["specs"]
 
 
 def test_check_ignores_head_outside_git(sdd_grill, grill_project, monkeypatch):
     root = grill_project(git=False)
     save(sdd_grill, root, minimal_progress())
-    assert run_grill(sdd_grill, root, "check").out["changed"] == []
+    assert run_grill(sdd_grill, root, "check", "--agent", "claude").out["changed"] == []
 
     repo = grill_project()
     git_commit_all(repo)
     save(sdd_grill, repo, minimal_progress())
     monkeypatch.setenv("PATH", str(repo / "no-such-dir"))
-    assert run_grill(sdd_grill, repo, "check").out["changed"] == []
+    assert run_grill(sdd_grill, repo, "check", "--agent", "claude").out["changed"] == []
 
 
 @pytest.mark.parametrize(
@@ -1463,7 +1468,7 @@ def test_check_reports_unreadable_progress(sdd_grill, grill_project, content):
     (root / PROGRESS).write_bytes(content)
     before = snapshot(root)
 
-    result = run_grill(sdd_grill, root, "check")
+    result = run_grill(sdd_grill, root, "check", "--agent", "claude")
 
     assert result.code == 0
     assert result.out["progress"] == "unreadable"
@@ -1482,7 +1487,7 @@ def test_check_reports_a_progress_of_schema_1_as_unreadable(sdd_grill, grill_pro
     (root / PROGRESS).write_bytes((json.dumps(old, indent=2) + "\n").encode("utf-8"))
     before = snapshot(root)
 
-    result = run_grill(sdd_grill, root, "check")
+    result = run_grill(sdd_grill, root, "check", "--agent", "claude")
 
     assert (result.code, result.out["progress"], result.out["saved"]) == (0, "unreadable", None)
     assert snapshot(root) == before
@@ -1495,7 +1500,7 @@ def test_check_reports_a_conflict(sdd_grill, grill_project):
     write_tree(root, {OWN + "/notes.txt": "mine\n"})
     before = snapshot(root)
 
-    result = run_grill(sdd_grill, root, "check")
+    result = run_grill(sdd_grill, root, "check", "--agent", "claude")
 
     assert result.out["progress"] == "conflict"
     assert result.out["saved"] is None
@@ -1717,7 +1722,7 @@ def test_real_run_writes_utf8_lf_json(grill_project, tmp_path):
     progress = json.dumps(minimal_progress(requirement="記帳工具，要簡單"), ensure_ascii=False)
 
     saved = run_grill_real(root, env, "save", stdin=progress)
-    checked = run_grill_real(root, env, "check")
+    checked = run_grill_real(root, env, "check", "--agent", "claude")
     usage = run_grill_real(root, env)
 
     assert saved.returncode == 0, saved.stderr
@@ -1823,7 +1828,7 @@ def test_check_does_not_show_a_progress_that_holds_a_secret(sdd_grill, grill_pro
     (root / PROGRESS).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     before = snapshot(root)
 
-    result = run_grill(sdd_grill, root, "check")
+    result = run_grill(sdd_grill, root, "check", "--agent", "claude")
 
     assert (result.code, result.out["progress"], result.out["saved"], result.out["changed"]) == (
         0, "unreadable", None, [])
@@ -1849,7 +1854,7 @@ def test_save_replaces_a_progress_that_holds_a_secret(sdd_grill, grill_project):
 
     assert result.code == 0 and TAINT not in result.raw.decode("utf-8")
     assert TAINT not in (root / PROGRESS).read_text(encoding="utf-8")
-    assert run_grill(sdd_grill, root, "check").out["progress"] == "present"
+    assert run_grill(sdd_grill, root, "check", "--agent", "claude").out["progress"] == "present"
 
 
 def test_find_secret_reports_a_secret_field_name_at_its_holder(sdd_grill):
@@ -1881,7 +1886,7 @@ def project_with_folders(grill_project, names: list[str]) -> Path:
 
 
 def check_present(sdd_grill, root: Path) -> dict:
-    result = run_grill(sdd_grill, root, "check")
+    result = run_grill(sdd_grill, root, "check", "--agent", "claude")
     assert (result.code, result.out["progress"]) == (0, "present"), result.out
     return result.out["saved"]
 
@@ -1958,7 +1963,7 @@ def test_a_secret_in_a_script_field_is_unreadable_even_beside_a_secret_looking_f
     taint_script_field(data, where)
     (root / PROGRESS).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
-    result = run_grill(sdd_grill, root, "check")
+    result = run_grill(sdd_grill, root, "check", "--agent", "claude")
 
     assert (result.code, result.out["progress"], result.out["saved"]) == (0, "unreadable", None)
     assert TAINT not in result.raw.decode("utf-8") and TAINT not in result.err
@@ -1973,16 +1978,16 @@ def test_a_secret_looking_folder_name_counts_only_while_the_folder_is_there(sdd_
     data["fingerprint"]["specs"][f"specs/{SECRET_LOOKING_SK}/spec.md"] = "0" * 64
     data["fingerprint"]["specs"]["specs/002-gone/spec.md"] = "1" * 64
     (root / PROGRESS).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    result = run_grill(sdd_grill, root, "check")
+    result = run_grill(sdd_grill, root, "check", "--agent", "claude")
     assert result.out["progress"] == "unreadable" and SECRET_LOOKING_SK not in result.raw.decode("utf-8")
 
     # The same folder in the project: the name is already listed by check, and the progress reads back.
     write_tree(root, {f"specs/{SECRET_LOOKING_SK}/spec.md": "x\n"})
-    assert run_grill(sdd_grill, root, "check").out["progress"] == "present"
+    assert run_grill(sdd_grill, root, "check", "--agent", "claude").out["progress"] == "present"
     # A folder that is gone and does not look like a secret is a change, not a reason to stop reading.
     del data["fingerprint"]["specs"][f"specs/{SECRET_LOOKING_SK}/spec.md"]
     (root / PROGRESS).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    assert run_grill(sdd_grill, root, "check").out["progress"] == "present"
+    assert run_grill(sdd_grill, root, "check", "--agent", "claude").out["progress"] == "present"
 
 
 @pytest.mark.parametrize("key", ["specs/../spec.md", "specs/./spec.md", "specs//spec.md", "specs/a/b/spec.md",
@@ -1993,7 +1998,7 @@ def test_fingerprint_keys_have_the_form_the_script_writes(sdd_grill, grill_proje
     data = read_progress(root)
     data["fingerprint"]["specs"][key] = "0" * 64
     (root / PROGRESS).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    assert run_grill(sdd_grill, root, "check").out["progress"] == "unreadable"
+    assert run_grill(sdd_grill, root, "check", "--agent", "claude").out["progress"] == "unreadable"
 
 
 def test_a_generated_folder_named_like_a_secret_pattern_is_refused_and_renaming_gets_through(sdd_grill, grill_project):
@@ -2159,3 +2164,212 @@ def test_verify_generated_accepts_a_structure_without_technical(sdd_grill, grill
     del progress["technical"]
     result = sdd_grill.verify_generated(root, progress)
     assert result["ok"] is True and [s["plan_input"] for s in result["specs"]] == [[], [], []]
+
+
+# ------------------------------------------------------- Spec Kit per agent (spec 020)
+
+
+AGENT_FOLDERS = {"claude": ".claude/skills", "agy": ".agents/skills"}
+
+
+def skill_files(agent):
+    return [f"{AGENT_FOLDERS[agent]}/{name}/SKILL.md"
+            for name in ("speckit-clarify", "speckit-constitution", "speckit-specify")]
+
+
+@pytest.mark.parametrize("agent,other", [("claude", "agy"), ("agy", "claude")])
+def test_check_needs_only_the_skills_of_its_own_agent(sdd_grill, grill_project, agent, other):
+    root = grill_project(omit=tuple(skill_files(other)))
+
+    result = run_grill(sdd_grill, root, "check", f"--agent={agent}")
+
+    assert (result.code, result.out["speckit"], result.out["missing"]) == (0, "ok", [])
+    assert "reason" not in result.out
+
+
+@pytest.mark.parametrize("agent,other", [("claude", "agy"), ("agy", "claude")])
+def test_check_of_a_project_set_up_for_the_other_agent_only(sdd_grill, grill_project, agent, other):
+    root = grill_project(omit=tuple(skill_files(agent)))
+    before = snapshot(root)
+
+    result = run_grill(sdd_grill, root, "check", "--agent", agent)
+
+    assert (result.code, result.out["speckit"], result.out["reason"]) == (3, "incomplete", "agent-missing")
+    assert result.out["missing"] == skill_files(agent)
+    assert "/sdd-update" in result.out["error"]
+    assert snapshot(root) == before
+
+
+def test_check_reports_shared_files_before_the_agent_skills(sdd_grill, grill_project):
+    omit = (".specify/templates/spec-template.md", ".agents/skills/speckit-clarify/SKILL.md")
+    root = grill_project(omit=omit)
+
+    result = run_grill(sdd_grill, root, "check", "--agent", "agy")
+
+    assert (result.out["reason"], result.out["missing"]) == ("speckit-incomplete", sorted(omit))
+
+
+def test_check_without_specify_says_speckit_missing(sdd_grill, grill_project):
+    root = grill_project(speckit=False)
+
+    result = run_grill(sdd_grill, root, "check", "--agent", "agy")
+
+    assert (result.code, result.out["reason"]) == (3, "speckit-missing")
+
+
+@pytest.mark.parametrize("argv", [["check"], ["check", "--agent"], ["check", "--agent", "codex"],
+                                  ["check", "--agent="], ["check", "--agent", "agy", "extra"]])
+def test_check_requires_a_known_agent(sdd_grill, grill_project, argv):
+    root = grill_project()
+    before = snapshot(root)
+
+    result = run_grill(sdd_grill, root, *argv)
+
+    assert result.code == 1 and "usage" in result.out["error"]
+    assert snapshot(root) == before
+
+
+# ------------------------------------------------------------- save --draft (spec 020)
+
+
+DRAFT = OWN + "/draft.json"
+
+
+class NoStdin:
+    def read(self, *args):
+        raise AssertionError("save --draft must not read stdin")
+
+
+def save_draft(module, root: Path):
+    import io
+
+    out, err = io.BytesIO(), io.BytesIO()
+    code = module.main(["save", "--draft"], root=root, stdin=NoStdin(), stdout=out, stderr=err)
+    return code, json.loads(out.getvalue())
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig"])
+def test_save_draft_saves_like_stdin_and_deletes_the_draft(sdd_grill, grill_project, encoding):
+    root = grill_project()
+    progress = minimal_progress(requirement="記帳工具")
+    write_tree(root, {DRAFT: json.dumps(progress, ensure_ascii=False).encode(encoding)})
+
+    code, out = save_draft(sdd_grill, root)
+
+    assert code == 0 and out["saved"] == PROGRESS
+    assert read_progress(root)["requirement"] == "記帳工具"
+    assert not (root / DRAFT).exists()
+    assert OWN not in git_status(root)
+
+
+@pytest.mark.parametrize("content", [
+    b"not json", b"\xff\xfe bad", b"{}",
+    json.dumps(minimal_progress(requirement="api" + "_key = " + "FAKEvalue123")).encode(),
+])
+def test_save_draft_deletes_a_refused_draft(sdd_grill, grill_project, content):
+    root = grill_project()
+    write_tree(root, {DRAFT: content})
+
+    code, out = save_draft(sdd_grill, root)
+
+    assert code == 1 and "error" in out and "FAKEvalue123" not in json.dumps(out)
+    assert not (root / DRAFT).exists() and not (root / PROGRESS).exists()
+
+
+def test_save_draft_in_a_conflicting_folder_deletes_only_the_draft(sdd_grill, grill_project):
+    root = grill_project()
+    write_tree(root, {DRAFT: json.dumps(minimal_progress()), OWN + "/notes.txt": "mine\n"})
+
+    code, out = save_draft(sdd_grill, root)
+
+    assert (code, out["error"]) == (1, CONFLICT)
+    assert not (root / DRAFT).exists() and (root / OWN / "notes.txt").is_file()
+    assert not (root / PROGRESS).exists()
+
+
+@pytest.mark.parametrize("folder_exists", [False, True])
+def test_save_draft_without_a_draft_fails(sdd_grill, grill_project, folder_exists):
+    root = grill_project()
+    if folder_exists:
+        save(sdd_grill, root, minimal_progress())
+    before = snapshot(root)
+
+    code, out = save_draft(sdd_grill, root)
+
+    assert code == 1 and DRAFT in out["error"]
+    assert snapshot(root) == before
+
+
+@pytest.mark.parametrize("kind", ["folder", "link"])
+def test_a_draft_that_is_not_a_regular_file_is_a_conflict(sdd_grill, grill_project, tmp_path, kind):
+    root = grill_project()
+    save(sdd_grill, root, minimal_progress())
+    target = tmp_path / "elsewhere.json"
+    target.write_text(json.dumps(minimal_progress()), encoding="utf-8")
+    if kind == "folder":
+        (root / DRAFT).mkdir()
+    else:
+        try:
+            (root / DRAFT).symlink_to(target)
+        except (OSError, NotImplementedError):
+            pytest.skip("symbolic links cannot be created here")
+
+    code, out = save_draft(sdd_grill, root)
+
+    assert (code, out["error"]) == (1, CONFLICT)
+    assert run_grill(sdd_grill, root, "clear").out["error"] == CONFLICT
+    assert target.is_file() and (root / DRAFT).exists()
+
+
+def test_check_neither_reads_nor_deletes_the_draft_and_clear_removes_it(sdd_grill, grill_project):
+    root = grill_project()
+    write_tree(root, {DRAFT: "unfinished-draft-text"})
+
+    checked = run_grill(sdd_grill, root, "check", "--agent", "agy")
+
+    assert (checked.code, checked.out["progress"]) == (0, "none")
+    assert "unfinished-draft-text" not in json.dumps(checked.out)
+    assert (root / DRAFT).read_bytes() == b"unfinished-draft-text"
+    assert run_grill(sdd_grill, root, "clear").out == {"cleared": True}
+    assert not (root / OWN).exists()
+
+
+# ------------------------------------------------------- continuing with the other agent (spec 020, R9)
+
+
+def save_as(module, root: Path, agent: str, progress: dict) -> None:
+    """Save the way that agent's SKILL.md does: claude through stdin, agy through draft.json."""
+    if agent == "claude":
+        assert save(module, root, progress).code == 0
+        return
+    write_tree(root, {DRAFT: json.dumps(progress, ensure_ascii=False)})
+    assert save_draft(module, root)[0] == 0
+
+
+@pytest.mark.parametrize("first,second", [("claude", "agy"), ("agy", "claude")])
+def test_the_other_agent_continues_from_the_saved_progress(sdd_grill, grill_project, first, second):
+    root = grill_project()
+    progress = minimal_progress(
+        language="zh-TW",
+        stage="feature",
+        current_feature="b",
+        features=[feature("a"), feature("b", ["a"], status="pending")],
+        technical=[technical(scope="feature", features=["a"])],
+    )
+    save_as(sdd_grill, root, first, progress)
+    before = run_grill(sdd_grill, root, "check", "--agent", first)
+
+    result = run_grill(sdd_grill, root, "check", "--agent", second)
+
+    assert (result.code, result.out["progress"], result.out["changed"]) == (0, "present", [])
+    assert result.out == before.out
+    saved = result.out["saved"]
+    for key in ("requirement", "language", "phase", "stage", "current_feature", "features", "technical"):
+        assert saved[key] == progress[key], key
+
+    # the second agent records one more decision its own way, and the first one reads it back
+    progress["features"][1]["status"] = "decided"
+    progress.update(stage="summary", current_feature=None)
+    save_as(sdd_grill, root, second, progress)
+    back = run_grill(sdd_grill, root, "check", "--agent", first).out["saved"]
+    assert (back["stage"], back["current_feature"], back["features"]) == ("summary", None, progress["features"])

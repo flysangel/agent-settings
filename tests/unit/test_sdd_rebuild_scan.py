@@ -135,7 +135,7 @@ def test_every_canonical_spec_is_readable_whatever_is_excluded(sdd_rebuild, tmp_
     old = make_rebuild_old(tmp_path, git=git, specs={"001-alpha": SPEC, "build": SPEC, "vendor": SPEC},
                            extra={".gitignore": ignore, "specs/build/out.txt": "x\n", "src/a.py": "a\n"})
     new = make_rebuild_new(tmp_path)
-    checked = run_rebuild(sdd_rebuild, new, "check", "--old", str(old))
+    checked = run_rebuild(sdd_rebuild, new, "check", "--agent", "claude", "--old", str(old))
     documents = {d["path"] for d in checked.out["old"]["documents"]}
     assert {"specs/001-alpha/spec.md", "specs/build/spec.md", "specs/vendor/spec.md"} <= documents
     for scope in ((), ("--scope", "src")):
@@ -159,7 +159,7 @@ def test_every_old_plan_input_is_a_readable_document(sdd_rebuild, tmp_path, git,
     new = make_rebuild_new(tmp_path)
     before = tree_snapshot(old, ())
     wanted = {f"specs/{name}/plan-input.md" for name in folders}
-    checked = run_rebuild(sdd_rebuild, new, "check", "--old", str(old))
+    checked = run_rebuild(sdd_rebuild, new, "check", "--agent", "claude", "--old", str(old))
     assert {d["path"] for d in checked.out["old"]["documents"] if d["kind"] == "plan-input"} == wanted
     for scope in ((), ("--scope", "src")):
         listed = run_rebuild(sdd_rebuild, new, "files", "--old", str(old), *scope)
@@ -179,7 +179,7 @@ def test_irregular_plan_inputs_are_listed_with_a_reason(sdd_rebuild, tmp_path):
         "specs/001-a/plan-input.md": " \n", "specs/002-b/plan-input.md": b"\xff\xfe bad"})
     (old / "specs" / "003-c" / "plan-input.md").mkdir(parents=True)
     new = make_rebuild_new(tmp_path)
-    out = run_rebuild(sdd_rebuild, new, "check", "--old", str(old)).out["old"]
+    out = run_rebuild(sdd_rebuild, new, "check", "--agent", "claude", "--old", str(old)).out["old"]
     assert {i["path"]: i["why"] for i in out["irregular"]} == {
         "specs/001-a/plan-input.md": "empty", "specs/002-b/plan-input.md": "encoding",
         "specs/003-c/plan-input.md": "not-regular"}
@@ -190,7 +190,7 @@ def test_a_secret_line_of_an_old_plan_input_is_withheld(sdd_rebuild, tmp_path):
     old = make_rebuild_old(tmp_path, specs={"001-a": SPEC}, extra={
         "specs/001-a/plan-input.md": f"- [constraint] {fake_secret_line()}\n"})
     new = make_rebuild_new(tmp_path)
-    checked = run_rebuild(sdd_rebuild, new, "check", "--old", str(old))
+    checked = run_rebuild(sdd_rebuild, new, "check", "--agent", "claude", "--old", str(old))
     assert next(d for d in checked.out["old"]["documents"] if d["kind"] == "plan-input")["masked"] is True
     shown = run_rebuild(sdd_rebuild, new, "show", "specs/001-a/plan-input.md", "--old", str(old))
     assert shown.out["withheld"] == [1] and "FAKEvalue123" not in shown.raw.decode()
@@ -260,7 +260,7 @@ def test_a_linked_plan_input_is_not_a_document(sdd_rebuild, tmp_path):
     (tmp_path / "outside.md").write_text(PLAN_INPUT)
     link(old / "specs" / "001-a" / "plan-input.md", "../../../outside.md")
     new = make_rebuild_new(tmp_path)
-    out = run_rebuild(sdd_rebuild, new, "check", "--old", str(old)).out["old"]
+    out = run_rebuild(sdd_rebuild, new, "check", "--agent", "claude", "--old", str(old)).out["old"]
     assert out["irregular"] == [{"path": "specs/001-a/plan-input.md", "why": "not-regular"}]
     shown = run_rebuild(sdd_rebuild, new, "show", "specs/001-a/plan-input.md", "--old", str(old))
     assert shown.out["reason"] == "not-readable"
@@ -282,7 +282,7 @@ def test_no_command_writes_to_the_old_project(sdd_rebuild, tmp_path, git):
     before = tree_snapshot(old, ())
     mtimes = {p: p.stat().st_mtime_ns for p in old.rglob("*")}
     progress = keep_all_progress(old, ["001-alpha"])
-    run_rebuild(sdd_rebuild, new, "check", "--old", str(old))
+    run_rebuild(sdd_rebuild, new, "check", "--agent", "claude", "--old", str(old))
     run_rebuild(sdd_rebuild, new, "files", "--old", str(old))
     run_rebuild(sdd_rebuild, new, "show", "src/a.py", "--old", str(old))
     assert run_rebuild(sdd_rebuild, new, "save", stdin=progress).code == 0
@@ -323,7 +323,7 @@ def test_a_name_that_is_not_utf8_is_excluded_and_output_stays_json(sdd_rebuild, 
     except (OSError, UnicodeError):  # Windows refuses the bytes with UnicodeDecodeError
         pytest.skip("the platform cannot create a file name that is not UTF-8")
     new = make_rebuild_new(tmp_path)
-    for args in (("check",), ("files",)):
+    for args in (("check", "--agent", "claude"), ("files",)):
         result = run_rebuild(sdd_rebuild, new, *args, "--old", str(old))
         assert result.code == 0
     files = run_rebuild(sdd_rebuild, new, "files", "--old", str(old)).out
@@ -366,7 +366,7 @@ def test_a_spec_folder_that_is_not_utf8_is_irregular(sdd_rebuild, tmp_path, git)
     add_spec_not_utf8(old)
     new = make_rebuild_new(tmp_path)
 
-    check = run_rebuild(sdd_rebuild, new, "check", "--old", str(old))
+    check = run_rebuild(sdd_rebuild, new, "check", "--agent", "claude", "--old", str(old))
     assert check.code == 0
     assert_encodable(check)
     assert check.out["old"]["irregular"] == [{"path": "specs/002-\\udcff/spec.md", "why": "encoding"}]
@@ -391,7 +391,7 @@ def test_arguments_that_are_not_utf8_are_refused_with_a_reason(sdd_rebuild, tmp_
         (("show", "specs/002-\udcff/spec.md", "--old", str(old)), "not-readable", "ignored"),
         (("show", "gone-\udcff.txt", "--old", str(old)), "not-readable", "missing"),
         (("files", "--scope", "specs/002-\udcff", "--old", str(old)), "usage", None),
-        (("check", "--old", str(tmp_path / "old-\udcff")), "usage", None),
+        (("check", "--agent", "claude", "--old", str(tmp_path / "old-\udcff")), "usage", None),
         (("files", "--old", str(tmp_path / "old-\udcff")), "usage", None),
         (("show", "README.md", "--old", str(tmp_path / "old-\udcff")), "usage", None),
     ):
@@ -409,7 +409,7 @@ def test_an_old_project_that_resolves_to_a_path_that_is_not_utf8_is_shown(sdd_re
         pytest.skip("the platform cannot create such a folder or link")
     make_rebuild_old(Path(os.fsdecode(holder)), name="old", specs={"001-alpha": SPEC})
     new = make_rebuild_new(tmp_path)
-    result = run_rebuild(sdd_rebuild, new, "check", "--old", str(tmp_path / "link" / "old"))
+    result = run_rebuild(sdd_rebuild, new, "check", "--agent", "claude", "--old", str(tmp_path / "link" / "old"))
     assert result.code == 0
     assert_encodable(result)
     assert result.out["old"]["path"].endswith("holder-\\udcff/old")
@@ -421,7 +421,7 @@ def test_a_new_project_with_a_spec_folder_that_is_not_utf8_still_gets_json(sdd_r
     add_spec_not_utf8(new)
     progress = keep_all_progress(old, ["001-alpha"])
     assert run_rebuild(sdd_rebuild, new, "save", stdin=progress).code == 0
-    check = run_rebuild(sdd_rebuild, new, "check")
+    check = run_rebuild(sdd_rebuild, new, "check", "--agent", "claude")
     assert check.code == 0 and check.out["changed"] == []
     assert_encodable(check)
     claim = run_rebuild(sdd_rebuild, new, "claim", "bad-\udcff")
@@ -435,3 +435,14 @@ def test_progress_text_that_cannot_be_utf8_is_invalid(sdd_rebuild, tmp_path):
     result = run_rebuild(sdd_rebuild, new, "save", stdin=json.dumps(progress))
     assert result.code == 1 and result.out["reason"] == "invalid"
     assert not (new / ".specify" / "sdd-rebuild").exists()
+
+
+@pytest.mark.parametrize("git", [False, True])
+def test_the_agy_folder_of_the_old_project_is_tooling(sdd_rebuild, tmp_path, git):
+    old = make_rebuild_old(tmp_path, git=git, extra={
+        ".agents/skills/speckit-specify/SKILL.md": "x\n", "src/.agents/notes.md": "n\n"})
+    new = make_rebuild_new(tmp_path)
+    paths = [f["path"] for f in run_rebuild(sdd_rebuild, new, "files", "--old", str(old)).out["files"]]
+    assert ".agents/skills/speckit-specify/SKILL.md" not in paths and "src/.agents/notes.md" in paths
+    shown = run_rebuild(sdd_rebuild, new, "show", ".agents/skills/speckit-specify/SKILL.md", "--old", str(old))
+    assert (shown.out["reason"], shown.out["category"]) == ("not-readable", "tooling")

@@ -1,13 +1,17 @@
 # sdd-init
 
 在目前的專案導入最新穩定版的 [Spec Kit](https://github.com/github/spec-kit)，或把它移除。
-只由維護者手動執行，Claude 不會自行觸發。
+在 Claude 與 agy 都能使用，指令相同；只由維護者啟動。
+
+- Claude：設定為 agent 無法自行觸發。
+- agy：沒有這種設定，只能靠 skill 內的規則限制（不是維護者要求時，先詢問、不執行任何指令），保證程度比 Claude 低。
+- 在 agy 使用前，先在 `agy` 位於 `PATH` 上的環境執行本 repo 的 `tools/deploy.py`，它會把這個 skill 安裝到 agy 的 plugin。
 
 ## 用法
 
 | 指令 | 作用 |
 |---|---|
-| `/sdd-init` | 導入當下最新的穩定版 Spec Kit（Claude 與 agy） |
+| `/sdd-init` | 導入當下最新的穩定版 Spec Kit（同時供 Claude 與 agy 使用） |
 | `/sdd-init remove` | 移除兩家中由 `/sdd-init` 建立、且之後沒有被修改過的檔案 |
 
 導入完成後會回報版本、建立與略過的檔案，以及下一步的兩條路：
@@ -20,8 +24,8 @@
   導入前會詢問 `git` 它的安裝位置，再確認其中有 `bash.exe`，所以 Git for Windows 裝在哪裡都可以。
   WSL 的 `bash.exe`（例如 `System32` 內的那一個）與其他來源的 bash 不算；`PATH` 上誰排在前面不影響結果。
   找不到時會顯示 `missing   bash (Git Bash, included with Git for Windows)`，不建立任何檔案。
-- 這項檢查只確認這台機器有 Git Bash。之後實際執行 Spec Kit 腳本的是 Claude Code 的 Bash tool，
-  它使用哪一個 bash 由 Claude Code 決定，`/sdd-init` 不會改變。
+- 這項檢查只確認這台機器有 Git Bash。之後實際執行 Spec Kit 腳本的是 Claude 或 agy 的指令工具，
+  使用哪一個 shell 由該 agent 決定，`/sdd-init` 不會改變。
 - 需要網路：向 PyPI 查詢最新穩定版，並由 `uv` 下載官方工具 `specify-cli`。
   已完整導入的專案再次執行時不會連線。
 
@@ -29,7 +33,7 @@
 
 ## Claude 與 agy
 
-- 一次導入 Claude 與 agy，兩家是同一版本，共用 `.specify/`。不需要安裝 agy。
+- 不論由哪一家執行，一次導入兩家的 Spec Kit，版本相同，共用 `.specify/`。在 Claude 執行時不需要安裝 agy。
 
   | 使用者 | Spec Kit skill 的位置 |
   |---|---|

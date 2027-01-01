@@ -6,10 +6,12 @@
 plan-input, verify, focus, clear.
 
 Usage:
-    uv run sdd_rebuild.py check   [--old <dir>]                      new and old project, saved progress, next step
+    uv run sdd_rebuild.py check   --agent claude|agy [--old <dir>]
+                                                                    new and old project, saved progress, next step
     uv run sdd_rebuild.py files   [--old <dir>] [--scope <path>]...  the old project's readable files
     uv run sdd_rebuild.py show    <path> [--old <dir>] [--lines a-b] one old file, secret lines withheld
-    uv run sdd_rebuild.py save    [--refresh-source]                 validate the full progress read from stdin, save it
+    uv run sdd_rebuild.py save    [--draft] [--refresh-source]       validate the full progress read from stdin, save it
+                                                                    (--draft: read it from draft.json, then delete that)
     uv run sdd_rebuild.py preview                                    check the saved progress by the rules of confirming
     uv run sdd_rebuild.py claim   <feature-id> [--dir <specs/name>]  record the spec folder just generated for a feature
     uv run sdd_rebuild.py plan-input                                 write the technical content of each generated spec
@@ -34,6 +36,7 @@ import stat as stat_module
 import subprocess
 import sys
 from datetime import datetime, timezone
+from io import BytesIO
 from pathlib import Path
 
 EXIT_OK = 0
@@ -47,15 +50,16 @@ TOOL = "sdd-rebuild"
 
 COMMANDS = ("check", "files", "show", "save", "preview", "claim", "plan-input", "verify", "focus", "clear")
 USAGE = (
-    "usage: sdd_rebuild.py check [--old <dir>] | files [--old <dir>] [--scope <path>]... | "
-    "show <path> [--old <dir>] [--lines a-b] | save [--refresh-source] | preview | claim <feature-id> [--dir <specs/name>] "
+    "usage: sdd_rebuild.py check --agent claude|agy [--old <dir>] | files [--old <dir>] [--scope <path>]... | "
+    "show <path> [--old <dir>] [--lines a-b] | save [--draft] [--refresh-source] | preview | claim <feature-id> [--dir <specs/name>] "
     "| plan-input | verify | focus | clear"
 )
 
 OWN_DIR = ".specify/sdd-rebuild"
 PROGRESS_NAME = "progress.json"
 GITIGNORE_NAME = ".gitignore"
-OWN_FILES = (GITIGNORE_NAME, PROGRESS_NAME)
+DRAFT_NAME = "draft.json"  # the input of save --draft; never read or shown by any other command
+OWN_FILES = (GITIGNORE_NAME, PROGRESS_NAME, DRAFT_NAME)
 OWN_GITIGNORE = "# Created by sdd-rebuild. Local rebuild progress; never committed.\n*\n"
 
 CONSTITUTION_PATH = ".specify/memory/constitution.md"
@@ -279,7 +283,7 @@ BUILD_DIRS = frozenset({
     ".turbo", ".eggs",
 })
 BUILD_SUFFIX = ".egg-info"
-TOOLING_DIRS = frozenset({".git", ".idea", ".vscode", ".claude", ".sdd-export", ".sdd-rebuild", ".specify"})
+TOOLING_DIRS = frozenset({".git", ".idea", ".vscode", ".claude", ".agents", ".sdd-export", ".sdd-rebuild", ".specify"})
 GENERATED_NAMES = frozenset({
     "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "npm-shrinkwrap.json", "uv.lock", "poetry.lock",
     "pipfile.lock", "cargo.lock", "go.sum", "composer.lock", "gemfile.lock", "packages.lock.json",
@@ -1076,6 +1080,28 @@ def remove_own_files(folder: Path) -> bool:
     return had_progress
 
 
+def take_draft(folder: Path) -> tuple[str, bytes]:
+    """("taken" | "missing" | "conflict", the bytes of draft.json). A draft that is taken is deleted at once.
+
+    It is deleted before anything is checked, so that a refused one (it may hold a secret) never stays on disk.
+    A link or a folder in its place, or in place of our folder, is neither read nor removed.
+    """
+    if not folder.exists() and not folder.is_symlink():
+        return "missing", b""
+    if folder.is_symlink() or not folder.is_dir():
+        return "conflict", b""
+    path = folder / DRAFT_NAME
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        return "conflict", b""
+    if not path.exists():
+        return "missing", b""
+    try:
+        data = path.read_bytes()
+    finally:
+        path.unlink()
+    return "taken", data
+
+
 def load_progress(root: Path) -> tuple[str, dict | None]:
     """("none" | "present" | "unreadable" | "conflict" | "outdated", the stored progress when present)."""
     folder = root / OWN_DIR
@@ -1415,10 +1441,10 @@ def parse_args(argv: list[str]) -> tuple[str, dict]:
         raise Usage()
     command, rest = argv[0], list(argv[1:])
     options: dict = {"old": None, "scope": [], "lines": None, "refresh": False, "feature": None, "dir": None,
-                     "path": None}
+                     "path": None, "agent": None, "draft": False}
     flags = {
-        "check": ("--old",), "files": ("--old", "--scope"), "show": ("--old", "--lines"),
-        "save": ("--refresh-source",), "claim": ("--dir",),
+        "check": ("--agent", "--old"), "files": ("--old", "--scope"), "show": ("--old", "--lines"),
+        "save": ("--draft", "--refresh-source"), "claim": ("--dir",),
     }.get(command, ())
     positional = command in ("show", "claim")
     while rest:
@@ -1427,10 +1453,11 @@ def parse_args(argv: list[str]) -> tuple[str, dict]:
             name, has_value, value = word.partition("=")
             if name not in flags:
                 raise Usage()
-            if name == "--refresh-source":
-                if has_value or options["refresh"]:
+            if name in ("--draft", "--refresh-source"):
+                key = "draft" if name == "--draft" else "refresh"
+                if has_value or options[key]:
                     raise Usage()
-                options["refresh"] = True
+                options[key] = True
                 continue
             if not has_value:
                 if not rest:
@@ -1451,6 +1478,8 @@ def parse_args(argv: list[str]) -> tuple[str, dict]:
             raise Usage()
     if positional and options["path" if command == "show" else "feature"] is None:
         raise Usage()
+    if command == "check" and options["agent"] not in ("claude", "agy"):
+        raise Usage()
     if options["lines"] is not None and not re.fullmatch(r"\d+-\d+", options["lines"]):
         raise Usage()
     return command, options
@@ -1461,6 +1490,7 @@ def parse_args(argv: list[str]) -> tuple[str, dict]:
 CHECK_ERRORS = {
     "speckit-missing": "Spec Kit is not set up in this project; run /sdd-init first",
     "speckit-incomplete": "Spec Kit in this project lacks files needed to generate a constitution and specs",
+    "agent-missing": "Spec Kit in this project lacks the skills of this agent; run /sdd-update to add them",
     "old-required": "give the old project's path with --old; there is no saved progress",
     "old-missing": "the old project's path does not exist",
     "old-not-folder": "the old project's path is not a folder",
@@ -1504,7 +1534,7 @@ def source_changes(old: OldProject, saved: dict) -> list[dict]:
 
 def command_check(io: Io, options: dict) -> int:
     root = io.root
-    speckit, missing = G().speckit_state(root)
+    speckit, speckit_reason, missing = G().speckit_state(root, options["agent"])
     progress_state, saved = load_progress(root)
     out = {
         "speckit": speckit, "missing": missing, "constitution": G().constitution_state(root),
@@ -1524,8 +1554,8 @@ def command_check(io: Io, options: dict) -> int:
             out["source_changed"] = source_changes(old, saved)
     has_progress = progress_state == "present"
     reason = None
-    if speckit != "ok":
-        reason = f"speckit-{speckit}"
+    if speckit_reason is not None:
+        reason = speckit_reason
     elif not has_progress and old_path is None and progress_state not in ("unreadable", "outdated"):
         reason = "old-required"
     elif old is not None and old.state in ("missing", "not-folder", "empty") and not has_progress:
@@ -1905,6 +1935,7 @@ def command_claim(io: Io, options: dict) -> int:
 
 
 NO_SPEC_YET = 'feature "{}" has technical content but no generated, filled-in spec yet; nothing was written'
+NO_DRAFT = f"there is no draft at {OWN_DIR}/{DRAFT_NAME}; nothing was written"
 NOT_OWN_SPEC = 'feature "{}" records {}, which is not a new spec of its own; nothing was written'
 PLAN_INPUT_CONFLICT = "a plan-input.md already exists and does not hold the confirmed items; nothing was written"
 
@@ -2056,6 +2087,17 @@ def main(argv: list[str] | None = None, root: Path | None = None, stdin=None, st
         return io.fail(USAGE, "usage")
     if options["old"] is not None and not encodable(options["old"]):
         return io.fail("the path given with --old is not valid UTF-8", "usage")
+    if options["draft"]:
+        # Taken before anything else can refuse the save, so that the draft never stays on disk.
+        try:
+            state, content = take_draft(io.root / OWN_DIR)
+        except OSError as error:
+            return io.fail(COULD_NOT_WRITE.format(error.strerror or error), "os-error")
+        if state == "conflict":
+            return io.fail(CONFLICT, "conflict")
+        if state == "missing":
+            return io.fail(NO_DRAFT, "no-draft")
+        io.stdin = BytesIO(content)
     missing = neighbours()
     if missing:
         return io.fail(DEPENDENCY.format(", ".join(missing)), "dependency", EXIT_STATE, missing=missing)
