@@ -4,9 +4,9 @@
 
 - 以繁體中文回覆；指令、程式碼識別字與專有名詞保留原文。
   預期：我用英文提問時，回覆仍是繁體中文。
-- 需要我做決定時，使用互動式提問工具 AskUserQuestion，不要用純文字提問。
+- 需要我做決定時，使用互動式提問工具（Claude：`AskUserQuestion`；agy：`ask_question`），不要用純文字提問。
   預期：每個待決定事項都以選項呈現，並標出你建議的選項。
-- Skill 要求用文字或表格提問時，同樣改用 AskUserQuestion；只有工具不能用時才用文字。
+- Skill 要求用文字或表格提問時，同樣改用互動式提問工具（Claude：`AskUserQuestion`；agy：`ask_question`）；只有工具不能用時才用文字。
   預期：執行 `/speckit-clarify` 這類 skill 時，問題也以選項呈現。
 
 ## Git
@@ -21,6 +21,7 @@
 ## 規格驅動開發
 
 新功能以 Spec Kit 依序進行 spec、plan、tasks、implement；修正錯字這類不改變行為的小改動除外。
+SDD skill 目前只在 Claude 提供；使用 agy 時請我改在 Claude 執行。
 
 - 專案還沒有 `.specify/` 時，請我執行 `/sdd-init`。
   預期：你不會手動建立 Spec Kit 的檔案。

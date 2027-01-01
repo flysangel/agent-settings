@@ -57,8 +57,8 @@ US2 只新增 plugin 內的檔案與其測試，部署工具會自動帶上，�
 
 ### Implementation for User Story 1
 
-- [ ] T006 [P] [US1] 修改 `claude/CLAUDE.md`（research R2）：提到提問工具的地方寫成「Claude：`AskUserQuestion`；agy：`ask_question`」，「規格驅動開發」的前言加上「SDD skill 目前只在 Claude 提供；使用 agy 時請我改在 Claude 執行」；維持三個段落、每段規則數與每條的「預期：」
-- [ ] T007 [P] [US1] 新增 `agy/plugins/agent-settings/plugin.json`：`name` 為 `agent-settings`，加上 `version` 與 `description`（data-model.md「部署到 agy 的檔案」）
+- [X] T006 [P] [US1] 修改 `claude/CLAUDE.md`（research R2）：提到提問工具的地方寫成「Claude：`AskUserQuestion`；agy：`ask_question`」，「規格驅動開發」的前言加上「SDD skill 目前只在 Claude 提供；使用 agy 時請我改在 Claude 執行」；維持三個段落、每段規則數與每條的「預期：」
+- [X] T007 [P] [US1] 新增 `agy/plugins/agent-settings/plugin.json`：`name` 為 `agent-settings`，加上 `version` 與 `description`（data-model.md「部署到 agy 的檔案」）
 - [ ] T008 [US1] 修改 `tools/deploy.py`，改為處理多個部分（research R3、R8、R9，data-model.md「部分（part）」「執行順序」）：一個部分依 `data-model.md` 的 `部分.來源`、`部分.目標資料夾`、`部分.安裝紀錄`、`部分.輸出的路徑前綴`、`部分.啟用條件`、`部分.舊名稱的遷移` 定義；agy 的來源與目標依本文件「本文件的決定」推得，規則檔由 `source / "CLAUDE.md"` 對應到 `plugins/agent-settings/rules/AGENTS.md`，兩個來源指向同一目標時以 `DeployError` 停止。安裝與更新先規劃所有啟用的部分，再處理衝突（兩部分一起列出、數量合計、結束碼 2、不寫入），然後遷移，依序套用 Claude、agy；摘要合併兩部分且只有一行；沒有 `agy` 時在摘要前輸出 contracts/cli.md 的 `skipped` 行；更新 docstring
 - [ ] T009 [P] [US1] 在 `tests/unit/test_deploy.py` 讓既有斷言配合沒有 agy 時多出的 `skipped` 行（只改比對輸出的斷言，不放寬其他檢查）
 - [ ] T010 [P] [US1] 在 `tests/unit/test_repo_layout.py` 更新：沒有 agy 時只安裝 `claude/`；新增以 repo 實際來源、啟用假 agy 安裝的測試，`~/.gemini/config/plugins/agent-settings/` 內是 `agy/plugins/agent-settings/` 的檔案加上與 `claude/CLAUDE.md` 相同的 `rules/AGENTS.md`，不含 `agy/README.md` 與 `orca/`
