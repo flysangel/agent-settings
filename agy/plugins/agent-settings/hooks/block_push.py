@@ -119,18 +119,34 @@ def reading_has_push(text: str) -> bool:
 # is simplified further, so a push inside the removed part is still seen. The limits keep the time short.
 INNERMOST_PARENTHESES = re.compile(r"\$?\([^()]*+\)")
 ESCAPED = re.compile(r"""\\(["\\])""")
+# Quotes that VALUE cannot follow: $'...' with its escapes, `...`, and \' outside quotes ('it'\''s').
+# A "$" inside a word, as in 'x$', does not open $'...'. An escaped backtick belongs to a nested shell.
+SHELL_QUOTES = compiled(
+    r"""
+    (?<![^\s=]) \$' (?> (?: [^'\\]++ | \\[\s\S] )* ) '
+    | (?<!\\) ` (?> (?: [^`\\]++ | \\[\s\S] )* ) `
+    | \\` [^`]*+ `
+    | \\'
+    """
+)
 MAX_PARENTHESES = 10
 MAX_ESCAPES = 3
 
 
 def readings(text: str) -> Iterator[str]:
-    """The text itself, then without its $(...), innermost first. "$" stands for the removed part."""
-    yield text
-    for _ in range(MAX_PARENTHESES):
-        text, count = INNERMOST_PARENTHESES.subn("$", text)
-        if not count:
-            return
-        yield text
+    """The text itself, then without its $(...), innermost first; then the same without SHELL_QUOTES.
+
+    "$" stands for the removed part. The text with its quotes comes first because they can be misread: \\' also ends
+    a Windows path in single quotes, and a backtick is an escape in PowerShell.
+    """
+    without_quotes, count = SHELL_QUOTES.subn("$", text)
+    for reading in (text, without_quotes) if count else (text,):
+        yield reading
+        for _ in range(MAX_PARENTHESES):
+            reading, removed = INNERMOST_PARENTHESES.subn("$", reading)
+            if not removed:
+                break
+            yield reading
 
 
 def text_has_push(text: str) -> bool:
