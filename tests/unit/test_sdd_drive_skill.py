@@ -1,14 +1,13 @@
-"""Structure and content checks for claude/skills/sdd-drive/ (SKILL.md, README.md, the script's text).
+"""Structure and content checks for claude/skills/sdd-drive/ (SKILL.md, README.md) and the README of the repository.
 
-The contract is specs/008-sdd-drive/contracts/skill.md. The checks look for keywords and the order of sections,
-not for the full wording. They prove the instructions exist, not that Claude follows them (research.md D15).
+The contract is specs/019-sdd-drive-slim/contracts/skill.md. The checks look for keywords and the order of sections,
+not for the full wording. They prove the instructions exist, not that Claude follows them.
 """
 
 from __future__ import annotations
 
 import re
 import subprocess
-from pathlib import Path
 
 import pytest
 
@@ -74,575 +73,273 @@ def rule(number: int) -> str:
     return " ".join(match.group(1).split())
 
 
-# ============================================== T018 frontmatter, general rules 1-11, stage 1
+def table(prefix: str, heading: str) -> dict[str, str]:
+    """first cell -> the whole row, of the table in a section whose header row starts with heading."""
+    lines = section(prefix).splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith(f"| {heading}"))
+    result = {}
+    for line in lines[start + 2:]:
+        if not line.startswith("|"):
+            break
+        result[line.split(" | ")[0].strip("| ")] = line
+    return result
+
+
+def has(body: str, *words: str) -> None:
+    flat = " ".join(body.split()).lower()
+    for word in words:
+        assert word.lower() in flat, word
+
+
+# ======================================================== form
 
 
 def test_frontmatter_has_exactly_the_three_fields():
     fields, _ = frontmatter()
     assert list(fields) == ["name", "description", "disable-model-invocation"]
-    assert fields["name"] == "sdd-drive"
-    assert fields["disable-model-invocation"] == "true"
-    description = fields["description"]
-    assert not CJK.search(description)
-    for word in ("plan", "tasks", "implement", "test", "check", "Spec Kit", "/sdd-drive", "approval"):
-        assert word in description, word
+    assert (fields["name"], fields["disable-model-invocation"]) == ("sdd-drive", "true")
+    assert len(fields["description"]) < 1024
+    has(fields["description"], "plan", "tasks", "implement", "test", "check", "subagents", "verifies", "Spec Kit",
+        "/sdd-drive", "approval")
 
 
-def test_skill_md_is_english_without_paths_emails_or_orca():
-    raw = text()
-    assert not CJK.search(raw)
-    assert not ABSOLUTE_PATH.search(raw)
-    assert not EMAIL.search(raw)
-    assert "orca" not in raw.lower()
-    assert "SDD_DRIVE_CLAUDE" not in raw and "SDD_DRIVE_TEST_TIMING" not in raw and "`_drive`" not in raw and " _drive " not in raw
+def test_skill_md_is_english_without_paths_or_emails():
+    for pattern in (CJK, ABSOLUTE_PATH, EMAIL):
+        assert not pattern.search(text()), pattern
 
 
 def test_script_is_run_through_uv_with_the_skill_dir():
-    raw = text()
-    assert 'uv run "${CLAUDE_SKILL_DIR}/scripts/sdd_drive.py"' in raw
-    for line in raw.splitlines():
-        if "sdd_drive.py" in line and "uv run" in line:
-            assert '"${CLAUDE_SKILL_DIR}/scripts/sdd_drive.py"' in line
+    lines = [line for line in text().splitlines() if "uv run" in line]
+    assert lines and all('uv run "${CLAUDE_SKILL_DIR}/scripts/sdd_drive.py"' in line for line in lines)
+
+
+REMOVED = ("child session", "claude -p", "batch", "driver", "finalize", "`watch", "`run ", "`cancel", "`brief",
+           "session_id", "model_used", "--resume", "--fresh", "auto_resume", "remaining_percent")
+
+
+def test_removed_features_are_gone():
+    raw = text().lower()
+    for word in REMOVED:
+        assert word not in raw, word
+    readme = README_MD.read_text(encoding="utf-8")
+    kept, legacy = readme.split("## 從舊版沿用")
+    for word in ("子 session", "claude -p", "driver", "batches.json", "剩餘用量"):
+        assert word not in kept, word
+    has(legacy, "自行啟動子 session", "背景等待", "自動接續", "依用量決定平行數量", "逐批紀錄", "不需要重做")
+
+
+def test_every_command_is_listed_with_its_options():
+    body = frontmatter()[1].split("## General rules")[0].replace("\\|", "|")
+    has(body, "`status`", "`start --spec <dir> --phase plan|tasks|implement|check --agent claude --model <model> "
+        "--reason <text> [--ignore-checklists]`", "`finish --id <n> --status completed|failed --summary <text>",
+        "[--convergence converged|tasks-appended]", "[--kind <kind> --step <text> --failure-reason <text>]",
+        "[--tasks <ids>]`", "`abandon --id <n>`", "`test --spec <dir>`", "`keep-plan --spec <dir>`", "`clear`")
+    has(body, "`error`", "single quotes", "never let the shell expand")
+
+
+def test_stages_are_in_order_and_references_exist():
+    titles = list(sections())
+    assert titles[0] == "General rules"
+    assert [re.match(r"Stage (\d)", t).group(1) for t in titles[1:]] == [str(n) for n in range(1, len(titles))]
+    for number in re.findall(r"Stage (\d)", text()):
+        assert int(number) < len(titles)
+    for number in re.findall(r"[Rr]ule (\d+)", text()):
+        assert rule(int(number))
+
+
+# ======================================================== rules
 
 
 @pytest.mark.parametrize("number,words", [
-    (1, ["never run", "speckit-implement", "speckit-plan", "speckit-tasks", "speckit-converge", "do not take over"]),
-    (2, ["status", "memory"]),
-    (3, ["sdd-drive-state.json", ".specify/sdd-drive/", ".specify/feature.json", "claude"]),
-    (4, ["run_in_background", "7200000", "watch", "end your turn"]),
-    (5, ["do not ask"]),
-    (6, ["never push"]),
-    (7, ["uncommitted"]),
-    (8, ["model", "reason", "sonnet", "opus", "fable", "strongest model", "next.model"]),
-    (9, ["secret", "(not shown...)"]),
-    (10, ["unexpected", "status", "stop"]),
-    (11, ["language"]),
+    (1, ["only coordinate", "never run a `speckit-*` skill", "no subagent is available", "stop"]),
+    (2, ["run `status` before every action", "never from memory"]),
+    (3, ["`--agent`", "`claude`", "only your own subagents", "never start any model with a command"]),
+    (4, ["one executor at a time", "verbatim", "no additions"]),
+    (5, ["`next.hints`", "one English sentence", "plan and check `opus`", "tasks `sonnet`", "implement `sonnet`",
+         "after a failure", "not always use the strongest"]),
+    (6, ["do not ask", "only when you stop", "AskUserQuestion"]),
+    (7, ["never commit, push, stash, reset or discard", ".specify/sdd-drive/", ".specify/feature.json"]),
+    (8, ["SDD-REPORT", "newlines to spaces", "do not believe", "only the output of `finish`"]),
+    (9, ["`abandon`", "has seen `open_step`", "explicitly", "never judge yourself"]),
+    (10, ["--ignore-checklists", "only for that spec in this one `/sdd-drive`", "never edit a checklist", "keep-plan",
+          "never delete `plan.md`", "never edit `plan-input.md`", "clear"]),
+    (11, ["not listed", "cannot be parsed", "`status` once more", "stop"]),
+    (12, ["secret", "language"]),
 ])
 def test_general_rules(number, words):
-    body = rule(number).lower()
-    for word in words:
-        assert word.lower() in body, (number, word)
+    has(rule(number), *words)
 
 
-def test_rule_8_does_not_use_the_strongest_model_for_everything():
-    body = rule(8)
-    assert "do not use the strongest model for every child" in body
-    assert "plan `opus`" in body and "tasks `sonnet`" in body and "check (the convergence check) `opus`" in body
+def test_there_are_twelve_rules():
+    assert re.findall(r"(?m)^(\d+)\. ", section("General rules")) == [str(n) for n in range(1, 13)]
 
 
-STAGE1_ROWS = [
-    (("dependency",), True), (("speckit-missing",), True), (("speckit-incomplete",), True), (("no-specs",), True),
-    (("claude-missing",), True), (("conflict",), True), (("state-unreadable",), True),
-    (("running: true", "`running` or `resuming`"), False), (("running: true", "driver.phase: waiting"), False),
-    (("only a launch",), False), (("last_attempt.auto",), False), (("next.action: finalize",), False),
-    (("dirty",), True), (("next.action: plan-input",), True),
-    (("next.checklists",), True), (("next.action: none",), True),
-    (("git: false",), False), (("`run`, `resume` or `test`",), False),
-]
-
-
-def test_stage_1_covers_the_18_results():
-    assert len(rows("Stage 1")) == 18
-    for keys, stops in STAGE1_ROWS:
-        line = row("Stage 1", *keys)
-        if stops:
-            assert "stop" in line.lower(), keys
-            cell = line.split("|")[2].lower().replace("do not start a child session", "")
-            assert "start a child session" not in cell and "run `run" not in cell, keys
-
-
-def test_stage_1_details():
-    assert "missing" in row("Stage 1", "speckit-incomplete")
-    assert "/sdd-init" in row("Stage 1", "speckit-missing")
-    assert "Do not do the work yourself" in row("Stage 1", "claude-missing")
-    assert "Do not delete" in row("Stage 1", "conflict")
-    running = row("Stage 1", "running: true", "`running` or `resuming`")
-    assert "do not `finalize`" in running and "Stage 3B" in running and "second child session" in running
-    waiting = row("Stage 1", "driver.phase: waiting")
-    assert "rule 13" in waiting and "cancel" in waiting and "Stage 3B" in waiting
-    assert "Stage 3B" in row("Stage 1", "only a launch")
-    assert "away" in row("Stage 1", "last_attempt.auto")
-    assert "Stage 2" in row("Stage 1", "next.action: finalize")
-    assert "Continue." in row("Stage 1", "git: false")
-    announce = row("Stage 1", "`run`, `resume` or `test`")
-    for word in ("Announce", "baseline: true", "no convergence check", "failure counts", "Stage 3", "Stage 4"):
-        assert word in announce, word
+# ======================================================== stage 1
 
 
 def test_stage_1_order():
-    order_line = next(l for l in section("Stage 1").splitlines() if l.startswith("Order:"))
-    positions = [order_line.index(w) for w in ("run `status`", "table", "announce", "Stage 3 or Stage 4")]
-    assert positions == sorted(positions)
-    body = section("Stage 1")
-    assert body.index("Order:") < body.index("| `status` result")
+    keys = " ".join(table("Stage 1", "`status` result"))
+    order = ["dependency", "speckit-missing", "speckit-incomplete", "no-specs", "conflict", "state-unreadable",
+             "next.action: locked", "step-open", "plan-input", "leftovers: false", "leftovers: true",
+             "next.checklists", "next.action: none", "git: false", "`start` or `test`"]
+    places = [keys.index(word) for word in order]
+    assert places == sorted(places)
 
 
-def test_skill_never_asks_the_main_session_to_do_the_work():
-    raw = text()
-    for sentence in re.split(r"(?<=[.!?])\s+", raw):
-        lowered = sentence.lower()
-        if re.search(r"\b(invoke|call|run)\b[^.]*\bspeckit-", lowered):
-            assert "never" in lowered or "not" in lowered, sentence
-        if re.search(r"\b(write|edit)\b[^.]*\b(plan|tasks|code)\b", lowered):
-            assert "never" in lowered or "not" in lowered or "child" in lowered, sentence
+def test_stage_1_rows():
+    has(row("Stage 1", "speckit-incomplete"), "agents.claude.missing", "/sdd-update", "`agy` are not an error")
+    has(row("Stage 1", "step-open"), "Stage 4")
+    has(row("Stage 1", "state-unreadable"), "`detail`", "never a value", "no spec is a baseline", "plan-inputs.json",
+        "`step-open`", "Stage 4", "Until they agree, stop", "by hand")
+    has(row("Stage 1", "leftovers: false"), "List the paths", "Do not discard", "Stop")
+    has(row("Stage 1", "`start` or `test`"), "number order", "next.retry", "already done", "baseline", "failure counts",
+        "Stage 2", "Stage 3")
 
 
-# ============================================== T025 stage 3 skeleton and stage 3B
+def test_plan_input_row_keeps_the_rules_of_spec_014():
+    body = row("Stage 1", "plan-input")
+    has(body, "not a failure", "`unapplied`", "constraint: true", "deletes that spec's `plan.md`", "`tasks.md`",
+        "Keep the plan", "Stage 5", "problem.line", "`not-regular`", "`encoding`", "`line`", "`secret`",
+        "Never show the content", "commits")
 
 
-def test_stage_3_order_and_per_attempt_report():
-    body = section("Stage 3:")
-    order = ["run `status`", "rule 8", "run in the background", "--resume", "next.model", "wait for the notification",
-             "read the output", "model_used"]
-    positions = [body.index(word) for word in order]
-    assert positions == sorted(positions)
-    for word in ("spec", "phase", "`outcome`", "`auto`", "requested", "reason"):
-        assert word in body.split("| `run` result")[0], word
+def test_checklists_row_keeps_the_rules_of_spec_015():
+    body = row("Stage 1", "next.checklists")
+    has(body, "null and `[]`", "not a failure", "`path`", "`open` of `total`", "cannot be read", "Finish the review",
+        "Continue anyway", "--ignore-checklists", "only this once", "not to change any checklist", "protected-changed")
 
 
-STAGE3_ROWS = [
-    ("phase: check", "converged"), ("outcome: failed",), ("outcome: verify-failed",),
-    ("outcome: gaps-found",), ("status: waiting",), ("status: running",), ("status: launch-failed",),
-    ("not-waitable",), ("already-auto",), ("auto_resume: cancelled",), ("skipped-changed",),
-    ("auto: true", "`succeeded`"), ("auto: true", "something else"), ("outcome: api-error",),
-    ("outcome: interrupted",), ("outcome: launch-failed",), ("resume_failed: true",), ("permission_denials",),
-    ("reason: secret",), ("reason: running",), ("pending-finalize", "not-next"), ("reason: dirty",),
-    ("checklists-open",), ("branch-diverged",), ("speckit-missing", "state-unreadable"), ("os-error",), ("printed no JSON",),
-    ("stopped by a usage limit",), ("disappeared",),
-]
+# ======================================================== stage 2
 
 
-def test_stage_3_has_the_30_results():
-    assert len(rows("Stage 3:")) == 30
-    assert len([r for r in rows("Stage 3:") if r.split("|")[1].strip() == "`outcome: succeeded`"]) == 1
-    for keys in STAGE3_ROWS:
-        row("Stage 3:", *keys)
+def test_stage_2_order():
+    body = section("Stage 2")
+    places = [body.index(word) for word in ("Choose the model", "Run `start --spec <next.spec>", "Make one Agent call",
+                                            "run `finish --id <id>`", "Report in one or two lines")]
+    assert places == sorted(places)
+    has(body, "general-purpose subagent", "`model` the same as in `start`", "exactly the `prompt`", "in the foreground",
+        "start nothing else", "`plan_input`")
 
 
-def test_stage_3_driver_disappeared_row_goes_back_to_stage_1():
-    gone = row("Stage 3:", "disappeared")
-    assert "`outcome` is `null`" in gone and "`status: finished`" in gone
-    assert "Stage 1" in gone and "finalize" in gone and "Stage 2" in gone
+def test_report_lines_become_arguments():
+    rows_ = table("Stage 2", "Report line")
+    assert {key.strip("`"): row_.split("|")[2].strip(" `") for key, row_ in rows_.items()} == {
+        "status": "--status", "summary": "--summary", "convergence": "--convergence", "kind": "--kind",
+        "step": "--step", "reason": "--failure-reason", "tasks": "--tasks"}
+    for name, limit in (("summary", "1000"), ("step", "200"), ("reason", "1000")):
+        assert limit in rows_[f"`{name}`"]
 
 
-def test_stage_1_speckit_incomplete_lists_the_required_skills():
-    incomplete = row("Stage 1", "speckit-incomplete")
-    for name in ("speckit-plan", "speckit-tasks", "speckit-implement", "speckit-converge"):
-        assert f"`{name}`" in incomplete
+def problem_codes() -> tuple[str, ...]:
+    source = SCRIPT.read_text(encoding="utf-8")
+    listed = re.search(r"(?s)PROBLEM_CODES = \((.*?)\)", source).group(1)
+    return tuple(re.findall(r'"([a-z-]+)"', listed))
 
 
-def test_stage_3_us1_rows():
-    succeeded = [r for r in rows("Stage 3:") if r.split("|")[1].strip() == "`outcome: succeeded`"][0]
-    assert "run `status` first" in succeeded and "Do not wait for approval" in succeeded
-    assert "Stage 3B" in row("Stage 3:", "status: waiting")
-    assert "Stage 3B" in row("Stage 3:", "status: running")
-    assert "Stop." in row("Stage 3:", "status: launch-failed")
-    assert "Stop." in row("Stage 3:", "outcome: launch-failed")
-    assert "run once more" in row("Stage 3:", "reason: secret")
-    running = row("Stage 3:", "reason: running")
-    assert "Stop" in running and "do not `watch`" in running
-    assert "Stage 1" in row("Stage 3:", "pending-finalize", "not-next")
-    assert "Stage 1" in row("Stage 3:", "reason: dirty")
-    assert "Do not merge or reset" in row("Stage 3:", "branch-diverged")
-    assert "Same as Stage 1" in row("Stage 3:", "speckit-missing", "state-unreadable")
-    assert "Stop." in row("Stage 3:", "os-error")
-    assert "Stage 1" in row("Stage 3:", "printed no JSON")
+def test_every_problem_code_is_explained():
+    keys = " ".join(table("Stage 2", "`code`"))
+    assert problem_codes() and sorted(re.findall(r"`([a-z-]+)`", keys)) == sorted(problem_codes())
+    has(table("Stage 2", "`code`")["`report-mismatch`"], "only a hint")
 
 
-def test_stage_3b():
-    body = section("Stage 3B")
-    assert "Stage 3 table" in body and "in the background" in body
-    assert len(rows("Stage 3B")) == 3
-    assert "Stage 1" in row("Stage 3B", "no-driver")
-    assert "Stage 6" in row("Stage 3B", "cancel")
-    assert "`watch` in the background again" in row("Stage 3B", "another message")
+def test_finish_rows():
+    rows_ = table("Stage 2", "`finish` result")
+    has(rows_["`outcome: succeeded`"], "Stage 1", "Do not wait for approval")
+    has(rows_["`outcome: succeeded`, `convergence: converged`"], "this spec is done")
+    has(rows_["`outcome: failed`"], "Stop the whole run", "no later step or spec", "failure.reason", "`problems`",
+        "requirements", "plan-input.md", "blocked-task", "failure count", "`dirty`", "repeats this step")
+    has(rows_["`outcome: verify-failed`"], "stop", "every entry of `problems`", "Nothing was reverted")
+    has(rows_["`outcome: gaps-found`"], "Stop the whole run", "`findings`", "findings_total", "report-mismatch")
+    has(rows_["`reason: usage`"], "still open", "SendMessage", "once")
+    has(rows_["`reason: no-open-step`"], "not recorded", "Stop")
+    has(rows_["`reason: snapshot-unreadable`"], "cannot be verified", "Stage 4")
 
 
-def test_stages_are_in_number_order():
-    titles = list(sections())
-    stage_titles = [t for t in titles if t.startswith("Stage")]
-    assert [t.split(":")[0] for t in stage_titles] == ["Stage 1", "Stage 2", "Stage 3", "Stage 3B", "Stage 4",
-                                                      "Stage 5", "Stage 6", "Stage 7"]
-    assert titles[0].startswith("General rules")
+def test_start_refusals_and_missing_reports():
+    rows_ = table("Stage 2", "`start` refusal")
+    keys = " ".join(rows_)
+    for reason in ("secret", "step-open", "locked", "not-next", "dirty", "plan-input", "checklists-open",
+                   "speckit-incomplete", "branch-diverged", "os-error"):
+        assert f"`{reason}`" in keys, reason
+    has(rows_["`step-open`, `locked`"], "Another run", "Stop")
+    body = table("Stage 2", "Situation")
+    silent, ended = body.values()
+    has(silent, "without an `SDD-REPORT`", "same subagent once", "do not call `finish`", "stop")
+    has(ended, "usage limit", "API error", "not a failure", "nothing continues automatically", "abandon",
+        "do not call `finish`")
 
 
-# ============================================== T029 stage 4 and the check rows
+# ======================================================== the other stages
 
 
-def test_stage_4_order_and_do_not_trust():
+def test_stage_3_runs_the_tests():
+    body = section("Stage 3")
+    has(body, "run_in_background: true", "7200000", "no polling", "does not replace this")
+    has(row("Stage 3", "passed: true", "baseline"), "done", "without a convergence check", "Stage 1")
+    has(row("Stage 3", "passed: true", "other specs"), "not done yet")
+    has(row("Stage 3", "passed: false"), "Stop the whole run", "output_tail", "failure count")
+    has(row("Stage 3", "no-test-command"), "Stop")
+
+
+def test_stage_4_leaves_the_decision_to_the_maintainer():
     body = section("Stage 4")
-    order = ["run `status`", "`next.action` is `test`", "test --spec <next.spec>", "in the background",
-             "follow the table"]
-    positions = [body.index(word) for word in order]
-    assert positions == sorted(positions)
-    assert "do not trust" in body
+    has(body, "agent, model, spec, phase, start time and reason", "AskUserQuestion", "certainly stopped",
+        "Not counted as a failure", "changes are kept", "Keep it occupied", "neither can you",
+        "Only after the first answer, run `abandon --id <open_step.id>`")
+    has(row("Stage 4", "success"), "`dirty`", "`problems`", "is not empty", "stop", "Stage 1")
 
 
-def test_stage_4_has_the_6_results():
-    assert len(rows("Stage 4")) == 6
-    baseline = row("Stage 4", "passed: true", "baseline: true")
-    assert "no convergence check" in baseline and "Stage 3 or Stage 4" in baseline
-    other = row("Stage 4", "passed: true", "other specs")
-    assert "next.phase: check" in other and "not done yet" in other
-    failed = row("Stage 4", "passed: false")
-    for word in ("Stop", "test command", "exit code", "output_tail", "failure count", "do not start any later spec"):
-        assert word in failed, word
-    assert "Stop." in row("Stage 4", "no-test-command") and "not treated as done" in row("Stage 4", "no-test-command")
-    assert "Stage 3" in row("Stage 4", "pending-finalize", "dirty")
-    assert "Stage 1" in row("Stage 4", "printed no JSON")
+def test_stage_5_keeps_a_plan():
+    has(section("Stage 5"), "explicitly said to keep", "`unapplied`", "go back to Stage 1", "keep-plan --spec <dir>")
+    has(row("Stage 5", "plan-input-invalid"), "Nothing was recorded", "`problem`")
+    has(row("Stage 5", "locked", "step-open"), "nothing was recorded")
 
 
-def test_stage_3_check_rows():
-    gaps = row("Stage 3:", "outcome: gaps-found")
-    for word in ("Stop the whole run", "do not fix anything", "do not start any later spec", "findings",
-                 "source_ref", "gap_type", "findings_total", "over 50", "committed", "check failure count",
-                 "first implements these tasks, then tests and checks again", "in tasks.md themselves",
-                 "report-mismatch", "the file was used"):
-        assert word in gaps, word
-    converged = row("Stage 3:", "phase: check", "converged")
-    assert "done" in converged and "next spec" in converged
-    verify = row("Stage 3:", "outcome: verify-failed")
-    for code in ("check-no-tasks", "check-rewrote-tasks", "check-touched-files"):
-        assert code in verify, code
+def test_stage_6_final_report():
+    has(section("Stage 6"), "state of every spec", "Why it stopped", "not a failure",
+        "agent, model, reason and `outcome`", "the items given to it", "next `/sdd-drive`",
+        "push and check CI on both", "Notes of tasks.md")
 
 
-def test_rule_1_forbids_converge_and_rule_8_defaults_check_to_opus():
-    assert "`speckit-converge`" in rule(1)
-    assert "check (the convergence check) `opus`" in rule(8)
-
-
-# ============================================== T037 stage 2, failure rows, stage 5
-
-
-def test_stage_2_has_the_5_results():
-    assert len(rows("Stage 2")) == 5
-    lost = row("Stage 2", "lost")
-    assert "rule 13" in lost and "Stop." in lost and "not counted as a failure" in lost
-    other = row("Stage 2", "success (other)")
-    for word in ("interrupted", "spec, phase, model and start time", "state_after", "resumes", "not counted as a failure",
-                 "Stop."):
-        assert word in other, word
-    assert "Stop." in row("Stage 2", "reason: running")
-    assert "Stage 1" in row("Stage 2", "nothing-to-finalize")
-    assert "Rule 10" in row("Stage 2", "anything else")
-
-
-def test_stage_3_failure_rows():
-    failed = row("Stage 3:", "outcome: failed")
-    for word in ("Stop the whole run", "do not start any later spec", "failure.kind", "failure.step",
-                 "failure.reason", "failure count", "requirements", "spec or the constitution", "blocked-task",
-                 "task IDs", "uncommitted changes", "retries this phase"):
-        assert word in failed, word
-    verify = row("Stage 3:", "outcome: verify-failed")
-    for code in ("plan-missing", "tasks-missing", "tasks-unfinished", "tasks-removed", "protected-changed", "pushed",
-                 "uncommitted"):
-        assert f"`{code}`" in verify, code
-    api = row("Stage 3:", "outcome: api-error")
-    assert "detail.text" in api and "not counted as a failure" in api and "Stop" in api
-    assert "Do not do the work yourself" in api
-    interrupted = row("Stage 3:", "outcome: interrupted")
-    assert "detail.code" in interrupted and "state_after" in interrupted and "not counted as a failure" in interrupted
-    resume = row("Stage 3:", "resume_failed: true")
-    assert "--resume --fresh" in resume and "once" in resume
-    assert "denied tools" in row("Stage 3:", "permission_denials")
-
-
-def test_stage_5_final_report():
-    body = section("Stage 5")
-    assert "final report" in body
-    items = [" ".join(i.split()) for i in re.findall(r"(?ms)^\d\. (.*?)(?=^\d\. |^\S|\Z)", body)]
-    assert len(items) == 4
-    assert "state of every spec" in items[0]
-    assert "Why it stopped" in items[1] and "not a failure" in items[1] and "rule 13" in items[1]
-    assert "model_used" in items[2] and "reason" in items[2] and "findings" in items[2]
-    assert "push" in items[3] and "CI on both platforms" in items[3] and "Notes" in items[3]
-    assert "which spec, which step and why" in body
-
-
-# ============================================== T045 rules 12-13, stage 6, usage-limit rows
-
-
-def test_rule_12_automatic_resume_only_by_the_driver():
-    body = rule(12).lower()
-    for word in ("automatic resume", "once", "driver", "do not wait for a reset", "do not schedule a wake-up",
-                 "`run --resume`", "stage 1", "`status`"):
-        assert word.lower() in body, word
-    assert "CronCreate" not in text()
-
-
-def test_rule_13_usage_limit_report():
-    body = rule(13)
-    for word in ("not a failure", "not counted as a retry", "limit.types", "resets_at", "local time",
-                 "no reset time", "state_after", "resume automatically", "/sdd-drive"):
-        assert word in body, word
-
-
-def test_stage_3_usage_limit_and_resume_rows():
-    assert "rule 13" in row("Stage 3:", "status: waiting") and "cancel" in row("Stage 3:", "status: waiting")
-    not_waitable = row("Stage 3:", "not-waitable")
-    assert "rule 13" in not_waitable and "no reset time" in not_waitable and "Stop." in not_waitable
-    assert "rule 13" in row("Stage 3:", "already-auto") and "Stop." in row("Stage 3:", "already-auto")
-    assert "Stop." in row("Stage 3:", "auto_resume: cancelled")
-    changed = row("Stage 3:", "skipped-changed")
-    assert "dirty" in changed and "Stop." in changed
-    assert "resumed automatically" in row("Stage 3:", "auto: true", "`succeeded`")
-    assert "automatic resume" in row("Stage 3:", "auto: true", "something else")
-    assert "--resume --fresh" in row("Stage 3:", "resume_failed: true")
-    assert "Stage 1" in row("Stage 3:", "stopped by a usage limit") and "rule 12" in row("Stage 3:", "stopped by a usage limit")
-
-
-def test_stage_6_cancel():
-    body = section("Stage 6")
-    assert "explicitly asks" in body and "`cancel`" in body
-    assert len(rows("Stage 6")) == 3
-    requested = row("Stage 6", "cancel_requested: true")
-    assert "30 seconds" in requested and "watch" in requested and "auto_resume: cancelled" in requested
-    assert "Stage 1" in row("Stage 6", "not-waiting")
-    assert "Rule 10" in row("Stage 6", "anything else")
-
-
-def test_stage_1_state_unreadable_offers_clear():
-    line = row("Stage 1", "state-unreadable")
-    for word in ("detail", "never a value", "baseline", "`clear`", "no spec is a baseline", "tested and checked",
-                 "Never suggest deleting `.specify/sdd-drive/` by hand"):
-        assert word in line, word
-
-
-# ============================================== T052 folder, README and the script's text
+# ======================================================== README and the folder
 
 
 def test_folder_holds_exactly_three_files():
-    files = sorted(p.relative_to(SKILL_DIR).as_posix() for p in SKILL_DIR.rglob("*")
-                   if p.is_file() and "__pycache__" not in p.parts)
-    assert files == ["README.md", "SKILL.md", "scripts/sdd_drive.py"]
-    tracked = subprocess.run(["git", "ls-files", "claude/skills/sdd-drive"], cwd=REPO_ROOT, capture_output=True,
-                             text=True).stdout.split()
-    assert set(tracked) <= {"claude/skills/sdd-drive/README.md", "claude/skills/sdd-drive/SKILL.md",
-                            "claude/skills/sdd-drive/scripts/sdd_drive.py"}
-
-
-def test_readme_is_traditional_chinese_and_covers_the_topics():
-    readme = README_MD.read_text(encoding="utf-8")
-    assert CJK.search(readme)
-    for word in ("/sdd-drive", "disable-model-invocation", "plan", "tasks", "implement", "測試", "對照檢查", "停止",
-                 "失敗", "漏做", "中斷", "用量上限", "沒有重置時間", "接續", "不 push", "分支", "疊在前一份之上",
-                 ".specify/sdd-drive/", "不入庫", "claude -p", "uv", "模型", "opus", "sonnet", "既有的基準",
-                 "不做對照檢查", "自動接續", "代價", "clear", "不要手動刪除", "Orca"):
-        assert word in readme, word
-    assert not ABSOLUTE_PATH.search(readme) and not EMAIL.search(readme)
-
-
-def test_script_and_work_description_have_no_absolute_paths_or_emails():
-    script = SCRIPT.read_text(encoding="utf-8")
-    assert not ABSOLUTE_PATH.search(script)
-    assert not EMAIL.search(script)
-    templates = "".join(re.findall(r'(?s)BRIEF_[A-Z_]+ = (?:\{.*?\n\}|""".*?""")', script))
-    assert "Project root: ." in templates
-    assert not ABSOLUTE_PATH.search(templates) and not EMAIL.search(templates) and not CJK.search(templates)
-
-
-# ============================================== spec 009: parallel batches (its contracts/skill.md)
-
-
-def flat(body: str) -> str:
-    return " ".join(body.split())
-
-
-def test_batch_commands_are_not_for_the_main_session():
-    intro = flat(text().split("## General rules")[0])
-    assert "`batch-start` and `batch-end`" in intro and "only for the implement child session" in intro
-    assert "you MUST NOT run them" in intro
-
-
-def test_rule_8_limits_the_subagents():
-    assert "upper limit for the subagents" in rule(8)
-
-
-def test_batches_are_reported_in_stage_3():
-    body = flat(section("Stage 3:").split("| `run` result")[0])
-    for word in ("Reporting the batches", "task IDs", "`model`", "`inherit` as the model of the child session", "`result`",
-                 "`cap`", "`null`: no limit", "`remaining_percent`", "could not be read, so the limit was 2", "`warnings`",
-                 "`head-moved`", "`branch-changed`", "`tasks-changed`", "one after the other", "`unbatched` is not empty",
-                 "`batches` is `null`", "maintainer agrees", "`clear`"):
-        assert word in body, word
-
-
-def test_batches_are_reported_after_an_absence_an_interruption_and_at_the_end():
-    assert "Reporting the batches" in row("Stage 1", "last_attempt.auto")
-    assert "Reporting the batches" in flat(section("Stage 2"))
-    assert "all of its batches" in flat(section("Stage 5"))
-
-
-def test_failed_implement_lists_done_and_failed_tasks():
-    failed = row("Stage 3:", "outcome: failed")
-    assert "were done and which failed" in failed and "separate commit" in failed
-
-
-def test_readmes_explain_the_parallel_tasks():
-    readme = README_MD.read_text(encoding="utf-8")
-    for word in ("`[P]`", "subagent", "80% 以上", "50% 至未滿 80%", "30% 至未滿 50%", "未滿 30%", "查不到", "不看 7 天用量",
-                 "每批開始前", "同一個檔案", "註明未完成的 commit", "只做未完成的任務", "`batches.json`"):
-        assert word in readme, word
-    assert "同時執行" in (REPO_ROOT / "README.md").read_text(encoding="utf-8")
-
-
-# ============================================== spec 014: plan input (its contracts/skill.md, sdd-drive points 1-6)
-
-
-def test_plan_input_row_comes_right_after_dirty():
-    keys = [r.split("|")[1] for r in rows("Stage 1")]
-    dirty = next(i for i, key in enumerate(keys) if "dirty" in key)
-    assert "next.action: plan-input" in keys[dirty + 1]
-
-
-def test_plan_input_row_lists_the_items_and_both_choices():
-    line = row("Stage 1", "next.action: plan-input")
-    for word in ("not a failure", "every entry of `plan_inputs`", "`unapplied`", "`constraint: true`",
-                 "the maintainer deletes that spec's `plan.md`, and `tasks.md` if it exists", "old design", "commits",
-                 "`/sdd-drive` again", "already considers these items", "Stage 7", "Stop."):
-        assert word in line, word
-
-
-def test_plan_input_row_explains_a_problem_without_the_content():
-    line = row("Stage 1", "next.action: plan-input")
-    for word in ("`problem` is not null", "plan-input.md", "`problem.line`", "`not-regular`", "`encoding`", "`line`",
-                 "`secret`", "Never show the content", "the maintainer fixes the file"):
-        assert word in line, word
-
-
-def test_rule_14_leaves_the_plan_decision_to_the_maintainer():
-    body = rule(14)
-    for word in ("never run `keep-plan` unless they explicitly said", "never delete `plan.md` or `tasks.md`",
-                 "never edit `plan-input.md`"):
-        assert word in body, word
-
-
-def test_stage_7_keep_plan():
-    assert "`keep-plan --spec <dir>`" in flat(text().split("## General rules")[0])
-    body = flat(section("Stage 7"))
-    assert "explicitly said to keep" in body and "Run `status` first" in body
-    assert len(rows("Stage 7")) == 7
-    success = row("Stage 7", "success")
-    assert "`kept`" in success and "start of Stage 1" in success
-    invalid = row("Stage 7", "plan-input-invalid")
-    assert "`problem`" in invalid and "Stop." in invalid
-    assert "Stop." in row("Stage 7", "reason: running")
-    assert "Stage 1" in row("Stage 7", "pending-finalize")
-    assert "Same as Stage 1" in row("Stage 7", "conflict", "state-unreadable")
-    assert "Stop." in row("Stage 7", "os-error")
-    assert "Rule 10" in row("Stage 7", "anything else")
-
-
-def test_plan_input_is_in_every_report_of_the_plan_phase():
-    body = flat(section("Stage 3:").split("| `run` result")[0])
-    for word in ("Reporting the plan input", "whatever its `outcome`", "`plan_input`", "constraints", "do not mention it"):
-        assert word in body, word
-    assert "Reporting the plan input" in row("Stage 1", "last_attempt.auto")
-    assert "Reporting the plan input" in flat(section("Stage 2"))
-    assert "for plan, its plan input" in flat(section("Stage 5"))
-
-
-def test_requirements_failure_and_protected_files_name_plan_input():
-    assert "`plan-input.md`" in row("Stage 3:", "outcome: failed")
-    assert "`plan-input.md`" in row("Stage 3:", "outcome: verify-failed")
-
-
-def test_skipped_changed_may_come_from_the_technical_items():
-    line = row("Stage 3:", "skipped-changed")
-    assert "technical items" in line and "When `dirty` is empty" in line and "`status` of the next" in line
-
-
-def test_state_unreadable_explains_what_clear_does_to_kept_plans():
-    line = row("Stage 1", "state-unreadable")
-    assert "decisions to keep a plan" in line and "`plan-inputs.json`" in line and "may stop once more" in line
-
-
-# ============================================== spec 015: checklists (its contracts/skill.md, sdd-drive points 1-7)
-
-
-def test_checklists_row_is_between_dirty_and_run():
-    keys = [r.split("|")[1] for r in rows("Stage 1")]
-    positions = [next(i for i, key in enumerate(keys) if word in key)
-                 for word in ("dirty", "next.checklists", "`run`, `resume` or `test`")]
-    assert positions == sorted(positions)
-
-
-def test_checklists_row_lists_the_files_and_both_choices():
-    line = row("Stage 1", "next.checklists")
-    for word in ("not a failure", "every entry", "`path`", "`open`", "cannot be read", "checks off the items, commits",
-                 "`/sdd-drive` again", "Continue anyway", "`--ignore-checklists`", "rule 15", "only this once", "Stop."):
-        assert word in line, word
-
-
-def test_rule_15_leaves_the_checklists_to_the_maintainer():
-    body = rule(15)
-    for word in ("never edit them or check off an item", "never decide yourself to continue",
-                 "after seeing the list you reported", "explicitly said", "run `status`", "report the new list and stop",
-                 "that one spec in this one `/sdd-drive`", "`resume_failed`", "never holds for another spec",
-                 "types `/sdd-drive` again it is void", "automatic resume", "needs no flag"):
-        assert word in body, word
-
-
-def test_stage_3_looks_at_the_checklists_before_every_run():
-    body = flat(section("Stage 3:").split("| `run` result")[0])
-    for word in ("Before every `run`", "`next.checklists`", "do not `run`", "when rule 15 allows it, add"):
-        assert word in body, word
-    refused = row("Stage 3:", "checklists-open")
-    for word in ("not a failure", "`checklists`", "Stage 1", "Never add the flag on your own", "Stop."):
-        assert word in refused, word
-    assert "--ignore-checklists" in row("Stage 3:", "resume_failed: true")
-
-
-def test_checklists_are_protected_and_in_the_final_report():
-    assert "checklist" in row("Stage 3:", "outcome: verify-failed")
-    body = flat(section("Stage 5"))
-    assert "unfinished checklists" in body and "chose to continue with unchecked items" in body
-
-
-def test_continuing_anyway_warns_not_to_change_the_checklists_meanwhile():
-    line = row("Stage 1", "next.checklists")
-    assert "not to change any checklist until the implementation ends" in line and "counts as a failure" in line
-    readme = " ".join(README_MD.read_text(encoding="utf-8").split())
-    assert "實作結束前不要修改 checklist" in readme
-
-
-def test_command_list_names_the_checklist_flag():
-    assert "[--ignore-checklists]" in text().split("## General rules")[0]
-
-
-def test_readme_explains_the_checklists():
-    readme = README_MD.read_text(encoding="utf-8")
-    start = readme.index("## 實作前的 checklist")
-    block = readme[start:readme.index("\n## ", start)]
-    for word in ("停止", "未完成數量", "不算失敗", "不會替你勾選", "審完", "仍要繼續", "只有一次有效", "再停止一次",
-                 "自動接續", "不重新停止"):
-        assert word in block, word
-
-
-# ============================================== T057 walkthrough findings
-
-
-def test_resume_failed_takes_precedence_over_api_error_and_interrupted():
-    assert "`resume_failed` is not `true`" in row("Stage 3:", "outcome: api-error")
-    assert "`resume_failed` is not `true`" in row("Stage 3:", "outcome: interrupted")
-    assert "whatever the `outcome`" in row("Stage 3:", "resume_failed: true")
-
-
-def test_clear_after_state_unreadable_has_a_next_step():
-    line = row("Stage 1", "state-unreadable")
-    assert "run `clear`" in line and "go back to the start of Stage 1" in line and "report it and stop" in line
-
-
-def test_cross_references_point_at_existing_stages():
-    titles = [t.split(":")[0] for t in sections() if t.startswith("Stage")]
-    for reference in set(re.findall(r"Stage (\d+B?)", text())):
-        assert f"Stage {reference}" in titles, reference
-    assert "Stage 3B" in row("Stage 6", "cancel_requested: true")
-
-
-def test_readme_prerequisites_list_every_required_speckit_skill():
-    text = README_MD.read_text(encoding="utf-8")
-    start = text.index("## 前置需求")
-    block = text[start:text.index("\n## ", start + 1)] if "\n## " in text[start + 1:] else text[start:]
-    for name in ("speckit-plan", "speckit-tasks", "speckit-implement", "speckit-converge"):
-        assert f"`{name}`" in block
+    done = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "claude/skills/sdd-drive"],
+                          cwd=REPO_ROOT, capture_output=True, text=True, check=True)
+    assert sorted(done.stdout.split()) == [f"claude/skills/sdd-drive/{name}" for name in (
+        "README.md", "SKILL.md", "scripts/sdd_drive.py")]
+
+
+def test_readme_covers_the_topics():
+    raw = README_MD.read_text(encoding="utf-8")
+    for heading in ("定位", "用法", "前置需求", "什麼算「完成」", "技術內容", "實作前的 checklist", "會在什麼情況停止",
+                    "未結束的步驟與放棄", "如何接續", "implement 的平行執行", "權限確認", "git 與 push", "模型的選擇", "紀錄",
+                    "從舊版沿用"):
+        assert f"\n## {heading}\n" in raw, heading
+    has(raw, "不啟動模型", "agy 的 subagent", "Orca bot", "同一套介面", "最多 5 個", "不能分派時", "沒有時間限制",
+        "放棄不算失敗", "變更保留", "不會自動接續", "不採信執行者的說法", "既有的基準", "state.json", "open-step.json", "brief.md",
+        "plan-inputs.json", "不要手動刪除", "sdd-drive-state.json", "speckit-plan", "speckit-tasks",
+        "speckit-implement", "speckit-converge", "/sdd-update")
+
+
+def test_readme_keeps_the_sections_of_specs_014_and_015():
+    raw = README_MD.read_text(encoding="utf-8")
+    has(raw, "- [constraint] ", "- [not-a-constraint] ", "### plan 之後修改或新增項目", "keep-plan --spec <dir>",
+        "重做 plan", "維持原樣", "仍要繼續", "只有一次有效", "不增加失敗次數")
+
+
+def test_root_readme_describes_the_new_flow():
+    raw = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    assert "子 session" not in raw and "claude -p" not in raw
+    part = raw[raw.index("| `/sdd-drive` |"):]
+    part = part[:part.index("\n## ")]
+    has(part, "不啟動模型", "subagent", "最多 5 個", "放棄", "不 push", "claude/skills/sdd-drive/README.md")
+    assert "用量" not in part and "自動接續" not in part
+
+
+def test_no_absolute_paths_or_emails():
+    for path in (README_MD, SCRIPT):
+        raw = path.read_text(encoding="utf-8")
+        assert not ABSOLUTE_PATH.search(raw) and not EMAIL.search(raw), path.name
+    assert not CJK.search(SCRIPT.read_text(encoding="utf-8"))
