@@ -484,6 +484,7 @@ def test_the_records_tell_what_the_documents_brought_and_where_main_got_it(bot, 
     with pytest.raises(Interrupted):
         bot.run("merge", "--spec", "001-alpha")
     bot.ok("merge", "--spec", "001-alpha")
+    assert [e["unapplied"] for e in bot.events("merge")] == [[], []]
     assert [e["commit"] for e in bot.events("merge")] == [
         bot.github.prs[n]["mergeCommit"]["oid"] for n in (number, spec)]
 
@@ -1217,6 +1218,17 @@ def change_only_main(bot) -> str:
     return ALPHA
 
 
+def assert_left_out(bot, paths: list[str]) -> None:
+    """The last merge did not implement these newest versions: the reports tell, and the bot does not merge them."""
+    assert bot.events("merge")[-1]["unapplied"] == paths
+    assert bot.ok("docs")["needed"] is False
+    for kind in ("--hourly", "--final"):
+        text = bot.ok("report", kind)["text"]
+        assert ("沒有實作" in text) is bool(paths)
+        for path in paths:
+            assert f"`001-alpha`：`{path}`" in text
+
+
 change_the_spec = change(ALPHA, "# Feature Specification: the second version\n")
 
 
@@ -1292,6 +1304,7 @@ def test_the_maintainer_can_keep_the_version_that_was_implemented(bot, delivered
     bot.ok("merge", "--spec", "001-alpha")
     assert bot.github.prs[1]["body"].count("spec-version：還是舊版") == 1
     assert "spec-version：以舊版合併" not in bot.github.prs[1]["body"]
+    assert_left_out(bot, [ALPHA])
     assert bot.git("show", f"main:{ALPHA}") == "# Feature Specification: 001-alpha 功能\n\n- **FR-001**: requirement"
 
 
@@ -1300,8 +1313,12 @@ def test_a_changed_spec_that_github_has_merged_is_only_cleaned_up(bot):
     change_the_spec(bot)
     bot.github.merge(1, "merge")
     assert bot.ok("status")["action"] == "pr"
+    bot.interrupt("update-ref", after=True)  # the branch is gone when the merge is taken up again
+    with pytest.raises(Interrupted):
+        bot.run("merge", "--spec", "001-alpha")
     bot.ok("merge", "--spec", "001-alpha")
     assert_cleaned_up(bot, "001-alpha")
+    assert_left_out(bot, [ALPHA])
 
 
 def plan_again(bot, spec: str = "001-alpha") -> None:
@@ -1349,6 +1366,7 @@ def test_a_changed_spec_is_done_again_in_the_same_pull_request(bot):
     bot.judge_all("001-alpha")
     assert set(bot.conditions().values()) == {"pass"}
     bot.ok("merge", "--spec", "001-alpha")
+    assert_left_out(bot, [])
     assert tree_of(bot, "main", [ALPHA, added]) == tree_of(bot, commit, [ALPHA, added])
 
 
@@ -1414,3 +1432,16 @@ def test_an_interrupted_redo_makes_one_commit(bot, command, after):
     bot.ok("redo", "--spec", "001-alpha", "--question", question)
     assert bot.git("rev-parse", "HEAD^") == before
     assert bot.ok("status")["sdd_drive"]["next"]["phase"] == "plan"
+
+
+@pytest.mark.parametrize("method", ["merge", "squash", "rebase"])
+@pytest.mark.parametrize("edit", [change_the_spec, delete_the_checklist, change_only_main], ids=["a", "b", "c"])
+def test_every_way_to_merge_by_hand_records_what_was_left_out(bot, method, edit):
+    under_way(bot, True)
+    path = edit(bot)
+    bot.github.merge(1, method)
+    bot._interrupt = (lambda args: "--force-with-lease" in "".join(args), True)
+    with pytest.raises(Interrupted):
+        bot.run("merge", "--spec", "001-alpha")
+    bot.ok("merge", "--spec", "001-alpha")
+    assert_left_out(bot, [path])

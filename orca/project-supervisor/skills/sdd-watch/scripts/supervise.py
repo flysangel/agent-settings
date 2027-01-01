@@ -219,7 +219,7 @@ EVENT_FIELDS = {
     "judgement": ("spec", "item", "value", "why", "head"),
     "confirmation": ("spec", "condition", "question", "text", "head"),
     "wait": ("until", "reason"),
-    "merge": ("pr", "spec", "head", "commit"),
+    "merge": ("pr", "spec", "head", "commit", "unapplied"),
     "report": ("kind",),
     "stop": ("reason",),
 }
@@ -1474,11 +1474,12 @@ def command_merge(work: Work, options) -> dict:
         raise Failure("command-failed", "main on origin does not hold the merge yet")
     if branch_tip(clone, branch) not in (None, head):
         raise Failure("diverged", "the branch in the clone has commits that were not delivered")
+    unapplied = sorted(changed_documents(work, options.spec, head)) if options.spec else []
     clean_up(clone, branch, head)
     main = to_main(clone)
     if branch_tip(clone, branch):
         git(clone, "update-ref", "-d", f"refs/heads/{branch}", head)
-    work.add("merge", pr=number, spec=options.spec, head=head, commit=merged)
+    work.add("merge", pr=number, spec=options.spec, head=head, commit=merged, unapplied=unapplied)
     return {"merged": True, "pr": number, "head": head, "main": main}
 
 
@@ -1727,6 +1728,10 @@ def report_text(work: Work, kind: str, sdd: dict) -> str:
         bullets("介入", [f"`{e['spec']}` {describe_intervention(e)}" for e in of_type(events, "intervention")]),
         bullets("逾時後採用的推薦答案", [describe_adoption(e, questions) for e in of_type(events, "adoption")]),
     ]
+    left_out = [f"`{e['spec']}`：`{drive().clean_path(path)}`" for e in of_type(events, "merge") for path in e["unapplied"]]
+    if left_out:
+        parts.append(bullets("你修改過而沒有實作的文件", left_out)
+                     + "\n合併的程式依修改之前的版本實作。這些修改沒有實作，還不在 `main` 的也沒有由我併入；要實作時請提出新的 spec 或重新開啟任務。\n")
     pending = pending_questions(work.events)
     parts.append("## 需要你決定\n\n" + ("\n\n".join(question_text(e, work.events) for e in pending) if pending else "- 無") + "\n")
     return "\n".join(parts)
