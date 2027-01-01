@@ -2143,6 +2143,50 @@ def test_the_choice_for_an_implementation_does_not_count_for_the_next_one(bot):
     assert bot.ok("status")["action"] == "start"
 
 
+def merge_and_reopen(bot, files: dict[str, str]) -> None:
+    number = bot.deliver_ready()
+    assert bot.ok("merge", "--spec", "001-alpha")["pr"] == number
+    reopen(bot)
+
+
+def drop_and_hand_over_again(bot, files: dict[str, str]) -> None:
+    drop(bot, asked_to_drop(bot, half_done))
+    push_other(bot, {**bot.spec_files("001-alpha", "tasks"), **files})
+    git_run(bot.source, "pull", "--quiet", "origin", "main")
+
+
+@pytest.mark.parametrize("end", [merge_and_reopen, drop_and_hand_over_again])
+@pytest.mark.parametrize("kind, name, text", [
+    ("checklist", "checklists/a.md", "# A\n\n- [ ] CHK001 Is it clear?\n"),
+    ("plan-input", "plan-input.md", "# Plan input\n\n- [constraint] 只使用標準函式庫\n"),
+], ids=["checklist", "plan-input"])
+def test_an_answer_about_open_items_does_not_count_for_the_next_implementation(bot, monkeypatch, kind, name, text, end):
+    """The file is the same as before, but the maintainer has to be asked again."""
+    action = "checklists" if kind == "checklist" else kind
+    drive = bot.drive
+    monkeypatch.setattr(bot, "drive", lambda *args: drive(*args, *(["--ignore-checklists"] if args[0] == "start" else [])))
+    files = {f"{FOLDER}/{name}": text}
+    bot.commit_source(files, push=True)
+    bot.ok("handover")
+    bot.answered(kind, text="照做")
+    covers = bot.events("question")[-1]["covers"]
+    assert bot.ok("status")["answer"]["text"] == "照做"
+    if kind == "plan-input":
+        bot.drive("keep-plan", "--spec", "001-alpha")
+    end(bot, files)
+    if kind == "plan-input":  # sdd-drive has no record any more that the items were left out
+        (bot.workspace / ".specify" / "sdd-drive" / "plan-inputs.json").unlink()
+    bot.ok("handover")
+    bot.ok("sync")
+    status = bot.ok("status")
+    assert (status["action"], status["answer"]) == (action, None)
+    assert bot.module.facts_of(loaded(bot), kind, "001-alpha") == covers
+
+    question = bot.answered(kind, text="這次也照做")
+    status = bot.ok("status")
+    assert (status["action"], status["answer"]["question"]) == (action, question)
+
+
 def loaded(bot):
     """The Work of the project, for what no command prints."""
     work = bot.module.Work(bot.source)

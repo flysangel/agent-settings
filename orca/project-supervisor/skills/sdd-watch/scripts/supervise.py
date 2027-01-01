@@ -621,7 +621,7 @@ def facts_of(work: Work, kind: str, spec: str | None) -> dict | None:
 
 def last_end(events: list[dict], spec: str | None) -> int:
     """The event that ended the last implementation of a spec, by a merge or by giving it up; 0 without one. What the
-    maintainer said about its changes before does not count for the next implementation."""
+    maintainer said before about its changes or its open items does not count for the next implementation."""
     return max((event["id"] for event in of_type(events, "merge", "closed") if event["spec"] == spec), default=0)
 
 
@@ -1811,12 +1811,12 @@ ASKED_ABOUT = {"checklists": "checklist", "plan-input": "plan-input", "spec-chan
 
 
 def latest_decision(work: Work, action: str, spec: str | None) -> dict | None:
-    """What the maintainer last answered about what stops the work on a spec, as that is now."""
+    """What the maintainer last answered about what stops this implementation of a spec, as that is now."""
     if action not in ASKED_ABOUT:
         return None
     kind, ended = ASKED_ABOUT[action], last_end(work.events, spec)
     asked = [e for e in of_type(work.events, "question") if (e["kind"], e["spec"]) == (kind, spec)
-             and (kind != "spec-change" or e["id"] > ended)]
+             and e["id"] > ended]
     now_is = facts_of(work, kind, spec) if asked else None
     about = {e["id"] for e in asked if e["covers"] == now_is}
     return ([e for e in of_type(work.events, "answer") if e["question"] in about] or [None])[-1]
