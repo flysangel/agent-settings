@@ -682,6 +682,47 @@ def test_a_repeated_merge_of_the_documents_sees_the_new_ones(bot):
     bot.refused("not-ready", "merge", "--docs")  # also when they are in conflict
 
 
+LINES = [f"line {number}\n" for number in range(1, 21)]
+
+
+def finish_on_main(bot, spec: str = "001-alpha") -> None:
+    push_other(bot, bot.spec_files(spec, "done"))
+
+
+def take_back_on_main(bot) -> None:
+    """Main gets the same documents, and then gives them up again."""
+    original = bot.git("show", f"origin/main:{ALPHA}")
+    push_other(bot, {ALPHA: "".join(["first\n", *LINES])})
+    push_other(bot, {ALPHA: original + "\n"})
+
+
+@pytest.mark.parametrize("change_of_main", [
+    lambda bot: push_other(bot, {ALPHA: "".join([*LINES, "last\n"])}),  # git itself could merge this
+    finish_on_main, take_back_on_main,
+], ids=["another-line", "finished", "taken-back"])
+def test_documents_that_main_no_longer_needs_are_not_merged(bot, change_of_main):
+    bot.commit_source({ALPHA: "".join(LINES)}, push=True)
+    hand_over_documents(bot, {ALPHA: "".join(["first\n", *LINES])})
+    deliver_docs(bot)
+    assert bot.conditions("docs")["content"] == "pass"
+    change_of_main(bot)
+    refused = bot.refused("gate", "merge", "--docs")
+    (content,) = [c for c in refused["conditions"] if c["name"] == "content"]
+    assert content["result"] == "fail" and ALPHA in content["detail"]
+    assert bot.github.merges == 0 and bot.ok("status")["action"] == "pr"
+
+
+@pytest.mark.parametrize("files", [
+    {ALPHA: "# Feature Specification: one\n"}, {"app.txt": "only code\n"},
+], ids=["the-same", "another-file"])
+def test_documents_are_merged_although_main_moved(bot, files):
+    hand_over_documents(bot, {ALPHA: "# Feature Specification: one\n", CONSTITUTION: "# Constitution\n\nNew.\n"})
+    deliver_docs(bot)
+    push_other(bot, files)
+    bot.ok("merge", "--docs")
+    assert bot.ok("docs")["needed"] is False
+
+
 # --------------------------------------------------------- sync
 
 def test_sync_follows_origin_only_when_nothing_would_be_lost(bot):

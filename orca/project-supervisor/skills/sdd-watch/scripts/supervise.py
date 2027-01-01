@@ -1166,11 +1166,18 @@ def secrets_condition(clone: Path, tip: str) -> tuple[str, str]:
 
 
 def content_condition(work: Work, base: str, tip: str) -> tuple[str, str]:
-    """The pull request of the documents holds nothing but them, as the maintainer committed them."""
-    clone, handover = work.workspace, work.handover
-    theirs = tree_entries(clone, handover["commit"])
+    """The pull request of the documents changes nothing but what has to come into main now; what main already holds
+    does no harm."""
+    clone = work.workspace
+    try:
+        files = documents(work)
+    except Failure as error:
+        if error.reason != "docs-conflict":
+            raise
+        return "fail", "in conflict with main: " + (", ".join(error.fields["paths"]) or "nothing in common")
+    main = tree_entries(clone, f"origin/{MAIN}")
     wrong = [path for path, (_, new) in changes(clone, base, tip).items()
-             if new is None or theirs.get(path) != new or not is_document(path, lambda s: s in handover["specs"])]
+             if new != main.get(path) and (new is None or new != files.get(path))]
     return ("fail", ", ".join(map(drive().clean_path, sorted(wrong)))) if wrong else ("pass", "")
 
 
