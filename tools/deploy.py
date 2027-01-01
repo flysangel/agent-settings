@@ -746,10 +746,15 @@ def apply_install(part: InstallPart, commit: str) -> dict[str, int] | None:
     final.exists = True
     final.repo_commit = manifest.repo_commit
     for rel, data in source.items():
-        old = manifest.entries.get(rel, {})
+        if plan[rel] in ("create", "conflict-deleted"):
+            # The old record may name an original that was never backed up and is gone. Keeping that would
+            # make the file written now look like the original. See already_restored.
+            backed_up = layout.backup(rel).is_file()
+        else:
+            backed_up = bool(manifest.entries.get(rel, {}).get("backup")) or plan[rel] == "conflict-foreign"
         final.entries[rel] = {
             "sha256": sha256_bytes(data),
-            "backup": bool(old.get("backup")) or plan[rel] == "conflict-foreign",
+            "backup": backed_up,
             "previous": None,
         }
     writes = [rel for rel in source if plan[rel] not in ("keep", "adopt")]

@@ -540,6 +540,80 @@ def test_the_original_put_back_by_hand_is_still_a_conflict(env, bot):
     assert conflict("SOUL.md", MODIFIED) in stopped(env)
 
 
+# ------------------------------------------------------- US2: created again without an original
+
+
+def check_ours(env, folder, rel, command: str) -> None:
+    """The file is this tool's own: an update replaces it without a conflict, and the removal deletes it."""
+    assert record(folder)["status"] == "complete"
+    assert [entry["backup"] for entry in record(folder)["entries"] if entry["path"] == rel] == [False]
+    if command == "update":
+        source = env.source if folder == env.target else env.orca_source
+        write_tree(source, {rel: "# new rules\n"})
+        install(env)
+        assert (folder / rel).read_bytes() == b"# new rules\n"
+    install(env, "remove")
+    assert not (folder / rel).exists()
+    assert not (folder / ".agent-settings").exists()
+
+
+@pytest.mark.parametrize("command", ["update", "remove"])
+@pytest.mark.parametrize("again", [None, "before", "after"], ids=["finished", "before-writing", "after-writing"])
+def test_a_file_created_after_its_original_was_deleted_is_ours(env, monkeypatch, replaced, again, command):
+    folder, rel, wanted = replaced
+    write_tree(folder, {rel: ORIGINAL})
+    interrupt_replace(env, monkeypatch, folder, rel, "before")
+    (folder / rel).unlink()
+    if again:
+        write = env.deploy.write_atomic
+
+        def interrupted(path, data):
+            if path != folder / rel:
+                write(path, data)
+                return
+            if again == "after":
+                write(path, data)
+            raise OSError("interrupted")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(env.deploy, "write_atomic", interrupted)
+            assert env.run()[0] == 1
+        assert record(folder)["status"] == "applying"
+        assert [entry["backup"] for entry in record(folder)["entries"] if entry["path"] == rel] == [False]
+
+    install(env)
+
+    assert (folder / rel).read_bytes() == wanted
+    check_ours(env, folder, rel, command)
+
+
+@pytest.mark.parametrize("command", ["update", "remove"])
+def test_a_deleted_file_without_its_backup_is_ours_when_created_again(env, replaced, command):
+    folder, rel, _ = replaced
+    write_tree(folder, {rel: ORIGINAL})
+    install(env, "--replace")
+    (folder / rel).unlink()
+    (folder / ".agent-settings" / "backups" / rel).unlink()
+
+    install(env, "--replace")
+
+    check_ours(env, folder, rel, command)
+
+
+def test_a_file_created_again_keeps_the_backup_of_its_original(env, replaced):
+    folder, rel, wanted = replaced
+    write_tree(folder, {rel: ORIGINAL})
+    install(env, "--replace")
+    (folder / rel).unlink()
+
+    install(env, "--replace")
+
+    assert (folder / rel).read_bytes() == wanted
+    assert [entry["backup"] for entry in record(folder)["entries"] if entry["path"] == rel] == [True]
+    install(env, "remove")
+    assert (folder / rel).read_bytes() == ORIGINAL
+
+
 # ------------------------------------------------------- US2: originals of files the project dropped
 
 
