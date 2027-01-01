@@ -1489,9 +1489,28 @@ def pull_line(clone: Path, delivery: dict, is_open: bool) -> str:
     return f"{line} {pull['url']}"
 
 
+def reported_events(work: Work) -> list[dict]:
+    """The events of this supervision, and from before its last stop those about a spec that is handed over now or about
+    the pull request that was open then. Without the earlier ones an interrupted supervision would leave them out."""
+    current = this_period(work.events)
+    before = work.events[:len(work.events) - len(current)]
+    left, merges = open_delivery(before), of_type(before, "merge")
+    questions = {e["id"]: e for e in of_type(before, "question")}
+    specs = {*work.handover["specs"], *([left["spec"]] if left and left["spec"] else [])}
+    since = merges[-1]["id"] if merges else 0
+
+    def belongs(event: dict) -> bool:
+        if event["type"] == "delivery":
+            return event["spec"] in specs or left is not None and event["pr"] == left["pr"]
+        spec = (questions[event["question"]] if event["type"] == "adoption" else event)["spec"]
+        return spec in specs or spec is None and event["id"] > since  # as in own_decisions
+
+    return [e for e in of_type(before, "delivery", "intervention", "adoption") if belongs(e)] + current
+
+
 def report_text(work: Work, kind: str, sdd: dict, left: list[str]) -> str:
-    """Everything from the records of this supervision, so that no intervention can be missing."""
-    events, rows = this_period(work.events), {row["spec"]: row for row in sdd.get("specs") or []}
+    """Everything from the records, so that no intervention can be missing."""
+    events, rows = reported_events(work), {row["spec"]: row for row in sdd.get("specs") or []}
     questions = {e["id"]: e for e in of_type(work.events, "question")}
     specs = {*work.handover["specs"], *(e["spec"] for e in of_type(events, "merge") if e["spec"])}
     deliveries = {e["pr"]: e for e in of_type(events, "delivery")}

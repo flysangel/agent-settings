@@ -1063,6 +1063,63 @@ def test_the_final_report_ends_the_tracking(bot):
     bot.refused("not-handed-over", "report", "--hourly")
 
 
+def adopt(bot, background: str, spec: str | None = "001-alpha") -> None:
+    question = bot.ask(spec=spec, background=background)
+    bot.time += 180
+    bot.ok("adopt", "--question", question, "--why", "沒有回覆")
+
+
+def test_the_reports_include_what_happened_before_a_stop(bot):
+    number = bot.deliver_ready()
+    url = bot.github.prs[number]["url"]
+    intervene(bot)
+    adopt(bot, "要用哪一種格式？")
+    adopt(bot, "要先做哪一項？", spec=None)
+    assert bot.ok("stop", "--reason", "暫停")["open_pr"] == number
+    bot.ok("handover")
+
+    def assert_complete(text: str) -> None:
+        for words in (f"#{number}", url, "測試失敗", "要用哪一種格式？", "要先做哪一項？"):
+            assert text.count(words) == 1, (words, text)
+
+    assert_complete(bot.ok("report", "--hourly")["text"])
+    bot.ok("merge", "--spec", "001-alpha")
+    text = bot.ok("report", "--final")["text"]
+    assert_complete(text)
+    assert "已合併" in text and "等待合併" not in text
+
+
+def test_the_reports_include_the_open_pull_request_of_the_documents_from_before_a_stop(bot):
+    bot.commit_source({"specs/001-alpha/spec.md": "# 改過的規格\n"})
+    bot.ok("handover")
+    bot.ok("docs")
+    number = bot.ok("deliver", "--docs")["pr"]
+    bot.ok("stop", "--reason", "暫停")
+    bot.ok("handover")
+    assert f"#{number} `文件`：等待合併" in bot.ok("report", "--hourly")["text"]
+    bot.github.check(number)
+    bot.judge_all("docs")
+    bot.ok("merge", "--docs")
+    assert f"#{number} `文件`：已合併" in bot.ok("report", "--hourly")["text"]
+
+
+def test_the_reports_leave_out_specs_that_were_settled_before_a_stop(make_bot):
+    bot = make_bot({"001-alpha": "tasks", "002-beta": "tasks"})
+    number = bot.deliver_ready()
+    intervene(bot)
+    adopt(bot, "要用哪一種格式？")
+    adopt(bot, "要先做哪一項？", spec=None)
+    bot.ok("merge", "--spec", "001-alpha")
+    intervene(bot, "plan", spec="002-beta")
+    bot.ok("stop", "--reason", "暫停")
+    assert bot.ok("handover")["specs"] == ["002-beta"]
+
+    text = bot.ok("report", "--hourly")["text"]
+    for words in ("001-alpha", f"#{number}", "要用哪一種格式？", "要先做哪一項？"):
+        assert words not in text, words
+    assert text.count("測試失敗") == 1 and "[plan]" in text
+
+
 @pytest.mark.parametrize("make", [lambda bot: "ghp_" + "a" * 30, lambda bot: "someone" + "@example.invalid",
                                   lambda bot: str(bot.source)], ids=["secret", "private-mail", "private-path"])
 def test_a_report_with_something_private_is_refused(bot, make):
