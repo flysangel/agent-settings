@@ -46,7 +46,7 @@ description: "Task list for 016-rename-agent-settings"
 
 先寫測試，實作前應失敗。舊安裝的狀態依 research R13 建立：先安裝，再把紀錄與 clone 改回舊名稱。
 
-- [ ] T006 [US1] 在 `tests/conftest.py` 把 `Env.state` 改為 `.agent-settings`（data-model.md「安裝紀錄」），新增舊名稱的路徑屬性，以及建立舊安裝的輔助函式：安裝後把安裝紀錄改回 `~/.claude/.claude-settings/`；另可在 `env.home / ".claude-settings"` 建立有 `.git` 與指定 `origin` 的舊 clone
+- [X] T006 [US1] 在 `tests/conftest.py` 把 `Env.state` 改為 `.agent-settings`（data-model.md「安裝紀錄」），新增舊名稱的路徑屬性，以及建立舊安裝的輔助函式：安裝後把安裝紀錄改回 `~/.claude/.claude-settings/`；另可在 `env.home / ".claude-settings"` 建立有 `.git` 與指定 `origin` 的舊 clone
 - [ ] T007 [P] [US1] 在 `tests/unit/test_deploy.py` 把既有的 `.claude-settings` 字串改為 `.agent-settings`，並新增測試：遷移兩項與兩行 `migrated`、摘要 `Migrated. Files are already up to date.`、再執行為 `Already up to date.`；遷移後 `remove` 還原備份；手動改過檔案時結束碼 2 且不遷移，加 `--replace` 才遷移；各種新舊並存（含 `--replace` 與 `remove`）結束碼 2 且沒有異動；非目錄或沒有 `.git` 的同名項目不視為舊安裝；manifest 損毀仍整個搬移；中斷後只剩安裝紀錄待遷移；舊後綴暫存檔被清除；`origin` 為舊預設值才改寫、自訂值保留；clone 改名失敗時結束碼 1 且 `~/.claude` 沒有異動；`remove` 舊安裝時不改名、不搬 clone（research R4–R9、data-model.md「遷移狀態」、contracts/cli.md）
 - [ ] T008 [P] [US1] 在 `tests/e2e/_common.py` 把 `CLAUDE_SETTINGS_REPO` 改為 `AGENT_SETTINGS_REPO`，新增把已安裝的家目錄改回舊名稱（`.claude-settings` clone 與 `.claude/.claude-settings` 紀錄）的輔助函式
 - [ ] T009 [P] [US1] 在 `tests/e2e/test_setup_sh.py` 把既有斷言改用新名稱，並以 T008 的輔助函式新增測試：只有舊 clone 時更新它並遷移（兩行 `migrated`、沒有 `conflict`、之後 `remove` 還原備份）；新舊 clone 或紀錄並存時結束碼 2、輸出 contracts/cli.md 的訊息且不執行 git（例如舊 clone 沒有拉到新 commit）

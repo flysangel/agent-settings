@@ -86,6 +86,10 @@ DEFAULT_SOURCE = {
 }
 
 
+OLD_ORIGIN = "https://github.com/flysangel/claude-settings.git"
+NEW_ORIGIN = "https://github.com/flysangel/agent-settings.git"
+
+
 class Env:
     def __init__(self, deploy, tmp_path: Path, capsys):
         self.deploy = deploy
@@ -93,7 +97,11 @@ class Env:
         self.home.mkdir()
         self.source = tmp_path / "repo" / "claude"
         self.target = self.home / ".claude"
-        self.state = self.target / ".claude-settings"
+        self.state = self.target / ".agent-settings"
+        self.clone = self.home / ".agent-settings"
+        # The names used before the project was renamed (spec 016).
+        self.old_state = self.target / ".claude-settings"
+        self.old_clone = self.home / ".claude-settings"
         self.capsys = capsys
         write_tree(self.source, DEFAULT_SOURCE)
 
@@ -105,6 +113,21 @@ class Env:
 
     def lines(self, out: str, action: str) -> list[str]:
         return [l for l in out.splitlines() if l.split(" ", 1)[0] == action]
+
+    def make_old_install(self, *args: str) -> None:
+        """Install, then give the install record the name it had before the rename."""
+        code, out = self.run(*args)
+        assert code == 0, out
+        self.state.rename(self.old_state)
+
+    def make_old_clone(self, origin: str = OLD_ORIGIN) -> None:
+        """A git repository under the clone's old name; its origin is never contacted."""
+        self.old_clone.mkdir()
+        git_run(self.old_clone, "init", "--quiet")
+        git_run(self.old_clone, "remote", "add", "origin", origin)
+
+    def origin_of(self, clone: Path) -> str:
+        return git_run(clone, "config", "--get", "remote.origin.url").strip()
 
 
 @pytest.fixture
