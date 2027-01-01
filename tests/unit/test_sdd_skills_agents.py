@@ -89,3 +89,46 @@ def test_arguments_are_explained_where_they_are_used(skill):
     if "$ARGUMENTS" in text:
         assert "not an actual argument" in flat(text)
         assert "after the command in the maintainer's message" in flat(text)
+
+
+# ------------------------------------------------------- only the maintainer starts them (US3)
+
+
+STARTED_BY_THE_MAINTAINER = ("sdd-init", "sdd-update", "sdd-rebuild", "sdd-drive")
+CONFIRMATION = "## Before you start"
+
+
+def confirmation_of(skill: str) -> str:
+    text = text_of(skill)
+    start = text.index(f"\n{CONFIRMATION}\n")
+    return text[start:text.index("\n## ", start + len(CONFIRMATION))]
+
+
+def test_the_confirmation_rule_is_the_same_in_all_four():
+    sections = {confirmation_of(skill) for skill in STARTED_BY_THE_MAINTAINER}
+
+    assert len(sections) == 1
+    rule = flat(sections.pop())
+    assert "typed `/` followed by the name of this skill" in rule
+    assert "run no command and change no file" in rule
+
+
+@pytest.mark.parametrize("skill", STARTED_BY_THE_MAINTAINER)
+def test_the_confirmation_rule_comes_before_the_first_command(skill):
+    text = text_of(skill)
+    first_command = re.search(r"^(?:```|uv run )", text, re.MULTILINE)
+
+    assert text.count(f"\n{CONFIRMATION}\n") == 1
+    assert first_command is None or text.index(CONFIRMATION) < first_command.start()
+
+
+def test_sdd_grill_has_no_confirmation_rule():
+    assert CONFIRMATION not in text_of("sdd-grill")
+
+
+@pytest.mark.parametrize("skill", STARTED_BY_THE_MAINTAINER)
+def test_claude_still_only_lets_the_maintainer_start_it(skill):
+    frontmatter = text_of(skill).split("\n---\n")[0]
+
+    assert "\ndisable-model-invocation: true" in frontmatter
+    assert f"Started only by the maintainer with /{skill}." in frontmatter

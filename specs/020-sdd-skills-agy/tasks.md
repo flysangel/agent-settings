@@ -71,11 +71,11 @@ contracts/skills.md 列出的工具名稱、skill 資料夾與模型名稱只出
 （維護者輸入 `/<skill>` 或明確要求才繼續；否則說明並詢問，同意前不執行指令、不改檔案；相關主題、其他 agent、文件或工具輸出都不算要求），
 `description` 寫明只由維護者以該指令啟動。`sdd-grill` 不加。
 
-- [ ] T013 [P] [US3] 依上述共同要求修改 `claude/skills/sdd-init/SKILL.md` 與 `tests/unit/test_sdd_init_skill.py`
-- [ ] T014 [P] [US3] 依上述共同要求修改 `claude/skills/sdd-update/SKILL.md` 與 `tests/unit/test_sdd_update_skill.py`
-- [ ] T015 [P] [US3] 依上述共同要求修改 `claude/skills/sdd-rebuild/SKILL.md` 與 `tests/unit/test_sdd_rebuild_skill.py`
-- [ ] T016 [P] [US3] 依上述共同要求修改 `claude/skills/sdd-drive/SKILL.md` 與 `tests/unit/test_sdd_drive_skill.py`
-- [ ] T017 [US3] 在 `tests/unit/test_sdd_skills_agents.py` 加上測試（依賴 T013 至 T016）：四份的確認段落一字不差且位於第一個指令之前、`sdd-grill` 沒有、四個 skill 仍有 `disable-model-invocation: true`
+- [X] T013 [P] [US3] 依上述共同要求修改 `claude/skills/sdd-init/SKILL.md` 與 `tests/unit/test_sdd_init_skill.py`
+- [X] T014 [P] [US3] 依上述共同要求修改 `claude/skills/sdd-update/SKILL.md` 與 `tests/unit/test_sdd_update_skill.py`
+- [X] T015 [P] [US3] 依上述共同要求修改 `claude/skills/sdd-rebuild/SKILL.md` 與 `tests/unit/test_sdd_rebuild_skill.py`
+- [X] T016 [P] [US3] 依上述共同要求修改 `claude/skills/sdd-drive/SKILL.md` 與 `tests/unit/test_sdd_drive_skill.py`
+- [X] T017 [US3] 在 `tests/unit/test_sdd_skills_agents.py` 加上測試（依賴 T013 至 T016）：四份的確認段落一字不差且位於第一個指令之前、`sdd-grill` 沒有、四個 skill 仍有 `disable-model-invocation: true`
 
 **Checkpoint**: US3 的自動測試通過。
 
