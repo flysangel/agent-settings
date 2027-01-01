@@ -630,6 +630,45 @@ def test_documents_of_a_merged_spec_that_was_reopened_come_in(bot):
     bring_in(bot, commit, [ALPHA])
 
 
+def test_a_spec_that_was_withdrawn_is_not_implemented(bot):
+    folder = "specs/002-new"
+    bring_in(bot, hand_over_documents(bot, {NEW: "# Feature Specification: 002-new\n"}), [NEW])
+    bot.complete("001-alpha")
+    bot.github.check(bot.ok("deliver", "--spec", "001-alpha")["pr"])
+    bot.judge_all("001-alpha")
+    bot.ok("merge", "--spec", "001-alpha")
+
+    git_run(bot.source, "rm", "-r", "--quiet", folder)
+    git_commit_all(bot.source, "withdraw it")
+    assert bot.ok("handover")["specs"] == ["002-new"]  # main still has it
+    assert bot.ok("status")["action"] == "docs"
+    assert bot.refused("docs-conflict", "docs")["paths"] == [NEW]
+    assert local_branch(bot, "002-new") == ""
+    written = len(bot.events())
+    assert bot.ok("handover")["recorded"] is False and len(bot.events()) == written
+
+    push_other(bot, {"other.txt": "other\n"})
+    git_run(bot.tmp / "other", "rm", "-r", "--quiet", folder)
+    git_commit_all(bot.tmp / "other", "withdraw it on main")
+    git_run(bot.tmp / "other", "push", "--quiet", "origin", "HEAD:refs/heads/main")
+    again = bot.ok("handover")
+    assert (again["recorded"], again["specs"]) == (True, [])
+    assert bot.ok("handover")["recorded"] is False
+    bot.ok("sync")
+    assert bot.ok("status")["action"] == "final-report"
+    bot.ok("report", "--final", "--sent")
+
+
+def test_the_same_commit_keeps_the_finished_specs_in_the_handover(make_bot):
+    bot = make_bot({"001-alpha": "tasks", "002-beta": "tasks"})
+    bot.deliver_ready()
+    bot.ok("merge", "--spec", "001-alpha")
+    push_other(bot, bot.spec_files("003-gamma", "tasks"))
+    again = bot.ok("handover")
+    assert (again["recorded"], again["specs"]) == (True, ["001-alpha", "002-beta", "003-gamma"])
+    assert bot.ok("handover")["recorded"] is False
+
+
 # --------------------------------------------------------- sync
 
 def test_sync_follows_origin_only_when_nothing_would_be_lost(bot):

@@ -528,8 +528,9 @@ def command_handover(project: Path, options) -> dict:
             raise Failure("source-dirty", paths=[drive().clean_path(path) for path in dirty])
         event, recorded, specs = active_handover(work.events), False, {*theirs, *ours} - finished
         same = event is not None and (event["commit"], event["workspace"]) == (commit, str(clone))
-        if not same or specs - set(event["specs"]):  # the second: new specs on main, and the maintainer wants them
-            specs |= set(event["specs"]) if same else set()
+        if same:  # main may have new specs, and the maintainer wants them; one that both gave up is withdrawn
+            specs |= set(event["specs"]) & {*theirs, *ours}
+        if not same or specs != set(event["specs"]):
             event = work.add("handover", source=str(source), workspace=str(clone), commit=commit,
                              specs=in_number_order(specs))
             recorded = True
