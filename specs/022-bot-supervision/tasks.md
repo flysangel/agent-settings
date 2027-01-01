@@ -229,3 +229,9 @@ US3 與 US4 每個檔案各有相依順序，依編號進行。
 - [X] T044 在 `supervise.py` 的 `deliver` 與門檻的 `secrets` 檢查要交付的每一個 commit 所新增的行，不只比對分岔點與分支頂端：目前在一個 commit 加入、後一個 commit 刪除的疑似機密仍會被 push，且 `secrets` 通過。`findings` 仍只輸出檔案與行號，維護者確認的方式不變；在 `tests/unit/test_supervise_git.py` 加測試 per FR-013、FR-009 (partial)
 - [X] T045 在 `supervise.py` 的 `report` 納入 `stop` 之前與目前交付範圍內的 spec 及仍未合併的 PR 有關的 `delivery`、`intervention` 與 `adoption`：目前 `this_period` 只取最近一次 `stop` 之後的事件，有進行中的 PR 時 `stop` 再 `handover`，結案回報會漏掉該 PR 與先前的介入；在 `tests/unit/test_supervise.py` 加測試 per US4/AC2、SC-006 (partial)
 - [X] T046 在 `check.py` 的 `pull_requests` 讓受監督的 PR 由 `mergeable` 為 `UNKNOWN` 變成 `MERGEABLE` 時也算變化：目前兩者的比對值相同，門檻的 `pull-request` 因 GitHub 尚未算出而 `pending` 時，算出後不會喚醒 bot。沒有交付紀錄的專案維持原行為；在 `tests/unit/test_orca_bot.py` 加測試 per FR-014、contracts/merge-gate.md「結果的處理」 (partial)
+
+## Phase 9: Convergence
+
+- [ ] T047 在 `supervise.py` 的 `own_decisions` 與 `reported_events` 只以 spec 的 `merge` 作為未指明 spec 的決定的分界，不含文件 PR 的 `merge`（`spec` 為 `null`）：目前在文件 PR 合併前採用的未指明 spec、`scope: requirement` 的推薦答案，在該 PR 合併後不再計入，下一份 spec 的 `decisions` 通過並自動合併；在 `tests/unit/test_supervise.py` 加測試 per FR-009、SC-002 (partial)
+- [ ] T048 在 `supervise.py` 的門檻讓 `decisions` 的 `confirmation` 只涵蓋它之前的自行決定：目前只比對 commit，維護者確認後 bot 在同一個 commit 再採用或介入 `scope: requirement` 的事項，`decisions` 仍通過並自動合併；之後有新的決定時必須重新確認，再次以相同文字 `confirm` 也要寫入新的事件；在 `tests/unit/test_supervise.py` 加測試 per FR-009、SC-002 (partial)
+- [ ] T049 在 `supervise.py` 的 `describe_spec` 納入未指明 spec 而屬於目前這份 spec 的 `adoption`，範圍與 `own_decisions` 相同：目前門檻的 `decisions` 會因它不通過，PR 說明的「採用的推薦答案」卻沒有列出；在 `tests/unit/test_supervise.py` 加測試 per US1/AC3、contracts/cli.md「PR」 (partial)
