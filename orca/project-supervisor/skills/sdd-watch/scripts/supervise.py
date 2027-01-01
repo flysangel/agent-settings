@@ -1132,10 +1132,10 @@ def command_redo(work: Work, options) -> dict:
     work.handover
     clone, spec = work.need_workspace(), options.spec
     told = answered_question(work, options.question, spec, "spec-change")["covers"]["files"]
-    if not is_wanted(work, spec):
-        raise Failure("not-ready", "the spec left the range or is finished on main, so it is not done again")
     refuse_unsettled(clone)
     fetch(clone)
+    if not is_wanted(work, spec):
+        raise Failure("not-ready", "the spec left the range or is finished on main, so it is not done again")
     tip = branch_tip(clone, spec)
     if tip is None or current_branch(clone) != spec:
         raise Failure("not-ready", "the clone is not on the branch of this spec")

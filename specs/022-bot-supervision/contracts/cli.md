@@ -44,7 +44,7 @@ uv run <skill>/scripts/check.py <專案路徑>
 | `handover` | 驗證專案，建立或沿用 clone，記錄維護者目前的 commit 與未完成的 spec。重複執行不會建立第二個 clone |
 | `status` | 只讀。輸出下一個動作與依據（見下表） |
 | `docs` | 依 research R3 建立文件分支並 commit；沒有差異時輸出 `needed: false` |
-| `sync` | 取得遠端，切換到 `main` 並 fast-forward。有進行中的 PR 時拒絕 |
+| `sync` | 取得遠端，切換到 `main` 並 fast-forward，再移除已在 `main` 完成且沒有自己 commit 的 spec 分支。有進行中的 PR 時拒絕 |
 | `dispatch --step <id> --session <id>` | 記錄執行者；步驟的其他欄位取自 `open_step` |
 | `deliver (--spec <dir> \| --docs)` | 檢查後 push，建立或更新以 `main` 為 base 的 PR |
 | `judge --spec <dir>\|--docs --item <item> --value <value> --why <text>` | 記錄 bot 對門檻項目的判斷 |
@@ -69,10 +69,10 @@ uv run <skill>/scripts/check.py <專案路徑>
   有未結束的步驟或未提交的變更時以 `busy` 拒絕。一次 commit 完成，中斷時不留下部分變更；文件已是最新版本時重複執行不產生 commit。
   最新版本刪除了 `spec.md` 時以 `not-ready` 拒絕，因為沒有可重做的規格。不 push，PR 保留，之後由 `deliver` 更新。
 - `drop` 要求提問是該 spec 已回覆的 `spec-change`，`covers` 等於目前的情況且 `wanted` 是 `false`，否則以 `not-ready` 拒絕；PR 還沒有關閉時以 `pr-open` 拒絕，由維護者先關閉。
-  commit 保留在 `refs/agent-settings/put-aside/<分支>/<短 sha>`，遠端分支只在等於交付的 commit 時刪除；寫入 `closed`。中斷後重新執行會接續。
+  commit 保留在 `refs/agent-settings/put-aside/<分支>/<短 sha>`，遠端分支只在等於交付的 commit 時刪除；寫入 `closed`。中斷後重新執行會接續；只差事件沒有寫入時，`handover` 也會補上。
 - `docs` 可以離開還沒有交付的文件分支。維護者關閉文件 PR 後，目前要併入的文件（含沒有）與該 PR 交付的不同時，寫入 `closed` 並繼續；相同時以 `pr-closed` 拒絕。
-  文件分支落後 `origin/main` 而需要新的 commit 時，同時以兩者為上層。已記錄 `closed` 的 PR 不再影響之後的交付。
-- `deliver` 在 push 之前記錄 commit。遠端分支不是上次交付或上次記錄的 commit 時以 `remote-changed` 拒絕，等於本地的 commit 時也一樣；後者可由維護者以 `confirm --condition pushed` 接受。
+  文件分支落後 `origin/main` 而需要新的 commit 時，同時以兩者為上層；`main` 改過同一份文件時，即使要併入的內容相同也需要。已記錄 `closed` 的 PR 不再影響之後的交付。
+- `deliver` 在 push 之前記錄 commit。遠端分支不是上次交付的 commit，也不是之後記錄的 commit 時以 `remote-changed` 拒絕，等於本地的 commit 時也一樣；後者可由維護者以 `confirm --condition pushed` 接受。
 - `judge --item platforms` 在 CI 通過之前，或 GitHub 顯示的不是目前的 commit 時，以 `not-ready` 拒絕。
 - `merge` 對已合併的目標重複執行時傳回原結果；`--spec` 的該 spec 又有未完成的任務，或 `--docs` 還有文件要併入時以 `not-ready` 拒絕，不沿用先前的合併。
 - `handover` 的 commit 與上次相同時，仍會加入 `main` 新增的未完成 spec，並移除維護者的 commit 與 `main` 都已沒有的 spec；範圍有變化就寫入新的事件。

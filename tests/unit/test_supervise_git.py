@@ -2016,6 +2016,15 @@ def test_drop_refuses_what_the_maintainer_did_not_choose(bot):
     refused("not-ready")
 
 
+def test_redo_sees_that_main_has_finished_the_spec_meanwhile(bot):
+    half_done(bot)
+    change(ALPHA, "# Feature Specification: the second version\n")(bot)
+    question, head = bot.answered("spec-change"), bot.git("rev-parse", "HEAD")
+    finish_on_main(bot)
+    bot.refused("not-ready", "redo", "--spec", "001-alpha", "--question", question)
+    assert bot.git("rev-parse", "HEAD") == head
+
+
 def test_a_spec_that_is_wanted_is_not_dropped(bot):
     half_done(bot)
     change(ALPHA, "# Feature Specification: the second version\n")(bot)
