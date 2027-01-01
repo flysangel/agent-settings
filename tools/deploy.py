@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""Deploy the contents of home/ into ~/.claude.
+"""Deploy the contents of claude/ into ~/.claude.
 
 Usage:
     uv run tools/deploy.py                   install or update
@@ -448,7 +448,7 @@ def main(argv: list[str] | None = None, source: Path | None = None, target: Path
         print(USAGE, file=sys.stderr)
         return EXIT_FAILURE
 
-    source = source or Path(__file__).resolve().parent.parent / "home"
+    source = source or Path(__file__).resolve().parent.parent / "claude"
     layout = Layout(target or Path.home() / ".claude")
     try:
         if rest == ["remove"]:

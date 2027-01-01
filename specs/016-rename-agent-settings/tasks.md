@@ -26,7 +26,7 @@ description: "Task list for 016-rename-agent-settings"
 
 **Purpose**: 把 `home/` 改名為 `claude/`（research R1），檔案內容不變。這個階段不改任何舊名稱 claude-settings。
 
-- [ ] T001 以 `git mv home claude` 搬移整個目錄（不修改其中任何檔案的內容），並把 `tools/deploy.py` 的預設來源 `"home"` 改為 `"claude"`，模組 docstring 的 `home/` 一併改為 `claude/`
+- [X] T001 以 `git mv home claude` 搬移整個目錄（不修改其中任何檔案的內容），並把 `tools/deploy.py` 的預設來源 `"home"` 改為 `"claude"`，模組 docstring 的 `home/` 一併改為 `claude/`
 - [ ] T002 [P] 把 `tests/conftest.py` 中指向 repo 來源的路徑改為 `claude`：`SDD_INIT_PY`、`SDD_UPDATE_PY`、`SDD_GRILL_PY`、`SDD_REBUILD_PY` 與 `Env.source`（`tmp_path / "repo" / "claude"`）；`Env.home` 與其他暫存家目錄的 `"home"` 不改
 - [ ] T003 [P] 把指向 repo `home/` 的路徑與 docstring 改為 `claude`：`tests/unit/test_sdd_drive.py`、`tests/unit/test_sdd_drive_batches.py`、`tests/unit/test_sdd_drive_checklists.py`、`tests/unit/test_sdd_drive_plan_input.py`、`tests/unit/test_sdd_drive_skill.py`（含 `git ls-files` 的參數與預期清單）；檢查絕對路徑的 regex 中的 `/home/` 不改
 - [ ] T004 [P] 把指向 repo `home/` 的路徑與 docstring 改為 `claude`：`tests/unit/test_claude_md.py`（第 98 行的 `"/home/"` 不改）、`tests/unit/test_deploy.py`（`__pycache__` 測試的來源路徑）、`tests/unit/test_sdd_grill.py`、`tests/unit/test_sdd_grill_skill.py`、`tests/unit/test_sdd_init.py`、`tests/unit/test_sdd_init_skill.py`、`tests/unit/test_sdd_rebuild.py`、`tests/unit/test_sdd_rebuild_skill.py`、`tests/unit/test_sdd_update.py`、`tests/unit/test_sdd_update_skill.py`
