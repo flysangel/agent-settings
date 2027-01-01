@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from conftest import REPO_ROOT, snapshot, write_tree
+from conftest import REPO_ROOT, git_run, snapshot, write_tree
 
 CHECK_PY = REPO_ROOT / "orca" / "project-supervisor" / "skills" / "sdd-watch" / "scripts" / "check.py"
 
@@ -247,3 +248,75 @@ def test_plain_python_can_run_it():
 def test_the_state_file_is_ignored_by_git():
     lines = (REPO_ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
     assert "orca/project-supervisor/skills/sdd-watch/state.json" in lines
+
+
+# ---------------------------------------------------------------- the content of the repo
+
+BOT = REPO_ROOT / "orca" / "project-supervisor"
+SKILL = BOT / "skills" / "sdd-watch"
+CONTENT = git_run(REPO_ROOT, "ls-files", "-z", "--", "orca").split("\0")[:-1]
+
+PRIVATE = {
+    "e-mail": re.compile(r"[\w.+-]+@[\w-]+(\.[\w-]+)+"),
+    "machine path": re.compile(r"/(home|Users|root|mnt|media)/\w|\b[A-Za-z]:[\\/]\w"),
+    "conversation ID": re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-|\b[0-9a-f]{24,}\b|\bsession_\w{8,}", re.IGNORECASE),
+    "date": re.compile(r"\b20\d\d[-/.年]\s?\d{1,2}\b"),
+}
+
+
+def test_the_bot_has_exactly_the_managed_files():
+    names = ["README.md", "project-supervisor/SOUL.md"]
+    names += [f"project-supervisor/skills/sdd-watch/{name}" for name in ("README.md", "SKILL.md", "scripts/check.py")]
+    assert sorted(CONTENT) == [f"orca/{name}" for name in names]
+
+
+@pytest.mark.parametrize("rel", CONTENT)
+def test_the_content_has_nothing_private(rel, sdd_grill):
+    text = (REPO_ROOT / rel).read_text(encoding="utf-8")
+    for number, line in enumerate(text.splitlines(), 1):
+        assert not sdd_grill.looks_like_secret(line), f"{rel}:{number} looks like a secret"
+        for kind, pattern in PRIVATE.items():
+            assert not pattern.search(line), f"{rel}:{number} has a {kind}"
+
+
+@pytest.mark.parametrize("kind, text", [
+    ("e-mail", "寫信到 someone@example.invalid"),
+    ("machine path", "在 /home/someone/wk"),
+    ("machine path", r"在 C:\Users\someone"),
+    ("conversation ID", "對話 3b36002d-38eb-4eac-adac-d63ff7e10b89"),
+    ("date", "管理者 2020-01-01 同意"),
+])
+def test_the_private_patterns_find_what_they_are_for(kind, text):
+    assert PRIVATE[kind].search(text)
+
+
+def test_the_rules_are_the_baseline_with_the_agreed_changes():
+    soul = (BOT / "SOUL.md").read_text(encoding="utf-8")
+    contract = REPO_ROOT / "specs" / "021-orca-bot-deploy" / "contracts" / "soul-baseline.md"
+    baseline = contract.read_text(encoding="utf-8").split("<!-- baseline:start -->")[1].split("<!-- baseline:end -->")[0]
+    assert soul.startswith("# Project Supervisor\n")
+    assert "project 監督者" not in soul
+    assert "skills/sdd-watch/SKILL.md" in soul
+    # Everything else is word for word the baseline: title, purpose, heading, take-over line and first item.
+    changed = {line for line in baseline.splitlines() if line.strip()} - set(soul.splitlines())
+    assert len(changed) == 6  # the separator and the second title count as two
+    headings = [line for line in soul.splitlines() if line.startswith("#")]
+    assert [line for line in headings if line.startswith("# ")] == ["# Project Supervisor"]
+    assert not any("never" in line.lower() for line in headings)
+    assert "未經允許" not in soul
+
+
+def test_the_skill_is_english_and_has_a_chinese_readme():
+    text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+    assert text.isascii()
+    _, head, body = text.split("---\n", 2)
+    fields = dict(line.split(": ", 1) for line in head.splitlines())
+    assert fields["name"] == "sdd-watch"
+    assert fields["description"].strip()
+    assert "30 minutes" in body and "SOUL.md" in body
+    readme = (SKILL / "README.md").read_text(encoding="utf-8")
+    assert re.search(r"[\u4e00-\u9fff]{4}", readme)
+
+
+def test_check_py_declares_no_dependencies():
+    assert "# dependencies = []\n" in CHECK_PY.read_text(encoding="utf-8")

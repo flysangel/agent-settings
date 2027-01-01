@@ -34,10 +34,10 @@
 - [X] T004 [P] [US1] 依 `contracts/bot-content.md`「skills/sdd-watch」與 research R7 建立 `orca/project-supervisor/skills/sdd-watch/SKILL.md`（英文）與 `orca/project-supervisor/skills/sdd-watch/README.md`（繁體中文簡述）。現有版本在 `~/.orca/bots/project-supervisor/skills/sdd-watch/SKILL.md`，只可讀取作參考（沒有時依契約撰寫）；卡住門檻寫 30 分鐘
 - [X] T005 [P] [US1] 依 `contracts/bot-content.md` 的 check.py 表與 data-model.md「check.py 的 state.json」建立 `orca/project-supervisor/skills/sdd-watch/scripts/check.py`（以 `~/.orca/bots/project-supervisor/skills/sdd-watch/scripts/check.py` 為唯讀參考；加上 `dependencies = []` 的 inline metadata；卡住的指紋只喚醒一次，不套用既有的定時重提），在 `.gitignore` 排除 `orca/project-supervisor/skills/sdd-watch/state.json`，並在新的 `tests/unit/test_orca_bot.py` 測試：兩個專案的狀態互不影響、舊格式或損壞的狀態視為沒有紀錄、執行中不喚醒、卡住只喚醒一次、對專案只讀取（以假的子程序輸出，不需要 `gh` 與網路）
 - [X] T006 [P] [US1] 在 `tools/deploy.py` 讓找到唯一 bot 時把第三個部分加入安裝與更新（規劃後依 Claude、agy、bot 套用；路徑以 `~/.orca/bots/<資料夾>/` 顯示；安裝紀錄在該資料夾的 `.agent-settings/`，research R3），移除時處理每個有安裝紀錄的 `.orca/bots/<資料夾>/`，不看名稱與數量；更新檔頭的模組說明（依賴 T001）
-- [ ] T007 [US1] 在 `tests/unit/test_orca_bot.py` 加上入庫內容的檢查（依賴 T003、T004、T005）：沒有機密、信箱、機器路徑、對話 ID、日期；`SOUL.md` 沒有 `Never` 段落；`SKILL.md` 有 `name: sdd-watch` 與 `description`、是英文並有 README
-- [ ] T008 [US1] 新增 `tests/unit/test_deploy_orca.py`（依賴 T002、T006）：`--replace` 取代既有規則並備份、逐位元組相同；改專案規則後更新；記憶、`state.json`、bot 自己的 skill 與 Orca 的檔案在安裝、更新、`--replace`、移除後都相同；重複執行與中斷後再執行結果相同；移除（含 bot 改名後）只刪本專案檔案並還原備份；重建 bot 後一次 `--replace` 恢復全部；`bot.json` 損壞不失敗；兩個同名 bot 結束碼 2（含 `--replace`）；來源含不管理的路徑時不寫入任何部分
-- [ ] T009 [US1] 更新 `tests/unit/test_repo_layout.py`（依賴 T003 至 T006）：有假 bot 時安裝本 repo，bot 得到的檔案恰好是 `orca/project-supervisor/` 全部；`orca/README.md` 不部署；修正「nothing of orca/ is installed」的註解
-- [ ] T010 [US1] 在 `tests/e2e/_common.py` 讓來源 repo 包含 `orca/`（忽略 `__pycache__`），並加上建立假 bot 的輔助函式（依賴 T003 至 T006）
+- [X] T007 [US1] 在 `tests/unit/test_orca_bot.py` 加上入庫內容的檢查（依賴 T003、T004、T005）：沒有機密、信箱、機器路徑、對話 ID、日期；`SOUL.md` 沒有 `Never` 段落；`SKILL.md` 有 `name: sdd-watch` 與 `description`、是英文並有 README
+- [X] T008 [US1] 新增 `tests/unit/test_deploy_orca.py`（依賴 T002、T006）：`--replace` 取代既有規則並備份、逐位元組相同；改專案規則後更新；記憶、`state.json`、bot 自己的 skill 與 Orca 的檔案在安裝、更新、`--replace`、移除後都相同；重複執行與中斷後再執行結果相同；移除（含 bot 改名後）只刪本專案檔案並還原備份；重建 bot 後一次 `--replace` 恢復全部；`bot.json` 損壞不失敗；兩個同名 bot 結束碼 2（含 `--replace`）；來源含不管理的路徑時不寫入任何部分
+- [X] T009 [US1] 更新 `tests/unit/test_repo_layout.py`（依賴 T003 至 T006）：有假 bot 時安裝本 repo，bot 得到的檔案恰好是 `orca/project-supervisor/` 全部；`orca/README.md` 不部署；修正「nothing of orca/ is installed」的註解
+- [X] T010 [US1] 在 `tests/e2e/_common.py` 讓來源 repo 包含 `orca/`（忽略 `__pycache__`），並加上建立假 bot 的輔助函式（依賴 T003 至 T006）
 - [ ] T011 [P] [US1] 在 `tests/e2e/test_setup_sh.py` 新增有 bot 的安裝（含衝突與 `--replace`）與移除（依賴 T010）
 - [ ] T012 [P] [US1] 在 `tests/e2e/test_setup_ps1.py` 新增與 T011 相同的情境（依賴 T010）
 

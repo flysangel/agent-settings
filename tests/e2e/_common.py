@@ -7,7 +7,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from conftest import make_fake_agy, path_without_agy
+from conftest import make_fake_agy, make_fake_bot, path_without_agy, write_tree
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
@@ -27,9 +27,9 @@ def git(cwd: Path, *args: str) -> None:
 
 
 def make_source_repo(root: Path) -> Path:
-    """A git repository holding the real tools/ and agy/, and a small claude/."""
+    """A git repository holding the real tools/, agy/ and orca/, and a small claude/."""
     repo = root / "source"
-    for name in ("tools", "agy"):
+    for name in ("tools", "agy", "orca"):
         shutil.copytree(REPO_ROOT / name, repo / name, ignore=shutil.ignore_patterns("__pycache__"))
     # Same line-ending rules as the real repository, so a Windows clone keeps LF.
     shutil.copy(REPO_ROOT / ".gitattributes", repo / ".gitattributes")
@@ -41,6 +41,30 @@ def make_source_repo(root: Path) -> Path:
     git(repo, "add", "-A")
     git(repo, "commit", "--quiet", "-m", "init")
     return repo
+
+
+# What a bot has of its own before the first deployment; only the rules are in the way.
+BOT_FILES = {
+    "SOUL.md": "# 我的規則\n",
+    "MEMORY.md": "# 記憶\n",
+    "memory/notes.md": "日誌\n",
+    "AGENTS.md": "written by Orca\n",
+    "skills/sdd-watch/state.json": "{}\n",
+    "skills/mine/SKILL.md": "the bot's own skill\n",
+}
+
+
+def make_bot(home: Path) -> Path:
+    """The bot this project deploys to, with its own rules, memory and skill. Returns its folder."""
+    bot = make_fake_bot(home)
+    write_tree(bot, BOT_FILES)
+    return bot
+
+
+def bot_source(repo: Path) -> dict[str, bytes]:
+    """What the source repo deploys to the bot, by relative path."""
+    source = repo / "orca" / "project-supervisor"
+    return {p.relative_to(source).as_posix(): p.read_bytes() for p in source.rglob("*") if p.is_file()}
 
 
 def commit_change(repo: Path, rel: str, content: str) -> None:

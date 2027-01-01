@@ -43,9 +43,22 @@ def test_installing_this_repo_without_agy_writes_exactly_the_claude_folder(env):
     # No source is given, so the default one is exercised; the target is in a temporary home.
     assert env.deploy.main([], target=env.target) == 0
 
-    # Exact equality: nothing of agy/ or orca/ is installed.
+    # Exact equality: nothing of agy/ or orca/ gets into the Claude folder, and without a bot nothing else is made.
     assert installed_files(env.target) == source_files(env, REPO_ROOT / "claude")
     assert not (env.home / ".gemini").exists()
+    assert not (env.home / ".orca").exists()
+
+
+def test_installing_this_repo_with_the_bot_writes_exactly_the_bot_folder(env):
+    bot = env.make_bot()
+    before = installed_files(bot)
+    assert env.deploy.main([], target=env.target) == 0
+
+    expected = source_files(env, REPO_ROOT / "orca" / "project-supervisor")
+    assert {"SOUL.md", "skills/sdd-watch/SKILL.md"} <= set(expected)
+    # Exact equality: orca/README.md is not installed, and Orca's own file is unchanged.
+    assert installed_files(bot) == {**before, **expected}
+    assert installed_files(env.target) == source_files(env, REPO_ROOT / "claude")
 
 
 def skills_for_agy(env) -> dict[str, bytes]:
@@ -73,7 +86,7 @@ def test_installing_this_repo_with_agy_writes_the_plugin_the_shared_preferences_
     skills = skills_for_agy(env)
     assert "plugins/agent-settings/skills/sdd-drive/SKILL.md" in skills
     expected.update(skills)
-    # Exact equality: neither agy/README.md nor anything of orca/ is installed.
+    # Exact equality: neither agy/README.md nor anything of orca/ gets into agy's folder.
     assert installed_files(env.agy_target) == expected
     # The Claude part is not rewritten.
     assert installed_files(env.target) == source_files(env, REPO_ROOT / "claude")
