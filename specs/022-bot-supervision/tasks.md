@@ -240,3 +240,8 @@ US3 與 US4 每個檔案各有相依順序，依編號進行。
 
 - [X] T050 在 `supervise.py` 的 `documents` 讓重新交付後仍未開始的 spec 的文件照常先併入 `main`：目前最近一次 `handover` 之後只要有任何 `dispatch` 就視為文件已處理完，維護者在 001 進行中提交 002 的新文件或修改並重新交付，001 再派工並合併後，`docs` 仍輸出 `needed: false`；002 不在 `main` 時 `status` 停在 `blocked`，已在 `main` 時直接以舊的 `spec.md` 開始，以相同 commit 再次 `handover` 也無法恢復。已開始的 spec 與已合併的文件 PR 維持不再視為衝突；在 `tests/unit/test_supervise_git.py` 加這兩種情況的測試 per FR-003、US1/AC1 (partial)
 - [X] T051 在 `SKILL.md` 的「Ending a step」讓 `gaps-found` 先以 `supervise intervene --stage check` 登記再繼續（不加 `--repair-task`，任務已由對照檢查附加），並適用同一卡點 2 次的上限：目前只寫「Go on」，漏做的補做不會出現在紀錄、PR 說明與回報，也沒有次數限制。先看 `finish` 的 `findings`，不是單純漏做（多做或有需求爭議）的依 `SOUL.md` 提問或列為紅線；在 `tests/unit/test_orca_bot.py` 加測試 per US3/AC1、FR-011、FR-016、SC-006 (partial)
+
+## Phase 11: Convergence
+
+- [ ] T052 在 `supervise.py` 的 `documents` 讓文件 PR 的 `merge` 只涵蓋該 PR 實際帶入的文件：目前最近一次 `handover` 之後只要有 `spec` 為 `null` 的 `merge` 就輸出沒有文件。文件 PR 已在 GitHub 合併而 bot 還沒執行 `merge --docs` 時，維護者提交新的或修改過的 `spec.md` 並重新交付，之後登記的 `merge` 會讓這些文件不再併入，`docs` 輸出 `needed: false`，`status` 直接是 `start`，以舊的 `spec.md` 實作。已由該 PR 併入、之後在 `main` 又修改的文件維持不視為衝突；同步更新 research.md R14「重新交付後的文件」，並在 `tests/unit/test_supervise_git.py` 加新增與修改兩種情況的測試 per FR-003、US1/AC1 (partial)
+- [ ] T053 讓合併前的 PR 說明包含交付之後才登記的介入與採用的推薦答案：目前只有 `deliver` 會更新說明，而 `SKILL.md` 只在維護者確認或 commit 不同時要求再次 `deliver`；CI 因專案以外的原因失敗，以不含 `--repair-task` 的 `intervene --stage ci` 登記並重跑後，門檻通過即合併，PR 說明沒有這次介入。由 `supervise.py` 的 `merge` 在合併前確認說明是最新的，不只依賴 `SKILL.md` 的步驟；在 `tests/unit/test_supervise_git.py` 加介入與採用的測試 per US1/AC3、contracts/cli.md「PR」 (partial)
