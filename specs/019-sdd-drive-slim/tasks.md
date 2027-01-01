@@ -36,11 +36,11 @@ description: "sdd-drive 瘦身為判定與驗收的任務清單"
 
 **⚠️ CRITICAL**: 本階段完成前不開始任何 user story。在 Phase 3 完成前，整套測試不會全部通過。
 
-- [ ] T004 在 `claude/skills/sdd-drive/scripts/sdd_drive.py` 把紀錄改為 `schema: 2` 並完整檢查：`data-model.md` 的 `State.baseline`、`State.baseline_reset`、`State.tests`、`Attempt.id`、`Attempt.spec`、`Attempt.phase`、`Attempt.agent`、`Attempt.model`、`Attempt.reason`、`Attempt.started_at`、`Attempt.ended_at`、`Attempt.outcome`、`Attempt.report`、`Attempt.problems`、`Attempt.worktree`、`Attempt.task_ids`、`Attempt.convergence`、`Attempt.tasks_hash`、`Attempt.appended`（`State` 與 `Attempt` 是第 1 節的 `state.json` 與 `attempts[]`），以及「最多一筆未結束且在最後」的規則與計為失敗的結果
-- [ ] T005 在 `claude/skills/sdd-drive/scripts/sdd_drive.py` 加入 `schema: 1` 的記憶體轉換（data-model.md 第 1 節「由 `schema: 1` 轉換」、research R8），第一次寫入後刪除舊版的 `cancel`、`batches.json`、`plan-handover.json`；`open-step.json`、`brief.md` 與其暫存檔列為自己的檔案，其他檔案仍為 `conflict`
-- [ ] T006 在 `claude/skills/sdd-drive/scripts/sdd_drive.py` 加入 `open-step.json` 的寫入、讀取與檢查：`data-model.md` 的 `OpenStep.tool`、`OpenStep.schema`、`OpenStep.attempt`、`OpenStep.branch`、`OpenStep.head`、`OpenStep.refs`、`OpenStep.protected`、`OpenStep.plan_items`、`OpenStep.tasks`、`OpenStep.tree`（`OpenStep` 是第 2 節），受保護檔案清單擴充為兩家且忽略 `__pycache__`，符合機密樣式的名稱以雜湊保存
-- [ ] T007 改寫 `tests/unit/test_sdd_drive.py` 的共用部分：fixture 不再設定假的 claude；輔助函式改為 `schema: 2` 的紀錄、兩家 skill 的暫存專案、`start`、`finish`、直接改檔模擬執行者；保留並調整用法錯誤、輸出格式、依賴、自有資料夾與原子寫入的測試；移除 driver、等待、取消與用量上限的測試。保留其他測試檔匯入的名稱 `drive_env`、`drive_module`
-- [ ] T008 新增 `tests/unit/test_sdd_drive_state.py`：`schema: 2` 的逐欄檢查、舊紀錄每種結果的轉換、本 repo 形式的基準、舊檔清理、`status` 不改寫舊紀錄、`open-step.json` 的檢查與雜湊名稱
+- [X] T004 在 `claude/skills/sdd-drive/scripts/sdd_drive.py` 把紀錄改為 `schema: 2` 並完整檢查：`data-model.md` 的 `State.baseline`、`State.baseline_reset`、`State.tests`、`Attempt.id`、`Attempt.spec`、`Attempt.phase`、`Attempt.agent`、`Attempt.model`、`Attempt.reason`、`Attempt.started_at`、`Attempt.ended_at`、`Attempt.outcome`、`Attempt.report`、`Attempt.problems`、`Attempt.worktree`、`Attempt.task_ids`、`Attempt.convergence`、`Attempt.tasks_hash`、`Attempt.appended`（`State` 與 `Attempt` 是第 1 節的 `state.json` 與 `attempts[]`），以及「最多一筆未結束且在最後」的規則與計為失敗的結果
+- [X] T005 在 `claude/skills/sdd-drive/scripts/sdd_drive.py` 加入 `schema: 1` 的記憶體轉換（data-model.md 第 1 節「由 `schema: 1` 轉換」、research R8），第一次寫入後刪除舊版的 `cancel`、`batches.json`、`plan-handover.json`；`open-step.json`、`brief.md` 與其暫存檔列為自己的檔案，其他檔案仍為 `conflict`
+- [X] T006 在 `claude/skills/sdd-drive/scripts/sdd_drive.py` 加入 `open-step.json` 的寫入、讀取與檢查：`data-model.md` 的 `OpenStep.tool`、`OpenStep.schema`、`OpenStep.attempt`、`OpenStep.branch`、`OpenStep.head`、`OpenStep.refs`、`OpenStep.protected`、`OpenStep.plan_items`、`OpenStep.tasks`、`OpenStep.tree`（`OpenStep` 是第 2 節），受保護檔案清單擴充為兩家且忽略 `__pycache__`，符合機密樣式的名稱以雜湊保存
+- [X] T007 改寫 `tests/unit/test_sdd_drive.py` 的共用部分：fixture 不再設定假的 claude；輔助函式改為 `schema: 2` 的紀錄、兩家 skill 的暫存專案、`start`、`finish`、直接改檔模擬執行者；保留並調整用法錯誤、輸出格式、依賴、自有資料夾與原子寫入的測試；移除 driver、等待、取消與用量上限的測試。保留其他測試檔匯入的名稱 `drive_env`、`drive_module`
+- [X] T008 新增 `tests/unit/test_sdd_drive_state.py`：`schema: 2` 的逐欄檢查、舊紀錄每種結果的轉換、本 repo 形式的基準、舊檔清理、`status` 不改寫舊紀錄、`open-step.json` 的檢查與雜湊名稱
 
 **Checkpoint**: 紀錄與快照可讀寫，`tests/unit/test_sdd_drive_state.py` 通過
 
