@@ -950,12 +950,16 @@ def documents(work: Work) -> dict[str, tuple[str, str]]:
     return {path: document.theirs for path, document in open_ones.items()}
 
 
-def newest_documents(work: Work, spec: str) -> dict[str, tuple[str, str] | None]:
-    """The documents of a spec as the maintainer wants them now; None for one that was deleted."""
+def newest_documents(work: Work, spec: str, start: dict[str, tuple[str, str]]) -> dict[str, tuple[str, str] | None]:
+    """The documents of a spec as the maintainer wants them now; None for one that was deleted. start: the files where
+    its branch began, because one that is gone on both sides since is in neither of them."""
+    def belongs(path: str) -> bool:
+        return path.startswith(f"specs/{spec}/") and is_document(path, lambda name: name == spec)
+
     fork = git_try(work.workspace, "merge-base", f"origin/{MAIN}", work.handover["commit"])
-    found = compare_documents(work, fork, lambda name: name == spec)
-    return {path: document.main if document.settled else document.theirs
-            for path, document in found.items() if path.startswith(f"specs/{spec}/")}
+    newest = {path: document.main if document.settled else document.theirs
+              for path, document in compare_documents(work, fork, lambda name: name == spec).items()}
+    return {path: newest.get(path) for path in sorted({*newest, *start}) if belongs(path)}
 
 
 def changed_documents(work: Work, spec: str, tip: str | None = None) -> dict[str, list[str] | None]:
@@ -965,10 +969,10 @@ def changed_documents(work: Work, spec: str, tip: str | None = None) -> dict[str
     tip = tip or branch_tip(clone, spec)
     if tip is None:
         return {}
-    start = git_try(clone, "merge-base", f"origin/{MAIN}", tip)
-    ours, before = tree_entries(clone, tip), tree_entries(clone, start) if start else {}
-    return {path: newest and list(newest) for path, newest in newest_documents(work, spec).items()
-            if newest not in (ours.get(path), before.get(path))}
+    base = git_try(clone, "merge-base", f"origin/{MAIN}", tip)
+    ours, start = tree_entries(clone, tip), tree_entries(clone, base) if base else {}
+    return {path: newest and list(newest) for path, newest in newest_documents(work, spec, start).items()
+            if newest not in (ours.get(path), start.get(path))}
 
 
 def documents_left(work: Work) -> bool:
@@ -1226,7 +1230,7 @@ def evaluate_gate(work: Work, delivery: dict, pull: dict | None, sdd: dict) -> d
     if spec is None:
         results["content"] = content_condition(work, base, tip) if base else unknown
     else:
-        newest = newest_documents(work, spec)  # what redo brought in is the change of the maintainer
+        newest = newest_documents(work, spec, tree_entries(clone, base)) if base else {}  # what redo brought in is the change of the maintainer
         touched = sorted(path for path, (_, new) in changes(clone, base, tip).items()
                          if is_protected(path, spec) and newest.get(path, ()) != new) if base else []
         results["protected"] = unknown if not base else \
@@ -1415,15 +1419,15 @@ def command_deliver(work: Work, options) -> dict:
 # ------------------------------------------------------------------ merge
 
 
-def is_merged(work: Work, spec: str, rows: dict[str, dict], on_main: dict[str, bool], started: list[str]) -> bool:
+def is_merged(work: Work, spec: str, rows: dict[str, dict], on_main: dict[str, bool], under_way: list[str]) -> bool:
     """Whether a spec is finished on main, no matter who merged it or how often: sdd-drive calls it done and nothing
     of it is under way. on_main: what origin's main says, which the files of the clone may not show yet."""
-    return rows.get(spec, {}).get("state") == "done" and spec not in started and on_main.get(spec) is not False
+    return rows.get(spec, {}).get("state") == "done" and spec not in under_way and on_main.get(spec) is not False
 
 
 def merged_specs(work: Work, rows: dict[str, dict]) -> set[str]:
-    on_main, started = specs_at(work.workspace, f"origin/{MAIN}"), in_progress(work)
-    return {spec for spec in rows if is_merged(work, spec, rows, on_main, started)}
+    on_main, under_way = specs_at(work.workspace, f"origin/{MAIN}"), in_progress(work)
+    return {spec for spec in rows if is_merged(work, spec, rows, on_main, under_way)}
 
 
 MERGE_OPTIONS = {"MERGE": "--merge", "SQUASH": "--squash", "REBASE": "--rebase"}

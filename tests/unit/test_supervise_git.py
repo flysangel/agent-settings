@@ -1084,6 +1084,53 @@ def test_a_repair_that_was_interrupted_is_not_added_twice(bot):
 # ------------------------------------------------------------ the whole way
 
 
+def test_the_actions_lead_through_a_new_handover_and_a_changed_spec(make_bot):
+    """As below, but the maintainer hands over again twice: new documents and, during its work, another spec.md."""
+    bot = make_bot({"001-alpha": "tasks"})
+    bot.ok("handover")
+    edits = {  # after the first time of this action
+        "deliver": {NEW: "# Feature Specification: 002-new\n\n- **FR-001**: one\n"},
+        "pr": {NEW: "# Feature Specification: 002-new\n\n- **FR-001**: two\n", ALPHA: "# Feature Specification: again\n"},
+    }
+    actions = []
+    for _ in range(40):
+        status = bot.ok("status")
+        action, following = status["action"], status["sdd_drive"]["next"] or {}
+        spec = following.get("spec")
+        actions.append(action)
+        if action == "docs":
+            bot.ok("docs")
+            bot.ok("deliver", "--docs")
+        elif action == "sync":
+            bot.ok("sync")
+        elif action == "start" and following["phase"] == "plan":
+            plan_again(bot, spec)
+        elif action == "start":
+            bot.complete(spec)
+        elif action == "deliver":
+            bot.ok("deliver", "--spec", bot.git("branch", "--show-current"))
+        elif action == "spec-changed":
+            assert status["answer"] is None and status["changed_documents"] == [ALPHA]
+            bot.ok("redo", "--spec", "001-alpha", "--question", bot.answered("spec-change", text="重做"))
+        elif action == "pr" and "pr" not in edits:
+            target = status["pr"]["spec"] or "docs"
+            bot.github.check(status["pr"]["number"])
+            bot.judge_all(target)
+            bot.ok("merge", *(["--docs"] if target == "docs" else ["--spec", target]))
+        elif action != "pr":
+            break
+        if action in edits:
+            hand_over_documents(bot, edits.pop(action))
+    assert actions == ["start", "deliver", "pr", "spec-changed", "start", "start", "deliver", "pr",
+                       "docs", "pr", "start", "start", "deliver", "pr", "final-report"]
+    assert [pr["state"] for pr in bot.github.prs.values()] == ["MERGED"] * 3
+    assert bot.git("show", f"main:{ALPHA}") == "# Feature Specification: again"
+    assert "two" in bot.git("show", f"main:{NEW}")
+    assert all(event["unapplied"] == [] for event in bot.events("merge"))
+    assert "- 無" in bot.ok("report", "--final")["text"]
+    bot.ok("report", "--final", "--sent")
+
+
 def test_the_actions_lead_from_the_handover_to_the_final_report(make_bot):
     """Following only the action of status, without any input of the maintainer."""
     bot = make_bot({"001-alpha": "tasks", "002-beta": "tasks"})
@@ -1370,6 +1417,19 @@ def test_a_changed_spec_is_done_again_in_the_same_pull_request(bot):
     assert tree_of(bot, "main", [ALPHA, added]) == tree_of(bot, commit, [ALPHA, added])
 
 
+def test_a_document_that_is_gone_on_both_sides_is_taken_away(bot):
+    under_way(bot, True)
+    git_run(bot.source, "rm", "--quiet", CHECKLIST)
+    git_commit_all(bot.source, "not needed")
+    git_run(bot.source, "push", "--quiet", "origin", "HEAD:refs/heads/main")
+    bot.ok("handover")
+    assert bot.ok("status")["changed_documents"] == [CHECKLIST]
+    bot.ok("redo", "--spec", "001-alpha", "--question", bot.answered("spec-change"))
+    assert not (bot.workspace / CHECKLIST).exists()
+    results = bot.conditions()
+    assert (results["protected"], results["spec-version"]) == ("pass", "pass")
+
+
 def test_an_executor_may_still_not_change_the_spec(bot):
     under_way(bot, True)
     change_the_spec(bot)
@@ -1445,3 +1505,16 @@ def test_every_way_to_merge_by_hand_records_what_was_left_out(bot, method, edit)
         bot.run("merge", "--spec", "001-alpha")
     bot.ok("merge", "--spec", "001-alpha")
     assert_left_out(bot, [path])
+
+
+def test_a_spec_that_is_withdrawn_during_its_work_is_not_merged(bot):
+    under_way(bot, True)
+    folder = "specs/001-alpha"
+    git_run(bot.source, "rm", "-r", "--quiet", folder)
+    git_commit_all(bot.source, "withdraw it")
+    git_run(bot.source, "push", "--quiet", "origin", "HEAD:refs/heads/main")
+    assert bot.ok("handover")["specs"] == []
+    status = bot.ok("status")
+    assert (status["action"], status["changed_documents"]) == ("spec-changed", [CHECKLIST, ALPHA])
+    bot.refused("gate", "merge", "--spec", "001-alpha")
+    bot.refused("not-ready", "redo", "--spec", "001-alpha", "--question", bot.answered("spec-change"))

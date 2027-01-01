@@ -733,6 +733,7 @@ def test_the_skill_covers_the_steps_of_the_supervisor(needed):
 @pytest.mark.parametrize("action", [
     "worker-running", "worker-ended", "worker-unknown", "testing", "pr", "docs", "dirty", "deliver", "sync",
     "not-handed-over-spec", "start", "test", "blocked", "question-due", "waiting", "plan-input", "checklists",
+    "spec-changed",
 ])
 def test_the_skill_says_what_to_do_for_each_action(action):
     assert f"`{action}`" in (SKILL / "SKILL.md").read_text(encoding="utf-8")
@@ -901,3 +902,57 @@ def test_the_hour_starts_again_after_a_stop(supervised):
     supervised.at(75)
     hand_over(supervised)
     assert checks(supervised, 76, 100, 111, 134, 135.1, 138) == [QUIET, QUIET, QUIET, QUIET, WAKE, QUIET]
+
+
+def skill_section(start: str) -> str:
+    """The text of the skill from a heading or a bold lead to the next one."""
+    text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+    return re.search(rf"^{re.escape(start)}.*?(?=^\*\*[A-Z]|^## |\Z)", text, re.MULTILINE | re.DOTALL).group()
+
+
+def test_the_skill_lets_only_the_maintainer_choose_the_version_of_a_changed_spec():
+    text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+    (row,) = [line for line in text.splitlines() if line.startswith("| `spec-changed` |")]
+    assert '"A changed spec"' in row
+    section = skill_section("**A changed spec.**")
+    for words in ("`changed_documents`", "`answer`", "`spec-change`", "supervise ask --kind spec-change --spec",
+                  "supervise redo --spec <spec> --question <id>", "--condition spec-version", "`busy`"):
+        assert words in section, words
+    assert section.index("`answer`") < section.index("supervise ask") < section.index("supervise redo")
+    for command in ("supervise redo", "--condition spec-version"):
+        for block in re.split(r"\n\s*\n", text):
+            if command in block:
+                assert re.search(r"\bonly\b", block, re.IGNORECASE) and "maintainer" in block, command
+
+
+def test_the_skill_names_the_spec_and_the_stage_of_a_question():
+    asking = skill_section("## Asking")
+    for words in ("[--stage <stage>]", "`--spec`", "`--stage`", "under way", "next one", "`merge-confirmation`"):
+        assert words in asking, words
+    for section in (skill_section("## Repairing"), skill_section("**Gaps.**")):
+        assert "--kind usage-or-repeated-failure --spec <spec> --stage" in section
+    text = " ".join((SKILL / "SKILL.md").read_text(encoding="utf-8").split())
+    assert "maintainer's answer about this spec allows more" not in text
+    assert "without `--stage`" in " ".join(skill_section("**The quota is used up.**").split())
+
+
+def test_the_skill_covers_the_new_conditions_of_the_gate():
+    gate = skill_section("## The gate")
+    for start, words in (("| `questions` `pending` |", "End the round"), ("| `spec-version` `fail` |", '"A changed spec"')):
+        (row,) = [line for line in gate.splitlines() if line.startswith(start)]
+        assert words in row
+    confirming = " ".join(skill_section("**Confirming.**").split())
+    assert "--condition <condition> --question <id> --text" in confirming
+    assert "ask again" in confirming and "`supervise deliver` again" not in confirming
+    (secret,) = [line for line in (SKILL / "SKILL.md").read_text(encoding="utf-8").splitlines()
+                 if line.startswith("| `secret` |")]
+    assert "--condition secrets --question <id>" in secret
+
+
+def test_the_rules_stop_for_a_spec_that_is_changed_during_the_work():
+    soul = (BOT / "SOUL.md").read_text(encoding="utf-8")
+    red_lines = soul.split("不可越界的紅線", 1)[1].split("記錄灰色地帶", 1)[0]
+    (line,) = [line for line in red_lines.splitlines() if "實作中的 Spec" in line]
+    for words in ("管理者修改", "保留 PR", "重做", "舊版合併"):
+        assert words in line, words
+    assert "實作中的 spec" in (SKILL / "README.md").read_text(encoding="utf-8")
