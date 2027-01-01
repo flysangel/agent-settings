@@ -2,11 +2,17 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""Deploy claude/ into ~/.claude and, when agy is installed, the agy plugin into ~/.gemini/config.
+"""Deploy claude/ into ~/.claude, the agy plugin into ~/.gemini/config and the Orca bot into its folder.
 
-The plugin is agy/plugins/ plus the shared preferences (claude/CLAUDE.md) as its rules file and the
-skills (claude/skills/), whose SKILL.md files are adapted to agy. Both parts are planned before anything
-is written, so a conflict or an unusable source in one of them leaves both untouched.
+The agy part needs agy to be installed. The plugin is agy/plugins/ plus the shared preferences
+(claude/CLAUDE.md) as its rules file and the skills (claude/skills/), whose SKILL.md files are adapted to agy.
+
+The bot part needs a bot named "Project Supervisor" in Orca: orca/project-supervisor/ goes into the folder
+~/.orca/bots/<folder>/ whose bot.json has that name. The bot's memory and Orca's own files are never touched,
+and removal goes by the install record in the folder, not by the name.
+
+All parts are planned before anything is written, so a conflict or an unusable source in one of them
+leaves every part untouched.
 
 Usage:
     uv run tools/deploy.py                   install or update
@@ -251,7 +257,7 @@ class Manifest:
 
 
 class Layout:
-    """Where one part (Claude or agy) is installed, and how its files are shown to the user."""
+    """Where one part (Claude, agy or the bot) is installed, and how its files are shown to the user."""
 
     def __init__(
         self, target: Path, state_dir: str = STATE_DIR, prefix: str = "", name: str = "~/.claude"
@@ -302,6 +308,12 @@ def find_bots(claude_target: Path) -> list[Layout]:
         if isinstance(data, dict) and data.get("name") == ORCA_BOT:
             found.append(bot_layout(path.parent))
     return found
+
+
+def recorded_bots(claude_target: Path) -> list[Layout]:
+    """Every bot folder with an install record, whatever the bot is called now."""
+    records = bots_dir(claude_target).glob(f"*/{STATE_DIR}/manifest.json")
+    return [bot_layout(path.parent.parent) for path in sorted(records)]
 
 
 def missing_dirs(layout: Layout, rels: list[str]) -> list[str]:
@@ -553,6 +565,7 @@ def install(layout: Layout, source_dir: Path, replace: bool, clone: Move, record
     if has_agy:
         agy = agy_layout(layout.target)
         parts.append(InstallPart.prepare(agy, agy_source(source_dir, shared, agy.target)))
+    parts += [InstallPart.prepare(bot, orca_source(source_dir)) for bot in bots]
 
     conflicts = [conflict for part in parts for conflict in part.conflicts()]
     if conflicts and not replace:
@@ -716,9 +729,9 @@ class RemovePart:
 
 
 def remove(layout: Layout, replace: bool) -> int:
-    # Only the install records decide what is removed: agy itself may already be uninstalled.
+    # Only the install records decide what is removed: agy may already be uninstalled, a bot renamed.
     parts = []
-    for candidate in (layout, agy_layout(layout.target)):
+    for candidate in (layout, agy_layout(layout.target), *recorded_bots(layout.target)):
         manifest = Manifest.load(candidate.manifest)
         if manifest.exists:
             parts.append(RemovePart.prepare(candidate, manifest))
