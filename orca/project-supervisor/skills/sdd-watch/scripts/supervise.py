@@ -362,6 +362,25 @@ def is_due(question: dict) -> bool:
     return question["kind"] == "decision" and now() - parse_time(question["at"]) >= ANSWER_SECONDS
 
 
+def current_wait(events: list[dict]) -> dict | None:
+    """The latest wait while its time has not come."""
+    last = (of_type(events, "wait") or [None])[-1]
+    return last if last is not None and now() < parse_time(last["until"]) else None
+
+
+def deadlines(events: list[dict]) -> list[str]:
+    """What has become due, each under a name of its own: questions, the end of a wait and the hourly report."""
+    found = [f"question:{event['id']}" for event in pending_questions(events) if is_due(event)]
+    last = (of_type(events, "wait") or [None])[-1]
+    if last is not None and current_wait(events) is None and not any(
+            event["type"] != "report" and event["id"] > last["id"] and event["at"] >= last["until"] for event in events):
+        found.append(f"wait:{last['id']}")  # nothing was done since it ended
+    since = (of_type(events, "handover", "report") or [None])[-1]
+    if since is not None and now() - parse_time(since["at"]) >= REPORT_SECONDS:
+        found.append(f"report:{since['id']}")
+    return found
+
+
 # ------------------------------------------------------------------ a project
 
 
@@ -1315,7 +1334,7 @@ def decide(work: Work, sdd: dict, delivery: dict | None, pull: dict | None) -> t
         return f"worker-{state}", worker
     if sdd.get("locked"):
         return "testing", None
-    if pending:
+    if pending or current_wait(work.events):
         return "waiting", None
     dirty = [] if sdd.get("leftovers") else changed_files(clone)
     if delivery is not None and is_settled(work, delivery, pull, nxt, dirty):
@@ -1339,6 +1358,8 @@ def decide(work: Work, sdd: dict, delivery: dict | None, pull: dict | None) -> t
         return "pr", None  # never the next spec before the merge
     if nxt.get("checklists"):
         return "checklists", None
+    if nxt.get("action") == "none" and not unmerged(work, rows):
+        return "final-report", None
     return nxt["action"] if nxt.get("action") in ("start", "test") else "blocked", None
 
 
@@ -1370,6 +1391,129 @@ def command_status(work: Work, options) -> dict:
         "worker": worker,
         "answer": latest_decision(work.events, (sdd.get("next") or {}).get("spec")),
     }
+
+
+# ------------------------------------------------------------------ interventions
+
+
+def append_task(clone: Path, spec: str, text: str, recorded: set[str]) -> str:
+    """Append an unchecked task to tasks.md and commit it; its ID. One that an interrupted run left, so that no event
+    has recorded it, is used again."""
+    path = clone / "specs" / spec / "tasks.md"
+    data = path.read_bytes()
+    newline = b"\r\n" if b"\r\n" in data else b"\n"
+    lines = data.decode("utf-8", "replace").splitlines()
+    entries = drive().task_entries("\n".join(lines))
+    last = next((line for line in reversed(lines) if line.strip()), "")
+    if entries and entries[-1][0] not in recorded and last == f"- [ ] {entries[-1][0]} {text}":
+        return entries[-1][0]
+    task = f"T{max((int(name[1:]) for name, _ in entries), default=0) + 1:03d}"
+    gap = b"" if data.endswith(b"\n") else newline
+    if not drive().TASK_LINE.match(last):
+        gap += newline
+    path.write_bytes(data + gap + f"- [ ] {task} {text}".encode("utf-8") + newline)
+    git(clone, "add", "--", f"specs/{spec}/tasks.md")
+    git(clone, "commit", "--quiet", "-m", f"docs: {spec} 新增修補任務 {task}")
+    return task
+
+
+def command_intervene(work: Work, options) -> dict:
+    spec, task = options.spec, None
+    if spec not in work.handover["specs"] and not (work.workspace / "specs" / spec).is_dir():
+        raise Failure("usage", "there is no such spec")
+    work.check(options.problem, *options.option, options.action, options.why, options.repair_task or "")
+    count = intervention_counts(work.events).get((spec, options.stage), 0)
+    if count >= STEP_LIMIT:
+        raise Failure("limit")
+    if options.repair_task:
+        clone = work.need_workspace()
+        refuse_unsettled(clone)
+        if current_branch(clone) != spec or not (clone / "specs" / spec / "tasks.md").is_file():
+            raise Failure("not-ready", "a repair task needs the branch of the spec and its tasks.md")
+        recorded = {e["repair_task"] for e in of_type(work.events, "intervention") if e["spec"] == spec}
+        task = append_task(clone, spec, options.repair_task, recorded)
+    event = work.add("intervention", spec=spec, stage=options.stage, problem=options.problem, options=options.option,
+                     action=options.action, why=options.why, scope=options.scope, repair_task=task)
+    return {"event": event, "count": count + 1, "task": task}
+
+
+# ------------------------------------------------------------------ reports
+
+STATE_NAMES = {"not-started": "未開始", "planned": "已有 plan", "tasked": "已有 tasks", "implementing": "實作中",
+               "failed": "上一個步驟沒有通過", "done": "已完成，還沒有合併"}
+
+
+def unmerged(work: Work, rows: dict[str, dict]) -> list[str]:
+    """The handed over specs that are not in main yet. One the maintainer merged without the bot counts as merged."""
+    merged, delivery = {e["spec"] for e in of_type(work.events, "merge")}, open_delivery(work.events)
+    return [spec for spec in work.handover["specs"] if spec not in merged and (
+        rows.get(spec, {}).get("state") != "done" or branch_tip(work.workspace, spec) is not None
+        or delivery is not None and delivery["spec"] == spec)]
+
+
+def progress_line(spec: str, rows: dict[str, dict], left: list[str]) -> str:
+    if spec not in left:
+        return f"`{spec}`：已合併"
+    row = rows.get(spec)
+    if row is None:
+        return f"`{spec}`：還沒有進入 `main`"
+    tasks = f"（任務 {row['tasks_total'] - row['tasks_open']}/{row['tasks_total']}）" if row["tasks_total"] else ""
+    return f"`{spec}`：{STATE_NAMES.get(row['state'], row['state'])}{tasks}"
+
+
+def pull_line(clone: Path, delivery: dict, is_open: bool) -> str:
+    try:
+        pull = pull_request(clone, delivery["pr"])
+    except Failure:
+        pull = None
+    line = f"#{delivery['pr']} `{delivery['spec'] or '文件'}`：{'等待合併' if is_open else '已合併'}"
+    if pull is None:
+        return f"{line}（GitHub 沒有回應）"
+    if is_open:
+        line += "；CI " + ("、".join(f"{name} {state}" for name, state in check_results(pull)) or "還沒有檢查")
+    return f"{line} {pull['url']}"
+
+
+def report_text(work: Work, kind: str, sdd: dict, left: list[str]) -> str:
+    """Everything from the records of this supervision, so that no intervention can be missing."""
+    events, rows = this_period(work.events), {row["spec"]: row for row in sdd.get("specs") or []}
+    questions = {e["id"]: e for e in of_type(work.events, "question")}
+    specs = {*work.handover["specs"], *(e["spec"] for e in of_type(events, "merge") if e["spec"])}
+    deliveries = {e["pr"]: e for e in of_type(events, "delivery")}
+    current = open_delivery(work.events)
+    parts = [
+        f"# {work.source.name}：{'結案回報' if kind == 'final' else '總回報'}\n",
+        bullets("Spec 進度", [progress_line(spec, rows, left) for spec in in_number_order(specs)]
+                + ([f"sdd-drive 無法判定：{sdd['reason']}"] if "error" in sdd else [])),
+        bullets("PR 與 CI", [pull_line(work.workspace, e, current is not None and current["pr"] == number)
+                            for number, e in deliveries.items()]),
+        bullets("介入", [f"`{e['spec']}` {describe_intervention(e)}" for e in of_type(events, "intervention")]),
+        bullets("逾時後採用的推薦答案", [describe_adoption(e, questions) for e in of_type(events, "adoption")]),
+    ]
+    pending = pending_questions(work.events)
+    parts.append("## 需要你決定\n\n" + ("\n\n".join(question_text(e) for e in pending) if pending else "- 無") + "\n")
+    return "\n".join(parts)
+
+
+def command_report(work: Work, options) -> dict:
+    """Without --sent only the text; with it the record that the text was sent."""
+    work.handover
+    if options.sent and options.kind == "hourly":
+        return {"event": work.add("report", kind="hourly")}
+    clone = work.need_workspace()
+    sdd = drive_status(clone)
+    left = unmerged(work, {row["spec"]: row for row in sdd.get("specs") or []})
+    if options.kind == "final":
+        pending = pending_questions(work.events)
+        if left or pending or open_delivery(work.events):
+            raise Failure("not-ready", "there are specs that are not merged, or open questions",
+                          unmerged=left, questions=pending)
+    if options.sent:
+        return {"event": append_events(work.path, work.events, [
+            {"type": "report", "kind": "final"}, {"type": "stop", "reason": "結案回報已送出"}])[0]}
+    text = report_text(work, options.kind, sdd, left)
+    work.check(text)
+    return {"text": text}
 
 
 # ------------------------------------------------------------------ the command line

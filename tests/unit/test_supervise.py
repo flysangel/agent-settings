@@ -919,3 +919,159 @@ def test_status_checklists(bot):
     assert [item["path"] for item in status["sdd_drive"]["next"]["checklists"]] == [path]
     assert status["sdd_drive"]["open_step"] is None and status["answer"] is None
     answer_of_a_stop(bot, "checklist")
+
+
+# ------------------------------------------------------------ US3: adopting, interventions, waiting
+
+
+def intervene(bot, stage: str = "test", *more: str, run: str = "ok", spec: str = "001-alpha", scope: str = "technical"):
+    command = ("intervene", "--spec", spec, "--stage", stage, "--problem", "測試失敗", "--option", "修正", "--option", "略過",
+               "--action", "修正", "--why", "原因明確", "--scope", scope, *more)
+    return bot.ok(*command) if run == "ok" else bot.refused(run, *command)
+
+
+def test_a_decision_is_adopted_after_three_minutes_and_not_before(bot):
+    bot.ok("handover")
+    question = bot.ask()
+    written = record_bytes(bot)
+    bot.time += 179
+    bot.refused("too-early", "adopt", "--question", question, "--why", "沒有回覆")
+    assert record_bytes(bot) == written
+    bot.time += 1
+    event = bot.ok("adopt", "--question", question, "--why", "沒有回覆")["event"]
+    assert fields_of(event) == {"type": "adoption", "question": question, "option": 2, "why": "沒有回覆"}
+    written = record_bytes(bot)
+    assert bot.ok("adopt", "--question", question, "--why", "沒有回覆")["event"] == event
+    assert record_bytes(bot) == written
+    assert read_status(bot, "start")["questions"] == []
+
+
+def test_the_third_intervention_is_refused_until_the_maintainer_answers(bot):
+    bot.ok("handover")
+    first = intervene(bot)
+    assert fields_of(first["event"]) == {
+        "type": "intervention", "spec": "001-alpha", "stage": "test", "problem": "測試失敗", "options": ["修正", "略過"],
+        "action": "修正", "why": "原因明確", "scope": "technical", "repair_task": None}
+    assert (first["count"], first["task"]) == (1, None)
+    assert intervene(bot)["count"] == 2
+    written = record_bytes(bot)
+    intervene(bot, run="limit")
+    intervene(bot, "test", "--repair-task", "再修一次", run="limit")
+    assert record_bytes(bot) == written
+    assert intervene(bot, "ci")["count"] == 1  # every stage counts on its own
+    assert read_status(bot, "start")["interventions"] == [
+        {"spec": "001-alpha", "stage": "test", "count": 2}, {"spec": "001-alpha", "stage": "ci", "count": 1}]
+
+    about_nothing = bot.ask("usage-or-repeated-failure", spec=None)
+    bot.ok("answer", "--question", about_nothing, "--text", "知道了")
+    intervene(bot, run="limit")  # the answer was not about this spec
+    about_it = bot.ask("usage-or-repeated-failure")
+    bot.time += 86400
+    intervene(bot, run="limit")  # neither time nor the question alone helps
+    bot.ok("answer", "--question", about_it, "--text", "再試")
+    assert intervene(bot)["count"] == 1
+
+
+def test_an_intervention_has_a_known_stage_scope_and_spec(bot):
+    bot.ok("handover")
+    written = record_bytes(bot)
+    for stage, options in (("deploy", {}), ("test", {"scope": "other"}), ("test", {"spec": "009-none"})):
+        intervene(bot, stage, run="usage", **options)
+    bot.refused("usage", "intervene", "--spec", "001-alpha", "--stage", "test", "--problem", "a", "--option", "only",
+                "--action", "a", "--why", "a", "--scope", "technical")
+    assert record_bytes(bot) == written
+    for stage in ("plan", "tasks", "implement", "test", "check", "ci", "merge"):
+        assert intervene(bot, stage)["event"]["stage"] == stage
+
+
+def test_wait_holds_the_work_until_its_time(bot):
+    bot.ok("handover")
+    until = bot.module.format_time(bot.time + 600)
+    event = bot.ok("wait", "--until", until, "--reason", "等待用量")["event"]
+    assert fields_of(event) == {"type": "wait", "until": until, "reason": "等待用量"}
+    read_status(bot, "waiting")
+    bot.time += 599
+    read_status(bot, "waiting")
+    bot.time += 1
+    read_status(bot, "start")
+    bot.refused("usage", "wait", "--until", "tomorrow", "--reason", "x")
+
+
+def test_a_requirement_the_bot_decided_needs_the_maintainer_before_the_merge(bot):
+    number = bot.deliver_ready()
+    assert bot.conditions()["decisions"] == "pass"
+    for question in (bot.ask(), bot.ask(background="要不要支援空白？", scope="requirement")):
+        bot.time += 180
+        bot.ok("adopt", "--question", question, "--why", "沒有回覆")
+        technical = question == bot.events("question")[0]["id"]
+        assert bot.conditions()["decisions"] == ("pass" if technical else "fail")
+    bot.refused("gate", "merge", "--spec", "001-alpha")
+    bot.ok("confirm", "--spec", "001-alpha", "--condition", "decisions", "--text", "同意")
+    assert bot.conditions()["decisions"] == "pass"
+    assert bot.ok("merge", "--spec", "001-alpha")["pr"] == number
+
+
+# ------------------------------------------------------------ US4: reports
+
+
+def test_the_reports_hold_everything_the_maintainer_needs(make_bot):
+    bot = make_bot({"001-alpha": "tasks", "002-beta": "tasks"})
+    number = bot.deliver_ready()
+    intervene(bot)
+    adopted = bot.ask(background="要用哪一種格式？")
+    bot.time += 180
+    bot.ok("adopt", "--question", adopted, "--why", "沒有回覆")
+    bot.ask("spec-change", background="規格互相矛盾，要改哪一份？")
+    written = record_bytes(bot)
+
+    text = bot.ok("report", "--hourly")["text"]
+    assert record_bytes(bot) == written  # only --sent records
+    for words in ("001-alpha", "002-beta", f"#{number}", bot.github.prs[number]["url"], "test (ubuntu-latest)",
+                  "測試失敗", "修正", "略過", "原因明確", "要用哪一種格式？", "採用：乙", "其他選項：甲",
+                  "規格互相矛盾，要改哪一份？", "1. 甲", "2. 乙（建議）"):
+        assert words in text, words
+    for folder in (bot.source, bot.workspace, bot.tmp):
+        assert str(folder) not in text and folder.as_posix() not in text
+
+    refusal = bot.refused("not-ready", "report", "--final")
+    assert refusal["unmerged"] == ["001-alpha", "002-beta"] and len(refusal["questions"]) == 1
+    bot.refused("not-ready", "report", "--final", "--sent")
+    event = bot.ok("report", "--hourly", "--sent")["event"]
+    assert fields_of(event) == {"type": "report", "kind": "hourly"}
+
+    bot.github.offline = True  # a report is possible anyway
+    assert "001-alpha" in bot.ok("report", "--hourly")["text"]
+
+
+def test_the_final_report_ends_the_tracking(bot):
+    bot.deliver_ready()
+    intervene(bot)
+    bot.ok("merge", "--spec", "001-alpha")
+    question = bot.ask("merge-confirmation")
+    bot.refused("not-ready", "report", "--final")
+    bot.ok("answer", "--question", question, "--text", "甲")
+    status = read_status(bot, "final-report")
+    assert status["specs"][0]["merged"]
+
+    text = bot.ok("report", "--final")["text"]
+    for words in ("結案", "#1", "已合併", "測試失敗", "略過"):
+        assert words in text, words
+    read_status(bot, "final-report")  # not sent yet
+    event = bot.ok("report", "--final", "--sent")["event"]
+    assert fields_of(event) == {"type": "report", "kind": "final"}
+    assert [e["type"] for e in bot.events()][-2:] == ["report", "stop"]
+    bot.refused("not-handed-over", "report", "--hourly")
+
+
+@pytest.mark.parametrize("make", [lambda bot: "ghp_" + "a" * 30, lambda bot: "someone" + "@example.invalid",
+                                  lambda bot: str(bot.source)], ids=["secret", "private-mail", "private-path"])
+def test_a_report_with_something_private_is_refused(bot, make):
+    """Such a text cannot be recorded; the report checks again in case it came in another way."""
+    bot.ok("handover")
+    value = make(bot)
+    bot.module.append_events(bot.record_file(), bot.events(), [{
+        "type": "intervention", "spec": "001-alpha", "stage": "test", "problem": f"see {value}", "options": ["a", "b"],
+        "action": "a", "why": "b", "scope": "technical", "repair_task": None}])
+    result = bot.run("report", "--hourly")
+    assert result.out["reason"] == ("secret" if value.startswith("ghp_") else "private")
+    assert value not in result.raw.decode("utf-8") and "text" not in result.out

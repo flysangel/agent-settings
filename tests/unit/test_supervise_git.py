@@ -743,3 +743,50 @@ def test_two_specs_one_after_the_other(make_bot):
     assert bot.github.merges == 2
     assert_cleaned_up(bot, "002-beta")
     assert [e["spec"] for e in bot.events("merge")] == ["001-alpha", "002-beta"]
+
+
+# ------------------------------------------------------------ US3: a repair goes through sdd-drive again
+
+
+def repair(bot, text: str, run: str | None = None):
+    command = ("intervene", "--spec", "001-alpha", "--stage", "ci", "--problem", "CI 失敗", "--option", "修正", "--option", "停止",
+               "--action", "附加任務", "--why", "原因明確", "--scope", "technical", "--repair-task", text)
+    return bot.refused(run, *command) if run else bot.ok(*command)
+
+
+def test_a_repair_task_is_appended_and_done_again_by_sdd_drive(bot):
+    bot.ok("handover")
+    repair(bot, "修正換行", run="not-ready")  # there is no branch of the spec yet
+    bot.complete("001-alpha")
+    bot.ok("deliver", "--spec", "001-alpha")
+    tasks = bot.workspace / "specs" / "001-alpha" / "tasks.md"
+    before, tip = tasks.read_bytes(), bot.git("rev-parse", "HEAD")
+
+    result = repair(bot, "修正 Windows 的\n換行")
+    assert (result["task"], result["event"]["repair_task"], result["count"]) == ("T003", "T003", 1)
+    assert tasks.read_bytes() == before + "- [ ] T003 修正 Windows 的 換行\n".encode("utf-8")
+    assert bot.git("rev-parse", "HEAD~1") == tip and bot.git("status", "--porcelain") == ""
+    assert bot.git("diff", "--name-only", "HEAD~1") == "specs/001-alpha/tasks.md"
+    status = bot.ok("status")
+    assert (status["action"], status["sdd_drive"]["next"]["phase"]) == ("start", "implement")
+
+    bot.complete("001-alpha", {"fix.txt": "fixed\n"})
+    assert bot.ok("status")["action"] == "deliver"
+    assert not bot.ok("deliver", "--spec", "001-alpha")["created"]
+    assert "修正換行" not in bot.github.prs[1]["body"] and "CI 失敗" in bot.github.prs[1]["body"]
+
+
+def test_a_repair_that_was_interrupted_is_not_added_twice(bot):
+    bot.ok("handover")
+    bot.complete("001-alpha")
+    (bot.workspace / "left.txt").write_bytes(b"left\n")
+    repair(bot, "修正換行", run="busy")
+    (bot.workspace / "left.txt").unlink()
+    bot.interrupt("commit", after=True)
+    with pytest.raises(Interrupted):
+        repair(bot, "修正換行")
+    assert bot.events("intervention") == []
+    assert repair(bot, "修正換行")["task"] == "T003"
+    assert len(bot.events("intervention")) == 1
+    assert (bot.workspace / "specs" / "001-alpha" / "tasks.md").read_text(encoding="utf-8").count("修正換行") == 1
+    assert repair(bot, "修正換行")["task"] == "T004"  # the same problem again is a new task

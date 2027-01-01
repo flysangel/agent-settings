@@ -359,7 +359,16 @@ class Supervised(Watch):
                  "commit", "--quiet", "--allow-empty", "-m", message)
 
     def event(self, kind: str, /, **fields) -> None:  # a question and a report have a field "kind"
-        self.events.append({"v": 1, "id": len(self.events) + 1, "at": ago(0), "type": kind, **fields})
+        self.events.append({"v": 1, "id": len(self.events) + 1, "at": ago(-self.offset / 60), "type": kind, **fields})
+        self.write()
+
+    def reported(self, minutes: float) -> None:
+        """The hourly report was sent this many minutes after the start of the test."""
+        self.event("report", kind="hourly")
+        self.events[-1]["at"] = ago(-minutes)
+        self.write()
+
+    def write(self) -> None:
         self.records.mkdir(exist_ok=True)
         lines = "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in self.events)
         self.path.write_bytes(lines.encode("utf-8"))
@@ -659,13 +668,13 @@ def test_the_rules_are_the_baseline_with_the_agreed_changes():
     # Everything else is word for word the baseline: title, purpose, heading, take-over line and first item.
     changed = {line for line in baseline.splitlines() if line.strip()} - set(soul.splitlines())
     # A baseline line counts when SOUL.md no longer has it word for word; added lines do not count. 6 lines differ
-    # since 021 (the separator and the second title count as two); 022 rewrites these 7 as well.
+    # since 021 (the separator and the second title count as two); 022 rewrites these 10 as well.
     rewritten = ("- **照 `sdd-drive` skill", "- **一個 Spec 一個 PR**", "- **保持工作區乾淨**", "4. 任務清單",
                  "5. 若過程中", "確認無問題後",
-                 "  - 工作區有管理者未提交的改動")
+                 "  - 工作區有管理者未提交的改動", "- **即時提問", "- **每 1 小時", "- **自動結案")
     for start in rewritten:
         assert any(line.startswith(start) for line in changed), start
-    assert len(changed) == 13
+    assert len(changed) == 16
     for phrase in ("sdd_drive.py", "專用工作目錄", "依編號", "最新的 `main`", "不得 push", "高風險", "另一家",
                    "需求取捨"):
         assert phrase in soul, phrase
@@ -741,3 +750,78 @@ def test_the_skill_forbids_merging_and_pushing_by_hand(command):
 @pytest.mark.parametrize("name", ["check.py", "supervise.py"])
 def test_the_scripts_declare_no_dependencies(name):
     assert "# dependencies = []\n" in (SKILL / "scripts" / name).read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------- deadlines (US3)
+
+
+def question(supervised, kind: str = "decision", minutes_ago: float = 0) -> None:
+    supervised.event("question", kind=kind, spec=SPEC, background="?", options=["a", "b"], recommended=1, scope="technical")
+    supervised.events[-1]["at"] = ago(minutes_ago)
+    supervised.write()
+
+
+def test_a_due_question_wakes_once_and_again_after_six_hours(supervised):
+    question(supervised)
+    assert [supervised.at(minutes) for minutes in (0, 2, 3.1, 6, 9)] == [QUIET, QUIET, WAKE, QUIET, QUIET]
+    supervised.reported(minutes=6 * 60)
+    assert [supervised.at(6 * 60), supervised.at(6 * 60 + 4), supervised.at(6 * 60 + 7)] == [QUIET, WAKE, QUIET]
+    supervised.event("adoption", question=supervised.events[1]["id"], option=1, why="-")
+    assert supervised.at(6 * 60 + 9) == QUIET
+
+
+def test_every_deadline_wakes_on_its_own(supervised):
+    question(supervised, minutes_ago=4)
+    assert [supervised.check(), supervised.check()] == [WAKE, QUIET]
+    question(supervised, minutes_ago=4)
+    assert [supervised.check(), supervised.check()] == [WAKE, QUIET]
+
+
+def test_the_end_of_a_wait_wakes_once_and_again_after_six_hours(supervised):
+    supervised.event("wait", until=ago(-10), reason="quota")
+    assert [supervised.at(minutes) for minutes in (0, 3, 9, 10.1, 13)] == [QUIET, QUIET, QUIET, WAKE, QUIET]
+    assert supervised.at(16) == WAKE  # the status itself, which nobody had seen during the wait
+    supervised.reported(minutes=6 * 60)
+    assert [supervised.at(6 * 60 + 11), supervised.at(6 * 60 + 14)] == [WAKE, QUIET]
+
+
+def test_a_wait_that_was_followed_by_work_is_over(supervised):
+    supervised.event("wait", until=ago(5), reason="quota")
+    supervised.event("dispatch", spec=SPEC, phase="tasks", step=2, agent="claude", model="m", session=SESSION, reason="r")
+    supervised.status = step(ago(0))
+    assert [supervised.check(), supervised.check()] == [QUIET, QUIET]
+
+
+def test_the_skill_covers_the_quota_and_late_answers():
+    text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+    for words in ("supervise wait", "quota", "usage-or-repeated-failure", "supervise adopt", "due", "after\n   that"):
+        assert words in text, words
+
+
+# ---------------------------------------------------------------- reports (US4)
+
+
+def test_a_due_report_wakes_once_each_hour(supervised):
+    supervised.status = step(ago(0))
+    supervised.dispatch()
+    marks = []
+    for minutes in (0, 20, 40, 59, 60.1, 63):
+        supervised.commit("progress")
+        marks.append(supervised.at(minutes))
+    assert marks == [QUIET, QUIET, QUIET, QUIET, WAKE, QUIET]
+    supervised.reported(minutes=63)
+    for minutes, expected in ((80, QUIET), (100, QUIET), (122, QUIET), (123.1, WAKE)):
+        supervised.commit("progress")
+        assert supervised.at(minutes) == expected
+
+
+def test_the_rules_and_the_skill_cover_the_reports():
+    soul = (BOT / "SOUL.md").read_text(encoding="utf-8")
+    rhythm = soul.split("## 追蹤節奏")[1]
+    for words in ("沒有新的 commit", "以文字提問", "`supervise.py`"):
+        assert words in rhythm, words
+    text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+    for words in ("`final-report`", "supervise report --hourly", "supervise report --final", "--sent",
+                  "orca automations remove"):
+        assert words in text, words
+    assert re.search(r"[Kk]eep the clone", text)

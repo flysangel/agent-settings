@@ -51,12 +51,14 @@ The handover is the maintainer's permission for every spec in its range. Do not 
 4. Do the first round now.
 
 `check.py` wakes you (exit code 0) only when there is something to look at, such as an executor that ended, a changed
-pull request or CI result, or a step without progress for 30 minutes. It only reads the project. Do not edit its
+pull request or CI result, a step without progress for 30 minutes, or a question, a wait or the hourly report that is
+due. It only reads the project. Do not edit its
 `state.json` or the files in `records/`.
 
 ## One round
 
-1. Run `supervise status`.
+1. When an hour has passed since the handover or the last report, send the hourly report first ("Reports"). Then run
+   `supervise status`.
 2. Do what the row of its `action` says.
 3. Unless the row or the section it names ends the round, go back to 1.
 
@@ -69,7 +71,7 @@ When the round ends and there is nothing to tell the maintainer, answer `NO_REPL
 | `worker-ended` | "Ending a step". |
 | `worker-unknown` | "Unknown executor". |
 | `testing` | The tests are running. Change nothing and end the round. Running for over 30 minutes: see "No progress". |
-| `waiting` | The maintainer has to answer `questions`. Change nothing, do not ask again, and end the round, however long it takes. When the conversation has their answer: "Asking". |
+| `waiting` | The maintainer has to answer `questions`, or the time of a `supervise wait` has not come. Change nothing, do not ask again, and end the round, however long it takes. When the conversation has their answer: "Asking". |
 | `pr` | "The gate", with the `gate` of this output. |
 | `docs` | Run `supervise docs`. With `needed: true`, run `supervise deliver --docs`. |
 | `dirty` | "Leftovers". |
@@ -80,6 +82,7 @@ When the round ends and there is nothing to tell the maintainer, answer `NO_REPL
 | `blocked` | `sdd-drive` refuses; see `sdd_drive.reason`. Tell the maintainer what it needs (`speckit-missing`: `/sdd-init`; `speckit-incomplete`: `/sdd-update`; `no-specs`: `/sdd-grill`; others: the `error`) and end the round. Repair nothing in `.specify/`. |
 | `start` | "Starting a step". |
 | `test` | "Running the tests". |
+| `final-report` | "Reports", the final one. |
 
 ## Asking
 
@@ -167,6 +170,11 @@ committed on that branch in `<workspace>` by them; the gate then asks them to co
    | `failed` with `kind: blocked-task` | Ask; name the tasks and what they need. |
    | other `failed`, or `verify-failed` | "Repairing", with the phase as the stage. |
 
+**The quota is used up.** An executor that stopped for this reason has not failed. Make sure it has stopped, `abandon` the
+step, and run `supervise wait --until <UTC time of the reset> --reason <text>`; do not record an intervention. The
+next `status` after that time starts the step again. When the time of the reset cannot be found out, or the quota does
+not come back by itself: red line `usage-or-repeated-failure`.
+
 **Without a report** (also when `finish` says `snapshot-unreadable`):
 
 1. When the chat is still open, ask it once with `orca agent send` to end with the report its work description asks for,
@@ -201,7 +209,9 @@ supervise intervene --spec <spec> --stage plan|tasks|implement|test|check|ci|mer
 - When code has to change, never change it yourself. `--repair-task` adds an unchecked task to `tasks.md` and commits
   it; `sdd-drive` then goes through implement, test and check again. Say in the task what is wrong and how to see it is
   fixed. Leave it out when repeating the step is enough, because its tasks are still open.
-- At most 2 interventions for one spec and stage. Refused with `limit`: red line `usage-or-repeated-failure`.
+- At most 2 interventions for one spec and stage. Refused with `limit`: red line `usage-or-repeated-failure`. Only the
+  maintainer's answer about this spec allows more.
+- A repair task needs the spec's own branch. When a finished spec fails its first test on `main`, ask.
 
 **Leftovers.** Uncommitted changes that an executor left are kept, never discarded:
 
@@ -257,6 +267,20 @@ the description is up to date, then `supervise merge`.
 
 **The pull request is no longer open** (`pr.state`). `MERGED`: run `supervise merge`, which finishes the cleaning.
 `CLOSED`: tell the maintainer and end the round; do not open another one.
+
+## Reports
+
+The text comes from the records, so that nothing can be missing. Do not leave anything out of it; you may add a short
+summary at the top.
+
+1. Hourly: `supervise report --hourly`. Final: `supervise report --final`, only for the action `final-report`.
+2. Send the `text` to the maintainer.
+3. Only after it was sent, run the same command again with `--sent`. For the final report this also ends the tracking.
+4. After the final report, remove the automation of this project: `orca automations remove` with its ID. Keep the clone
+   and the records.
+
+When the maintainer wants to end the supervision earlier, run `supervise stop --reason <text>`, remove the automation and
+name the pull request in `open_pr`, if any.
 
 ## Refusals
 

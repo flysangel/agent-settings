@@ -114,15 +114,15 @@ description: "022-bot-supervision 的任務清單"
 
 ### Tests for User Story 3
 
-- [ ] T028 [US3] 在 `tests/unit/test_supervise.py` 加測試：179 秒拒絕（`too-early`）而 180 秒採用、`intervene` 第三次拒絕（`limit`）、維護者回覆後重新計算（data-model.md §4）、`intervention.stage` 與 `intervention.scope` 的值、`wait`、`scope: requirement` 的自行決定使 `decisions` 不通過而 `confirm` 後通過
-- [ ] T029 [US3] 在 `tests/unit/test_supervise_git.py` 加測試：`intervene --repair-task` 在 `tasks.md` 結尾附加一項未完成任務並 commit，`sdd-drive` 重新判定為 implement
-- [ ] T030 [US3] 在 `tests/unit/test_orca_bot.py` 加測試：提問到期與 `wait` 到期各喚醒一次，6 小時後仍未處理時再一次；`SKILL.md` 的第 4、8 項（contracts/bot-content.md）
+- [X] T028 [US3] 在 `tests/unit/test_supervise.py` 加測試：179 秒拒絕（`too-early`）而 180 秒採用、`intervene` 第三次拒絕（`limit`）、維護者回覆後重新計算（data-model.md §4）、`intervention.stage` 與 `intervention.scope` 的值、`wait`、`scope: requirement` 的自行決定使 `decisions` 不通過而 `confirm` 後通過
+- [X] T029 [US3] 在 `tests/unit/test_supervise_git.py` 加測試：`intervene --repair-task` 在 `tasks.md` 結尾附加一項未完成任務並 commit，`sdd-drive` 重新判定為 implement
+- [X] T030 [US3] 在 `tests/unit/test_orca_bot.py` 加測試：提問到期與 `wait` 到期各喚醒一次，6 小時後仍未處理時再一次；`SKILL.md` 的第 4、8 項（contracts/bot-content.md）
 
 ### Implementation for User Story 3
 
-- [ ] T031 [US3] 在 `supervise.py` 實作 `intervene`（含 `--repair-task`）、`wait` 與 `status` 的卡點次數：`intervention.stage` 為 research R10 的值，`intervention.scope` 依 data-model.md §3，上限依 §4；`wait` 事件的 `until` 為 UTC
-- [ ] T032 [US3] 在 `check.py` 加入提問到期與 `wait` 到期的喚醒，每個期限一次、6 小時後再一次（contracts/cli.md）
-- [ ] T033 [US3] 在 `SKILL.md` 加入介入步驟：修補最多 2 次、`adopt` 前先看對話有沒有回覆與之後的不同意見如何處理、用量用完時 `wait`、執行者留下未提交變更的處理（contracts/bot-content.md 第 4、6、8 項、research R10）
+- [X] T031 [US3] 在 `supervise.py` 實作 `intervene`（含 `--repair-task`）、`wait` 與 `status` 的卡點次數：`intervention.stage` 為 research R10 的值，`intervention.scope` 依 data-model.md §3，上限依 §4；`wait` 事件的 `until` 為 UTC
+- [X] T032 [US3] 在 `check.py` 加入提問到期與 `wait` 到期的喚醒，每個期限一次、6 小時後再一次（contracts/cli.md）
+- [X] T033 [US3] 在 `SKILL.md` 加入介入步驟：修補最多 2 次、`adopt` 前先看對話有沒有回覆與之後的不同意見如何處理、用量用完時 `wait`、執行者留下未提交變更的處理（contracts/bot-content.md 第 4、6、8 項、research R10）
 
 **Checkpoint**: 一般問題不需要維護者。
 
@@ -136,15 +136,15 @@ description: "022-bot-supervision 的任務清單"
 
 ### Tests for User Story 4
 
-- [ ] T034 [US4] 在 `tests/unit/test_supervise.py` 加測試：`report --hourly` 與 `--final` 的內容（各 spec 進度、PR 與 CI、全部介入、採用的推薦答案、其他選項、待決定事項）、未完成或有待回覆事項時拒絕結案、`--sent` 只記錄且結案時停止追蹤（`report.kind`，data-model.md §3）、回報不含 `source` 與 `workspace` 的路徑、含機密、信箱或本機路徑時拒絕且輸出不含該值、`status` 的 `final-report`
-- [ ] T035 [US4] 在 `tests/unit/test_orca_bot.py` 加測試：總回報到期喚醒一次；`SOUL.md` 的「追蹤節奏」調整與 `SKILL.md` 的第 10 項（contracts/bot-content.md）
+- [X] T034 [US4] 在 `tests/unit/test_supervise.py` 加測試：`report --hourly` 與 `--final` 的內容（各 spec 進度、PR 與 CI、全部介入、採用的推薦答案、其他選項、待決定事項）、未完成或有待回覆事項時拒絕結案、`--sent` 只記錄且結案時停止追蹤（`report.kind`，data-model.md §3）、回報不含 `source` 與 `workspace` 的路徑、含機密、信箱或本機路徑時拒絕且輸出不含該值、`status` 的 `final-report`
+- [X] T035 [US4] 在 `tests/unit/test_orca_bot.py` 加測試：總回報到期喚醒一次；`SOUL.md` 的「追蹤節奏」調整與 `SKILL.md` 的第 10 項（contracts/bot-content.md）
 
 ### Implementation for User Story 4
 
-- [ ] T036 [US4] 在 `supervise.py` 實作 `report`（`--hourly`、`--final`、`--sent`）與 `status` 的 `final-report`（contracts/cli.md、research R11；`report.kind` 依 data-model.md §3，到期依 §4）
-- [ ] T037 [US4] 在 `check.py` 加入總回報到期的喚醒（contracts/cli.md）
-- [ ] T038 [US4] 依 contracts/bot-content.md 調整 `SOUL.md` 的「追蹤節奏」：「毫無進展」的定義、以文字提問、紀錄與回報由 `supervise.py` 產生
-- [ ] T039 [US4] 在 `SKILL.md` 加入回報步驟：送出後才 `report --sent`，結案回報送出後移除 automation、保留 clone（contracts/bot-content.md 第 10 項）
+- [X] T036 [US4] 在 `supervise.py` 實作 `report`（`--hourly`、`--final`、`--sent`）與 `status` 的 `final-report`（contracts/cli.md、research R11；`report.kind` 依 data-model.md §3，到期依 §4）
+- [X] T037 [US4] 在 `check.py` 加入總回報到期的喚醒（contracts/cli.md）
+- [X] T038 [US4] 依 contracts/bot-content.md 調整 `SOUL.md` 的「追蹤節奏」：「毫無進展」的定義、以文字提問、紀錄與回報由 `supervise.py` 產生
+- [X] T039 [US4] 在 `SKILL.md` 加入回報步驟：送出後才 `report --sent`，結案回報送出後移除 automation、保留 clone（contracts/bot-content.md 第 10 項）
 
 **Checkpoint**: 四個 user story 都完成。
 

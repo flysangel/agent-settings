@@ -5,7 +5,8 @@
 """Automation precheck: exit 0 wakes the supervisor, exit 1 stays quiet.
 
 Without a record of supervise.py the project folder itself is watched. With one, its clone is: the end of the executor
-of a step and 30 minutes without progress wake too, and nothing does after the tracking was stopped.
+of a step, 30 minutes without progress, and the time of a question, a wait or the hourly report wake too, each once.
+Nothing wakes for a question that only the maintainer can answer, or after the tracking was stopped.
 Read-only towards the project and the clone. Own state lives next to this skill, one entry per project.
 Usage: check.py <project path>
 """
@@ -54,6 +55,7 @@ class Look(NamedTuple):
     step: dict | None = None  # an open step whose progress decides, with its mark
     mark: str = ""
     running: bool = False  # its executor is known to work
+    due: list[str] | None = None  # the deadlines that have passed, when one of them has not woken yet
 
 
 def run(project: Path, *cmd: str) -> subprocess.CompletedProcess:
@@ -162,8 +164,8 @@ def look_at(folder: Path, events: list[dict] | None = None) -> Look:
         step = status.get("open_step") or status.get("holder") or {}
         started = step.get("started_at")
         return Look(f"stalled:{step.get('spec')}:{started}" if running_seconds(started) > STALL_SECONDS else None)
-    if events is not None and supervise.pending_questions(events):
-        return Look()  # the maintainer has to answer first
+    if events is not None and (supervise.pending_questions(events) or supervise.current_wait(events)):
+        return Look()  # first the maintainer has to answer, or the time has to come
     if events is None:
         pulls = pull_requests(folder)
     else:
@@ -188,7 +190,19 @@ def observe(project: Path) -> Look:
     if events is None:
         return look_at(project)
     handover = supervise.active_handover(events)
-    return look_at(Path(handover["workspace"]), events) if handover else Look()
+    if handover is None:
+        return Look()
+    due = supervise.deadlines(events)
+    if woken_deadlines(load_state().get(str(project), {}), due) != due:
+        return Look(due=due)  # wakes now; the rest can wait for the next check
+    return look_at(Path(handover["workspace"]), events)
+
+
+def woken_deadlines(saved: dict, due: list[str]) -> list[str]:
+    """Those of the deadlines that already woke the supervisor during the last hours."""
+    times = saved.get("deadlines")
+    times = times if isinstance(times, dict) else {}
+    return [name for name in due if type(times.get(name)) in (int, float) and time.time() - times[name] <= REMIND_SECONDS]
 
 
 def stalled(saved: dict, look: Look) -> str | None:
@@ -250,6 +264,12 @@ def main(argv: list[str] | None = None) -> int:
     look = observe(project)
     state = load_state()  # after the slow part: the check of another project may have written meanwhile
     saved = state.setdefault(str(project), {})
+    if look.due is not None:
+        known = woken_deadlines(saved, look.due)
+        saved["deadlines"] = {name: saved["deadlines"][name] if name in known else time.time() for name in look.due}
+        save_state(state)
+        print("wake", ascii(f"due:{','.join(look.due)}"))
+        return 0
     fingerprint = stalled(saved, look) if look.step else look.fingerprint
     wake = False
     if fingerprint is not None:
