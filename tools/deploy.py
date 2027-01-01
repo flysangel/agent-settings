@@ -374,6 +374,17 @@ def check_folders(layout: Layout, rel: str, source: dict[str, bytes], manifest: 
         parent = parent.parent
 
 
+def check_record(layout: Layout, source: dict[str, bytes], manifest: Manifest, foreign: list[str]) -> None:
+    """Stop when something is in the way of the install record or of a backup this run may write."""
+    backups = [layout.backup(rel) for rel in foreign]
+    for path in (layout.manifest, *backups):
+        if path.is_dir():
+            raise DeployError(f"a directory is in the way of a file: {layout.show(path)}")
+    # The names below backups/ and discarded/ only stand for any file in those folders.
+    for path in (layout.manifest, layout.backups / "file", layout.discarded / "file", *backups):
+        check_folders(layout, layout.rel(path), source, manifest)
+
+
 def plan_install(layout: Layout, source: dict[str, bytes], manifest: Manifest) -> dict[str, str]:
     """Classify every path without touching the disk. See data-model.md."""
     plan: dict[str, str] = {}
@@ -407,6 +418,7 @@ def plan_install(layout: Layout, source: dict[str, bytes], manifest: Manifest) -
             plan[rel] = "forget"
         else:
             plan[rel] = "conflict-modified"
+    check_record(layout, source, manifest, [r for r, action in plan.items() if action == "conflict-foreign"])
     return plan
 
 

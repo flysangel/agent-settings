@@ -353,6 +353,34 @@ def test_a_file_at_or_above_the_agy_target_stops_both_parts(env, blocker, args):
     assert snapshot(env.home, with_mtime=True) == before
 
 
+@pytest.mark.parametrize("args", [(), ("--replace",)], ids=["install", "replace"])
+@pytest.mark.parametrize(
+    "existing, shown",
+    [
+        (".agent-settings", ".agent-settings"),
+        (".agent-settings/backups", ".agent-settings/backups"),
+        (".agent-settings/backups/plugins", ".agent-settings/backups/plugins"),
+        (".agent-settings/discarded", ".agent-settings/discarded"),
+        (".agent-settings/manifest.json/notes.txt", ".agent-settings/manifest.json"),  # a folder where a file goes
+        (f".agent-settings/backups/{PLUGIN_JSON}/notes.txt", f".agent-settings/backups/{PLUGIN_JSON}"),
+    ],
+    ids=["record", "backups", "inside-backups", "discarded", "manifest-folder", "backup-folder"],
+)
+def test_something_in_the_way_of_the_agy_record_stops_both_parts(env, existing, shown, args):
+    # The foreign plugin.json makes --replace need a backup.
+    write_tree(env.agy_target, {existing: "mine\n", PLUGIN_JSON: "mine\n"})
+    env.install_agy()
+    before = snapshot(env.home, with_mtime=True)
+
+    env.capsys.readouterr()
+    code = env.deploy.main(list(args), source=env.source, target=env.target)
+    error = env.capsys.readouterr().err
+
+    assert code == 1
+    assert error.rstrip().endswith(f": {PREFIX}{shown}")
+    assert snapshot(env.home, with_mtime=True) == before
+
+
 def test_a_file_that_becomes_a_folder_is_still_updated(env):
     write_tree(env.agy_source, {"agent-settings/extra": "a file\n"})
     env.install_agy()
