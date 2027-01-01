@@ -154,3 +154,26 @@ def test_neither_claude_md_nor_the_readme_mentions_sdd_export():
     readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     assert "sdd-export" not in readme
     assert len(SDD_SKILLS) == 5
+
+
+# ------------------------------------------- spec 017: 標明兩家的差異
+
+QUESTION_TOOL_LABELS = ["Claude：`AskUserQuestion`", "agy：`ask_question`"]
+
+
+def test_every_rule_naming_a_question_tool_labels_both_tools():
+    rules = [" ".join(filter(None, r)) for r in parse_rules(read_text().split("\n"))]
+    naming = [r for r in rules if "AskUserQuestion" in r or "ask_question" in r]
+
+    assert naming
+    for rule in naming:
+        for label in QUESTION_TOOL_LABELS:
+            assert label in rule, rule
+
+
+def test_sdd_preamble_says_the_sdd_skills_are_claude_only():
+    lines = dict(parse_sections(read_text()))["規格驅動開發"]
+    first_rule = next(i for i, l in enumerate(lines) if l.startswith("- "))
+    preamble = "\n".join(lines[:first_rule])
+
+    assert "SDD skill 目前只在 Claude 提供" in preamble

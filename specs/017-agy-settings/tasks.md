@@ -51,9 +51,9 @@ US2 只新增 plugin 內的檔案與其測試，部署工具會自動帶上，�
 
 先寫測試，實作前應失敗。
 
-- [ ] T003 [P] [US1] 新增 `tests/unit/test_deploy_agy.py` 的安裝與更新測試（contracts/cli.md「輸出」、data-model.md「agy 部分的狀態」）：有 agy 時兩部分都部署且 `rules/AGENTS.md` 與共用偏好相同；agy 的檔案在輸出中有 `~/.gemini/config/` 前綴、摘要一行合計兩部分；修改共用偏好後更新兩部分；重複執行為 `Already up to date.` 且沒有異動；既有的 `hooks.json`、`AGENTS.md`、`config.json`、`GEMINI.md` 與其他 plugin 在安裝與更新後相同；沒有 agy 時輸出 `skipped` 行、Claude 照常、結束碼 0，之後有 agy 再執行會補上；先前部署過但現在沒有 agy 時略過且不刪檔；agy 的紀錄為 `applying` 時再執行會完成；agy 來源內有 `agent-settings/rules/AGENTS.md` 時結束碼 1 且不寫入
-- [ ] T004 [P] [US1] 新增 `tests/unit/test_agy_plugin.py` 的 plugin 檔案測試（research R1、R2）：`agy/plugins/agent-settings/plugin.json` 是有 `name`（`agent-settings`）、`version`、`description` 的 JSON；repo 內沒有 `agy/plugins/agent-settings/rules/AGENTS.md`；`claude/CLAUDE.md` 小於 24,000 bytes 且沒有 `@[label](path)` 語法
-- [ ] T005 [P] [US1] 在 `tests/unit/test_claude_md.py` 新增兩家差異的標示測試（research R2）：提問工具同時寫出「Claude：`AskUserQuestion`」與「agy：`ask_question`」；「規格驅動開發」的前言含「SDD skill 目前只在 Claude 提供」；段落與規則數的既有斷言不變
+- [X] T003 [P] [US1] 新增 `tests/unit/test_deploy_agy.py` 的安裝與更新測試（contracts/cli.md「輸出」、data-model.md「agy 部分的狀態」）：有 agy 時兩部分都部署且 `rules/AGENTS.md` 與共用偏好相同；agy 的檔案在輸出中有 `~/.gemini/config/` 前綴、摘要一行合計兩部分；修改共用偏好後更新兩部分；重複執行為 `Already up to date.` 且沒有異動；既有的 `hooks.json`、`AGENTS.md`、`config.json`、`GEMINI.md` 與其他 plugin 在安裝與更新後相同；沒有 agy 時輸出 `skipped` 行、Claude 照常、結束碼 0，之後有 agy 再執行會補上；先前部署過但現在沒有 agy 時略過且不刪檔；agy 的紀錄為 `applying` 時再執行會完成；agy 來源內有 `agent-settings/rules/AGENTS.md` 時結束碼 1 且不寫入
+- [X] T004 [P] [US1] 新增 `tests/unit/test_agy_plugin.py` 的 plugin 檔案測試（research R1、R2）：`agy/plugins/agent-settings/plugin.json` 是有 `name`（`agent-settings`）、`version`、`description` 的 JSON；repo 內沒有 `agy/plugins/agent-settings/rules/AGENTS.md`；`claude/CLAUDE.md` 小於 24,000 bytes 且沒有 `@[label](path)` 語法
+- [X] T005 [P] [US1] 在 `tests/unit/test_claude_md.py` 新增兩家差異的標示測試（research R2）：提問工具同時寫出「Claude：`AskUserQuestion`」與「agy：`ask_question`」；「規格驅動開發」的前言含「SDD skill 目前只在 Claude 提供」；段落與規則數的既有斷言不變
 
 ### Implementation for User Story 1
 
