@@ -25,9 +25,11 @@ Exit codes: 0 success, 1 failure, 2 conflicts (nothing written), 3 missing prere
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -71,6 +73,25 @@ ORCA_UNMANAGED = (
     f"{STATE_DIR}/",
     "skills/sdd-watch/state.json",
 )
+
+# What looks like a secret: a copy of the list in claude/skills/sdd-grill/scripts/sdd_grill.py (a test compares
+# them), so that this tool does not depend on the files it deploys.
+SECRET_PATTERNS = [
+    re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"),
+    re.compile(r"(?<![A-Za-z0-9])ghp_[A-Za-z0-9]{20,}"),
+    re.compile(r"(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{20,}"),
+    re.compile(r"(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}"),
+    re.compile(r"(?<![A-Za-z0-9])xox[abpr]-[A-Za-z0-9-]{10,}"),
+    re.compile(r"(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}"),
+    re.compile(r"(?<![A-Za-z0-9+.-])[0-9+.-]*[A-Za-z][A-Za-z0-9+.-]*://[^\s/:@]+:[^\s/@]+@"),
+    re.compile(r"(?i)(?<![A-Za-z])(password|secret|token|api[_-]?key)\s*[=:]\s*\S"),
+]
+KEY_BEGIN = SECRET_PATTERNS[0]
+KEY_END = re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY-----")
+HIDDEN = "<hidden: looks like a secret>"
+NO_NEWLINE = "\n\\ No newline at end of file"
+# Would change what the console shows instead of being shown. Tabs are fine.
+CONTROL = re.compile(r"[\x00-\x08\x0a-\x1f\x7f-\x9f\ufeff]")
 
 IGNORED_NAMES = {".gitkeep", "__pycache__"}  # files or folders, at any depth
 
@@ -260,10 +281,18 @@ class Layout:
     """Where one part (Claude, agy or the bot) is installed, and how its files are shown to the user."""
 
     def __init__(
-        self, target: Path, state_dir: str = STATE_DIR, prefix: str = "", name: str = "~/.claude"
+        self,
+        target: Path,
+        state_dir: str = STATE_DIR,
+        prefix: str = "",
+        name: str = "~/.claude",
+        project: str = "",
     ) -> None:
         self.target = target
         self.prefix = prefix
+        # Where the files are in this repo. Only set for the bot, which changes its own rules: there a
+        # deleted file is a conflict too, and conflicts are shown with their differences.
+        self.project = project
         self.name = name  # the target folder as shown to the user
         self.state = target / state_dir
         self.manifest = self.state / "manifest.json"
@@ -294,7 +323,7 @@ def bots_dir(claude_target: Path) -> Path:
 
 def bot_layout(folder: Path) -> Layout:
     name = f"~/.orca/bots/{folder.name}"
-    return Layout(folder, prefix=f"{name}/", name=name)
+    return Layout(folder, prefix=f"{name}/", name=name, project=f"orca/{ORCA_SOURCE}")
 
 
 def find_bots(claude_target: Path) -> list[Layout]:
@@ -368,9 +397,59 @@ def restore_backup(layout: Layout, rel: str) -> None:
         emit("restored", layout.show(rel))
 
 
-def report_conflicts(conflicts: list[tuple[str, str]]) -> int:
+def diff_lines(text: str) -> list[str]:
+    """The lines of a file without their line feeds. A missing one at the end is part of the last line."""
+    lines = text.split("\n")
+    if lines[-1]:
+        lines[-1] += NO_NEWLINE
+    else:
+        lines.pop()
+    return lines
+
+
+def bare(line: str) -> str:
+    """The text of a line, the same whether or not it ends the file and whatever its line ending is."""
+    return line.removesuffix(NO_NEWLINE).strip()
+
+
+def secret_lines(lines: list[str]) -> set[str]:
+    """The text of the lines that must not be shown; of a private key, every line from its BEGIN to its END."""
+    hidden = set()
+    in_key = False
+    for line in lines:
+        in_key = in_key or KEY_BEGIN.search(line) is not None
+        text = bare(line)
+        if text and (in_key or any(pattern.search(line) for pattern in SECRET_PATTERNS)):
+            hidden.add(text)
+        if KEY_END.search(line):
+            in_key = False
+    return hidden
+
+
+def describe_difference(wanted: bytes, current: bytes) -> list[str]:
+    """A unified diff from the project's version to the installed one, without its two header lines."""
+    try:
+        old, new = (diff_lines(data.decode("utf-8")) for data in (wanted, current))
+    except UnicodeDecodeError:
+        return ["(binary files differ)"]
+    hidden = secret_lines(old) | secret_lines(new)
+    shown = []
+    for line in list(difflib.unified_diff(old, new, lineterm=""))[2:]:
+        if line[0] != "@" and bare(line[1:]) in hidden:
+            shown.append(line[0] + HIDDEN)
+            continue
+        text = line.removesuffix(NO_NEWLINE)
+        shown.append(CONTROL.sub(lambda match: ascii(match.group())[1:-1], text))
+        if text != line:
+            shown.append(NO_NEWLINE.lstrip("\n"))
+    return shown
+
+
+def report_conflicts(conflicts: list[tuple[str, str]], differences: Collection[str] = ()) -> int:
     for rel, reason in conflicts:
         emit("conflict", f"{rel} ({reason})")
+    for line in differences:
+        print(line)
     count = len(conflicts)
     noun = "conflict" if count == 1 else "conflicts"
     print(
@@ -390,6 +469,11 @@ def report_same_name(bots: list[Layout]) -> int:
 
 FOREIGN = "not installed by this tool"
 MODIFIED = "modified since install"
+REASONS = {
+    "conflict-foreign": FOREIGN,
+    "conflict-modified": MODIFIED,
+    "conflict-deleted": "deleted since install",
+}
 
 
 # -------------------------------------------------------------- migration
@@ -503,7 +587,9 @@ def plan_install(layout: Layout, source: dict[str, bytes], manifest: Manifest) -
             raise DeployError(f"a directory is in the way of a file: {layout.show(rel)}")
         check_folders(layout, rel, source, manifest)
         if not path.exists():
-            plan[rel] = "create"
+            # While "applying", a missing file is one an interrupted run did not get to.
+            deleted = layout.project and rel in manifest.entries and manifest.status == "complete"
+            plan[rel] = "conflict-deleted" if deleted else "create"
             continue
         current = sha256_file(path)
         wanted = sha256_bytes(data)
@@ -547,10 +633,22 @@ class InstallPart:
 
     def conflicts(self) -> list[tuple[str, str]]:
         return [
-            (self.layout.show(rel), FOREIGN if action == "conflict-foreign" else MODIFIED)
+            (self.layout.show(rel), REASONS[action])
             for rel, action in sorted(self.plan.items())
             if action.startswith("conflict-")
         ]
+
+    def differences(self) -> list[str]:
+        """What the bot changed, so the maintainer can decide. Nothing for the other parts."""
+        lines: list[str] = []
+        if not self.layout.project:
+            return lines
+        for rel, action in sorted(self.plan.items()):
+            if action in ("conflict-foreign", "conflict-modified") and rel in self.source:
+                lines.append(f"--- project: {self.layout.project}/{rel}")
+                lines.append(f"+++ bot: {self.layout.show(rel)}")
+                lines += describe_difference(self.source[rel], self.layout.file(rel).read_bytes())
+        return lines
 
 
 def install(layout: Layout, source_dir: Path, replace: bool, clone: Move, record: Move) -> int:
@@ -569,7 +667,7 @@ def install(layout: Layout, source_dir: Path, replace: bool, clone: Move, record
 
     conflicts = [conflict for part in parts for conflict in part.conflicts()]
     if conflicts and not replace:
-        return report_conflicts(conflicts)
+        return report_conflicts(conflicts, [line for part in parts for line in part.differences()])
 
     commit = git_output(source_dir, "rev-parse", "HEAD")  # the source may be in the clone that moves
     migrated = migrate(layout, claude.manifest, clone, record)
@@ -647,15 +745,19 @@ def apply_install(part: InstallPart, commit: str) -> dict[str, int] | None:
                 continue
             if action == "conflict-foreign":
                 backup = layout.backup(rel)
-                if not backup.exists():  # keep the first original only
-                    backup.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(path, backup)
-                emit("backup", f"{layout.show(rel)} -> {layout.show(backup)}")
+                if backup.exists() and backup.read_bytes() != path.read_bytes():
+                    # The install record was lost. The backup stays the first original.
+                    set_aside(layout, rel, stamp)
+                else:
+                    if not backup.exists():
+                        backup.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(path, backup)
+                    emit("backup", f"{layout.show(rel)} -> {layout.show(backup)}")
             elif action == "conflict-modified":
                 set_aside(layout, rel, stamp)
             path.parent.mkdir(parents=True, exist_ok=True)
             write_atomic(path, source[rel])
-            if action == "create":
+            if action in ("create", "conflict-deleted"):
                 emit("created", layout.show(rel))
                 counts["created"] += 1
             else:
@@ -810,4 +912,6 @@ def main(argv: list[str] | None = None, source: Path | None = None, target: Path
 
 
 if __name__ == "__main__":
+    # A console that cannot show a character gets it escaped instead of an error.
+    sys.stdout.reconfigure(errors="backslashreplace")
     sys.exit(main())

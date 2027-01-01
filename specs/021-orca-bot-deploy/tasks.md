@@ -49,9 +49,9 @@
 
 **Independent Test**: 部署後改 bot 的規則再更新，結束碼 2、沒有寫入、列出差異；`--replace` 後舊內容仍在。
 
-- [ ] T013 [US2] 在 `tools/deploy.py` 加上 data-model.md「檔案的分類」：bot 部分的 `conflict-deleted`（原因 `deleted since install`，`--replace` 時重新建立；`applying` 狀態仍為 `create`；Claude 與 agy 行為不變），以及適用所有部分的備份補充（`backups/` 已有不同內容的原檔時，目前的檔案移到 `discarded/<時間>/`，research R5）
-- [ ] T014 [US2] 在 `tools/deploy.py` 依 contracts/cli.md「衝突」與 research R4 為安裝、更新時 bot 部分的衝突輸出 `difflib` 差異（依賴 T013）。`SECRET_PATTERNS` 從 `claude/skills/sdd-grill/scripts/sdd_grill.py` 複製一份；比契約多一項限縮：私鑰從 BEGIN 到 END 的每一行都隱藏，因為樣式只認得 BEGIN 行，只隱藏它會讓金鑰內容進入輸出（原則 V）
-- [ ] T015 [US2] 在 `tests/unit/test_deploy_orca.py` 加上（依賴 T013、T014）：既有規則、修改、刪除時結束碼 2 且三個部分都沒有寫入；只有其他部分衝突時 bot 也不寫入；收回專案後更新成功；安裝紀錄遺失但備份仍在時不遺失內容；差異的方向與格式；疑似機密（含私鑰區塊）被隱藏、非 UTF-8、主控台編碼不支援中文時不失敗；移除的衝突不附差異；`SECRET_PATTERNS` 與 `sdd_grill` 一致
+- [X] T013 [US2] 在 `tools/deploy.py` 加上 data-model.md「檔案的分類」：bot 部分的 `conflict-deleted`（原因 `deleted since install`，`--replace` 時重新建立；`applying` 狀態仍為 `create`；Claude 與 agy 行為不變），以及適用所有部分的備份補充（`backups/` 已有不同內容的原檔時，目前的檔案移到 `discarded/<時間>/`，research R5）
+- [X] T014 [US2] 在 `tools/deploy.py` 依 contracts/cli.md「衝突」與 research R4 為安裝、更新時 bot 部分的衝突輸出 `difflib` 差異（依賴 T013）。`SECRET_PATTERNS` 從 `claude/skills/sdd-grill/scripts/sdd_grill.py` 複製一份；比契約多一項限縮：私鑰從 BEGIN 到 END 的每一行都隱藏，因為樣式只認得 BEGIN 行，只隱藏它會讓金鑰內容進入輸出（原則 V）
+- [X] T015 [US2] 在 `tests/unit/test_deploy_orca.py` 加上（依賴 T013、T014）：既有規則、修改、刪除時結束碼 2 且三個部分都沒有寫入；只有其他部分衝突時 bot 也不寫入；收回專案後更新成功；安裝紀錄遺失但備份仍在時不遺失內容；差異的方向與格式；疑似機密（含私鑰區塊）被隱藏、非 UTF-8、主控台編碼不支援中文時不失敗；移除的衝突不附差異；`SECRET_PATTERNS` 與 `sdd_grill` 一致
 
 **Checkpoint**: US1 與 US2 的測試通過。
 

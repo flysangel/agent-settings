@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import subprocess
+import sys
 
 import pytest
 
-from conftest import DEFAULT_ORCA_SOURCE, DEFAULT_SOURCE, snapshot, write_tree
+from conftest import DEPLOY_PY, DEFAULT_ORCA_SOURCE, DEFAULT_SOURCE, snapshot, write_tree
 
 PREFIX = "~/.orca/bots/project-supervisor/"
 SKILL = "skills/sdd-watch/SKILL.md"
@@ -247,3 +250,241 @@ def test_a_source_with_files_of_the_bot_stops_everything(env, bot, rel):
     for args in ((), ("--replace",)):
         assert env.run(*args)[0] == 1
     assert snapshot(env.home, with_mtime=True) == before
+
+
+# ------------------------------------------------------- US2: changes of the bot
+
+FOREIGN = "not installed by this tool"
+MODIFIED = "modified since install"
+DELETED = "deleted since install"
+HIDDEN = "<hidden: looks like a secret>"
+SOUL_LINES = DEFAULT_ORCA_SOURCE["SOUL.md"].splitlines()
+
+
+def conflict(rel: str, reason: str) -> str:
+    return f"conflict  {PREFIX}{rel} ({reason})"
+
+
+def summary(count: int) -> str:
+    noun = "conflict" if count == 1 else "conflicts"
+    return f"{count} {noun}. Nothing was written. Re-run with --replace to overwrite (originals are backed up)."
+
+
+def stopped(env, *args: str) -> list[str]:
+    """Run, expect a conflict that wrote nothing anywhere, and return the output."""
+    before = snapshot(env.home, with_mtime=True)
+    code, out = env.run(*args)
+    assert code == 2, out
+    assert snapshot(env.home, with_mtime=True) == before
+    return out.splitlines()
+
+
+def header(rel: str) -> list[str]:
+    return [f"--- project: orca/project-supervisor/{rel}", f"+++ bot: {PREFIX}{rel}"]
+
+
+def discarded(bot) -> dict[str, bytes]:
+    """The files that were set aside, without the time in their path."""
+    folder = bot / ".agent-settings" / "discarded"
+    return {rel.split("/", 1)[1]: data for rel, data in snapshot(folder).items() if data is not None}
+
+
+def test_existing_rules_stop_every_part_and_show_the_difference(env, bot):
+    env.install_agy()
+    write_tree(bot, {"SOUL.md": "\n".join([SOUL_LINES[0], "", "bot 的規則", SOUL_LINES[3]]) + "\n"})
+
+    assert stopped(env) == [
+        conflict("SOUL.md", FOREIGN),
+        *header("SOUL.md"),
+        "@@ -1,4 +1,4 @@",
+        f" {SOUL_LINES[0]}",
+        " ",
+        f"-{SOUL_LINES[2]}",
+        "+bot 的規則",
+        f" {SOUL_LINES[3]}",
+        summary(1),
+    ]
+    assert not env.target.exists() and not env.agy_target.exists()
+
+
+def test_changed_and_deleted_files_stop_every_part(env, bot):
+    env.install_agy()
+    install(env)
+    write_tree(env.source, {"CLAUDE.md": "# v2\n"})
+    write_tree(bot, {"SOUL.md": DEFAULT_ORCA_SOURCE["SOUL.md"] + "bot 新增的規則\n"})
+    (bot / SKILL).unlink()
+
+    lines = stopped(env)
+
+    assert lines[:2] == [conflict("SOUL.md", MODIFIED), conflict(SKILL, DELETED)]
+    assert lines[2:4] == header("SOUL.md")
+    assert lines[-2:] == ["+bot 新增的規則", summary(2)]
+    assert [line for line in lines if line.startswith("---")] == header("SOUL.md")[:1]  # none for the deleted file
+
+
+def test_replace_keeps_the_changes_and_brings_deleted_files_back(env, bot):
+    install(env)
+    write_tree(bot, {"SOUL.md": "# bot 的修改\n"})
+    (bot / SKILL).unlink()
+
+    out = install(env, "--replace")
+
+    assert deployed(bot) == BOT_FILES
+    assert discarded(bot) == {"SOUL.md": "# bot 的修改\n".encode("utf-8")}
+    assert env.lines(out, "created") == [f"created   {PREFIX}{SKILL}"]
+    assert install(env).splitlines()[-1] == UP_TO_DATE
+
+
+def test_a_deleted_skill_folder_is_a_conflict_per_file(env, bot):
+    install(env)
+    shutil.rmtree(bot / "skills" / "sdd-watch")
+    skill_files = sorted(rel for rel in BOT_FILES if rel.startswith("skills/"))
+    assert stopped(env) == [*(conflict(rel, DELETED) for rel in skill_files), summary(len(skill_files))]
+
+
+def test_a_deleted_file_of_the_other_parts_still_comes_back(env, bot):
+    env.install_agy()
+    install(env)
+    (env.target / "CLAUDE.md").unlink()
+    (env.agy_target / "plugins/agent-settings/plugin.json").unlink()
+    assert install(env).splitlines()[-1] == "Installed: 2 created."
+
+
+def test_a_deleted_file_the_project_dropped_is_no_conflict(env, bot):
+    install(env)
+    (bot / SKILL).unlink()
+    (env.orca_source / SKILL).unlink()
+    install(env)
+    assert SKILL not in [entry["path"] for entry in record(bot)["entries"]]
+
+
+def test_a_changed_file_the_project_dropped_has_no_difference(env, bot):
+    install(env)
+    write_tree(bot, {SKILL: "changed\n"})
+    (env.orca_source / SKILL).unlink()
+    assert stopped(env) == [conflict(SKILL, MODIFIED), summary(1)]
+
+
+def test_a_conflict_in_another_part_leaves_the_bot_alone(env, bot):
+    write_tree(env.target, {"CLAUDE.md": "mine\n"})
+    assert stopped(env) == [f"conflict  CLAUDE.md ({FOREIGN})", summary(1)]  # and no difference
+    assert deployed(bot) == {}
+
+
+def test_a_change_taken_back_into_the_project_is_kept(env, bot):
+    install(env)
+    changed = {"SOUL.md": DEFAULT_ORCA_SOURCE["SOUL.md"] + "bot 新增的規則\n"}
+    write_tree(bot, changed)
+    stopped(env)
+    write_tree(env.orca_source, changed)
+
+    install(env)
+
+    assert (bot / "SOUL.md").read_bytes() == changed["SOUL.md"].encode("utf-8")
+    assert discarded(bot) == {}
+    assert install(env).splitlines()[-1] == UP_TO_DATE
+    write_tree(env.orca_source, {"SOUL.md": "# 下一版\n"})  # the record has the new content
+    install(env)
+
+
+def test_a_lost_install_record_loses_no_content(env, bot):
+    write_tree(bot, {"SOUL.md": "original\n"})
+    install(env, "--replace")
+    write_tree(bot, {"SOUL.md": "changed later\n"})
+    (bot / ".agent-settings" / "manifest.json").unlink()
+
+    out = install(env, "--replace")
+
+    backup = bot / ".agent-settings" / "backups" / "SOUL.md"
+    assert backup.read_bytes() == b"original\n"
+    assert discarded(bot) == {"SOUL.md": b"changed later\n"}
+    assert env.lines(out, "backup") == []
+    install(env, "remove")
+    assert (bot / "SOUL.md").read_bytes() == b"original\n"
+
+
+def test_a_lost_install_record_loses_no_content_of_claude(env):
+    write_tree(env.target, {"CLAUDE.md": "original\n"})
+    install(env, "--replace")
+    write_tree(env.target, {"CLAUDE.md": "changed later\n"})
+    (env.state / "manifest.json").unlink()
+    install(env, "--replace")
+    assert (env.state / "backups" / "CLAUDE.md").read_bytes() == b"original\n"
+    assert discarded(env.target) == {"CLAUDE.md": b"changed later\n"}
+
+
+def test_a_conflict_while_removing_has_no_difference(env, bot):
+    install(env)
+    write_tree(bot, {"SOUL.md": "changed\n"})
+    assert stopped(env, "remove") == [conflict("SOUL.md", MODIFIED), summary(1)]
+
+
+# ------------------------------------------------------- US2: what the difference shows
+
+# None of these is a real credential.
+TOKEN = "ghp_" + "FakeFake12" * 3
+KEY = ["-----BEGIN FAKE PRIVATE KEY-----", "Proc-Type: 4", "", "RkFLRUZBS0U=", "-----END FAKE PRIVATE KEY-----"]
+
+
+def test_lines_that_look_like_a_secret_are_hidden_on_both_sides(env, bot):
+    write_tree(env.orca_source, {"SOUL.md": "a\npassword = old-FAKE\nb\n"})
+    write_tree(bot, {"SOUL.md": f"a\nuse {TOKEN}\nb\n"})
+    lines = stopped(env)
+    assert lines[3:-1] == ["@@ -1,3 +1,3 @@", " a", f"-{HIDDEN}", f"+{HIDDEN}", " b"]
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+@pytest.mark.parametrize("closed", [True, False], ids=["closed", "unclosed"])
+def test_every_line_of_a_private_key_is_hidden(env, bot, newline, closed):
+    key = KEY if closed else KEY[:-1]
+    after = ["visible"] if closed else []
+    write_tree(bot, {"SOUL.md": newline.join(["before", *key, *after])})
+    out = "\n".join(stopped(env))
+    assert not any(line in out for line in KEY if line)
+    assert out.count(HIDDEN) == len([line for line in key if line])
+    assert "+before" in out and ("+visible" in out) == closed
+
+
+def test_the_rest_of_a_key_is_hidden_when_only_its_first_line_was_removed(env, bot):
+    write_tree(env.orca_source, {"SOUL.md": "\n".join(KEY) + "\n"})
+    write_tree(bot, {"SOUL.md": "\n".join(KEY[1:4])})
+    out = "\n".join(stopped(env))
+    assert not any(line in out for line in KEY if line)
+
+
+def test_a_file_that_is_not_utf_8_has_no_content_shown(env, bot):
+    write_tree(bot, {"SOUL.md": b"\xff\xfea\x00"})
+    assert stopped(env) == [conflict("SOUL.md", FOREIGN), *header("SOUL.md"), "(binary files differ)", summary(1)]
+
+
+def test_invisible_differences_are_shown(env, bot):
+    write_tree(env.orca_source, {"SOUL.md": "one\ntwo\n"})
+    write_tree(bot, {"SOUL.md": "\ufeffone\r\n\x1b[2Jtwo"})
+    assert stopped(env)[3:-1] == [
+        "@@ -1,2 +1,2 @@", "-one", "-two", "+\\ufeffone\\r", "+\\x1b[2Jtwo", "\\ No newline at end of file",
+    ]
+
+
+def test_lines_that_look_like_diff_headers_are_kept(env, bot):
+    write_tree(env.orca_source, {"SOUL.md": "-- a\n"})
+    write_tree(bot, {"SOUL.md": "++ b\n"})
+    assert stopped(env)[3:-1] == ["@@ -1 +1 @@", "--- a", "+++ b"]
+
+
+@pytest.mark.parametrize("encoding", ["ascii", "cp1252"])
+def test_a_console_without_chinese_does_not_fail(env, bot, encoding):
+    write_tree(bot, {"SOUL.md": "# 規則\n"})
+    before = snapshot(env.home)
+    # The real script with the content of this repo; HOME and USERPROFILE are the temporary home.
+    environment = {**os.environ, "PYTHONIOENCODING": encoding, "PYTHONUTF8": "0"}
+    done = subprocess.run([sys.executable, str(DEPLOY_PY)], env=environment, capture_output=True, timeout=60)
+    assert done.returncode == 2, done.stderr
+    assert b"+# \\u898f\\u5247" in done.stdout
+    assert snapshot(env.home) == before
+
+
+def test_the_secret_patterns_are_those_of_sdd_grill(deploy, sdd_grill):
+    def plain(patterns):
+        return [(pattern.pattern, pattern.flags) for pattern in patterns]
+
+    assert plain(deploy.SECRET_PATTERNS) == plain(sdd_grill.SECRET_PATTERNS)
