@@ -373,8 +373,11 @@ class Supervised(Watch):
         lines = "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in self.events)
         self.path.write_bytes(lines.encode("utf-8"))
 
-    def dispatch(self, step_id: int = 2) -> None:
-        self.event("dispatch", spec=SPEC, phase="tasks", step=step_id, agent="claude", model=None,
+    def dispatch(self, step_id: int = 2, started_at: str | None = None) -> None:
+        """For the step the status shows now, unless told otherwise."""
+        opened = (self.status.get("open_step") if isinstance(self.status, dict) else None) or {}
+        self.event("dispatch", spec=SPEC, phase="tasks", step=step_id,
+                   started_at=started_at or opened.get("started_at") or ago(0), agent="claude", model=None,
                    session=SESSION, reason=None)
 
     def deliver(self) -> None:
@@ -400,8 +403,8 @@ def supervised(tmp_path, monkeypatch, capsys):
 
 @pytest.mark.parametrize("state", ["done", "blocked", "waiting", None], ids=["done", "blocked", "waiting", "gone"])
 def test_a_worker_that_ended_or_waits_for_input_wakes_once(supervised, state):
-    supervised.dispatch()
     supervised.status = step(ago(0))
+    supervised.dispatch()
     supervised.agent(state)
     assert [supervised.check() for _ in range(3)] == [WAKE, QUIET, QUIET]
     supervised.age_last_wake(100)
@@ -410,8 +413,8 @@ def test_a_worker_that_ended_or_waits_for_input_wakes_once(supervised, state):
 
 
 def test_a_working_worker_does_not_wake_and_its_next_end_wakes_again(supervised):
-    supervised.dispatch()
     supervised.status = step(ago(0))
+    supervised.dispatch()
     assert [supervised.check(), supervised.check()] == [QUIET, QUIET]
     supervised.agent("waiting")
     assert [supervised.check(), supervised.check()] == [WAKE, QUIET]
@@ -425,6 +428,7 @@ def test_a_working_worker_does_not_wake_and_its_next_end_wakes_again(supervised)
     "missing", 1, "not json", '{"ok": false}', subprocess.TimeoutExpired("orca", 45), "no-dispatch", "old-dispatch",
 ], ids=["missing", "exit", "garbage", "not-ok", "timeout", "no-dispatch", "dispatch-of-an-earlier-step"])
 def test_an_unknown_worker_wakes_only_without_progress(supervised, problem):
+    supervised.status = step(ago(0))
     if problem == "old-dispatch":
         supervised.dispatch(step_id=1)
     elif problem != "no-dispatch":
@@ -433,7 +437,6 @@ def test_an_unknown_worker_wakes_only_without_progress(supervised, problem):
         supervised.agent(None)
     else:
         supervised.orca_problem = problem
-    supervised.status = step(ago(0))
     assert [supervised.at(0), supervised.at(0), supervised.at(29)] == [QUIET, QUIET, QUIET]
     assert [supervised.at(31), supervised.at(32)] == [WAKE, QUIET]
     supervised.age_last_wake(100)
@@ -460,9 +463,9 @@ def more_tasks(supervised):
 
 @pytest.mark.parametrize("progress", [new_commit, new_file, longer_file, more_tasks])
 def test_a_long_step_with_progress_does_not_wake_until_the_progress_ends(supervised, progress):
-    supervised.dispatch()
-    (supervised.clone / "程式.py").write_bytes(b"one\n")
     supervised.status = {**step(ago(0)), "dirty": ["程式.py"]}
+    (supervised.clone / "程式.py").write_bytes(b"one\n")
+    supervised.dispatch()
     assert supervised.at(0) == QUIET
     progress(supervised)
     assert [supervised.at(10), supervised.at(35)] == [QUIET, QUIET]  # older than 30 minutes, changed 25 ago
@@ -584,8 +587,8 @@ def test_a_red_line_is_not_repeated_however_long_it_waits(supervised, kind):
 
 def test_an_open_step_whose_executor_ended_wakes_despite_a_red_line(supervised):
     ask(supervised, "spec-change")
-    supervised.dispatch()
     supervised.status = step(ago(0))
+    supervised.dispatch()
     supervised.agent("done")
     assert [supervised.check(), supervised.check()] == [WAKE, QUIET]
 
@@ -797,9 +800,10 @@ def test_the_end_of_a_wait_wakes_once_and_again_after_six_hours(supervised):
 
 
 def test_a_wait_that_was_followed_by_work_is_over(supervised):
-    supervised.event("wait", until=ago(5), reason="quota")
-    supervised.event("dispatch", spec=SPEC, phase="tasks", step=2, agent="claude", model="m", session=SESSION, reason="r")
     supervised.status = step(ago(0))
+    supervised.event("wait", until=ago(5), reason="quota")
+    supervised.event("dispatch", spec=SPEC, phase="tasks", step=2, started_at=supervised.status["open_step"]["started_at"],
+                     agent="claude", model="m", session=SESSION, reason="r")
     assert [supervised.check(), supervised.check()] == [QUIET, QUIET]
 
 
@@ -850,3 +854,15 @@ def test_the_rules_and_the_skill_cover_the_reports():
                   "orca automations remove"):
         assert words in text, words
     assert re.search(r"[Kk]eep the clone", text)
+
+
+def test_the_executor_of_a_step_with_the_same_number_does_not_wake(supervised):
+    """The clone was made again: its steps are counted from 1 once more."""
+    supervised.status = step(ago(5))
+    supervised.dispatch()
+    supervised.agent(None)
+    assert [supervised.check(), supervised.check()] == [WAKE, QUIET]
+    supervised.status = step(ago(0))
+    assert [supervised.check(), supervised.check()] == [QUIET, QUIET]
+    supervised.dispatch()
+    assert [supervised.check(), supervised.check()] == [WAKE, QUIET]  # the new one ended too

@@ -145,7 +145,7 @@ def progress_mark(clone: Path, step: dict, dirty: list[str]) -> str:
 def look_at_step(clone: Path, events: list[dict], step: dict, dirty: list[str]) -> Look:
     state, worker = supervise.worker_state(events, step, clone)
     if state == "ended":
-        return Look(f"{ENDED}{step.get('spec')}:{step.get('id')}:{worker['state'] or 'gone'}")
+        return Look(f"{ENDED}{step.get('spec')}:{step.get('id')}:{step.get('started_at')}:{worker['state'] or 'gone'}")
     return Look(step=step, mark=progress_mark(clone, step, dirty), running=state == "running")
 
 

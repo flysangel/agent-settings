@@ -448,13 +448,14 @@ def test_dispatch_and_status_of_an_open_step_leftovers_dirty_and_testing(bot):
     assert record_bytes(bot) == before
 
     step = bot.start("001-alpha")
-    read_status(bot, "worker-unknown")  # nobody is recorded for the step
+    status = read_status(bot, "worker-unknown")  # nobody is recorded for the step
     bot.refused("not-ready", "dispatch", "--step", str(step + 1), "--session", "s1")
     assert record_bytes(bot) == before
 
     event = bot.ok("dispatch", "--step", str(step), "--session", "s1")["event"]
     assert fields_of(event) == {"type": "dispatch", "spec": "001-alpha", "phase": "implement", "step": step,
-                                "agent": "claude", "model": "sonnet", "session": "s1", "reason": "Work."}
+                                "agent": "claude", "model": "sonnet", "session": "s1", "reason": "Work.",
+                                "started_at": status["sdd_drive"]["open_step"]["started_at"]}
     assert bot.events("dispatch") == [event]
     written = record_bytes(bot)
     assert bot.ok("dispatch", "--step", str(step), "--session", "s1")["event"] == event
@@ -1252,3 +1253,25 @@ def test_a_spec_the_maintainer_merged_counts_as_merged(bot):
     status = read_status(bot, "final-report")
     assert status["specs"][0]["merged"] is True and not bot.events("merge")
     assert "`001-alpha`：已合併" in bot.ok("report", "--final")["text"]
+
+
+def test_a_step_of_a_new_clone_has_no_executor_of_the_old_one(bot, monkeypatch):
+    """sdd-drive counts from 1 again in a new clone, so the number alone does not tell which step it is."""
+    bot.ok("handover")
+    step = bot.start("001-alpha")
+    bot.ok("dispatch", "--step", str(step), "--session", "old")
+    bot.agents = {}
+    read_status(bot, "worker-ended")
+    bot.workspace.rename(bot.tmp / "away")
+    bot.ok("handover")
+    later = bot.drive_module.now_ts() + 60
+    monkeypatch.setattr(bot.drive_module, "now_ts", lambda: later)
+    assert bot.start("001-alpha") == step
+    read_status(bot, "worker-unknown")
+
+    bot.agents = {"old": "working"}
+    read_status(bot, "worker-unknown")
+    event = bot.ok("dispatch", "--step", str(step), "--session", "old")["event"]  # the same words, another step
+    first, second = bot.events("dispatch")
+    assert second == event and first["started_at"] != second["started_at"]
+    read_status(bot, "worker-running")

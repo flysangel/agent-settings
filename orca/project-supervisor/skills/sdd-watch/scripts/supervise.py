@@ -209,7 +209,7 @@ def check_text(text: str, folders: list[Path]) -> None:
 
 EVENT_FIELDS = {
     "handover": ("source", "workspace", "commit", "specs"),
-    "dispatch": ("spec", "phase", "step", "agent", "model", "session", "reason"),
+    "dispatch": ("spec", "phase", "step", "started_at", "agent", "model", "session", "reason"),
     "delivery": ("branch", "spec", "pr", "head", "files"),
     "question": ("kind", "spec", "background", "options", "recommended", "scope"),
     "answer": ("question", "text"),
@@ -820,7 +820,9 @@ def session_id(text: str) -> str:
 def worker_state(events: list[dict], step: dict, folder: Path) -> tuple[str, dict | None]:
     """(running, ended or unknown; the session and its state) of the executor of an open step."""
     mine = [e for e in of_type(events, "dispatch")
-            if (e["step"], e["spec"], e["phase"]) == (step.get("id"), step.get("spec"), step.get("phase"))]
+            # A new clone counts its steps from 1 again, so the number alone does not tell which step it is.
+            if (e["step"], e["started_at"], e["spec"], e["phase"])
+            == tuple(step.get(key) for key in ("id", "started_at", "spec", "phase"))]
     if not mine:
         return "unknown", None
     session, states = mine[-1]["session"], agent_states(folder)
@@ -841,9 +843,9 @@ def command_dispatch(work: Work, options) -> dict:
         raise Failure("not-ready", "this is not the open step of sdd-drive")
     session = session_id(options.session)
     work.check(session)
-    return {"event": work.add_once("dispatch", ("step", "spec", "phase"), spec=step["spec"], phase=step["phase"],
-                                   step=step["id"], agent=step["agent"], model=step["model"], session=session,
-                                   reason=step["reason"])}
+    return {"event": work.add_once("dispatch", ("step", "started_at", "spec", "phase"), spec=step["spec"],
+                                   phase=step["phase"], step=step["id"], started_at=step["started_at"],
+                                   agent=step["agent"], model=step["model"], session=session, reason=step["reason"])}
 
 
 # ------------------------------------------------------------------ the documents of a handover
