@@ -6,13 +6,14 @@
 |---|---|---|
 | `claude/` | Claude Code 的全域 `CLAUDE.md`，加上以 [Spec Kit](https://github.com/github/spec-kit) 進行規格驅動開發（SDD）的 skill（Claude 與 agy 共用） | `~/.claude`；skill 另裝到 agy 的 plugin |
 | `agy/` | agy（Antigravity）的 plugin `agent-settings`：與 Claude 相同的個人偏好與 SDD skill，以及攔截 worker 的 push | `~/.gemini/config/plugins/agent-settings`（有安裝 agy 時） |
-| `orca/` | Orca bot 的設定，尚無內容 | 不安裝 |
+| `orca/` | Orca bot「Project Supervisor」的規則（`SOUL.md`）與 `sdd-watch` skill | `~/.orca/bots/<資料夾>/`（Orca 有該 bot 時） |
 
 > **目前狀態**：部署工具（spec 001）已合併進 `main`，Linux 與 Windows 的 CI 都通過，下方的指令已可使用。
 > `claude/` 目前有全域 `CLAUDE.md`（spec 002）、`sdd-init` skill（spec 003）、`sdd-update` skill（spec 004）、`sdd-grill` skill（spec 005）、
 > `sdd-rebuild` skill（spec 007，spec 012 起改以舊專案的 constitution 與 spec 重建）與 `sdd-drive` skill（spec 008）；
 > `CLAUDE.md` 引用的 5 個 SDD skill 都已提供。
 > agy 已有相同的個人偏好與 push 攔截（spec 017），5 個 SDD skill 也能在 agy 使用（spec 020）。
+> Orca bot 的規則與 skill 也由同一行指令部署（spec 021）。
 
 ## 安裝與更新
 
@@ -38,6 +39,11 @@ irm https://raw.githubusercontent.com/flysangel/agent-settings/main/tools/setup.
 agy 自己的全域檔案（`hooks.json`、`AGENTS.md`、`config.json`、`GEMINI.md`）不會被修改。
 兩邊的個人偏好都只來自 `claude/CLAUDE.md`，SDD skill 都只來自 `claude/skills/`；不要直接修改安裝後的檔案。
 
+同一行指令也依 `bot.json` 的名稱尋找 Orca 的 bot「Project Supervisor」，把 `orca/project-supervisor/` 部署到它的資料夾。
+沒有 Orca 或沒有這個 bot 時輸出一行 `skipped`，結束碼仍是 0；在 Orca 建立 bot 後再執行一次即可。
+這個工具不會建立 bot，也不會更動 bot 的記憶與 Orca 自己的檔案。bot 已有不是本工具部署的規則時，依下方的衝突處理。
+細節見 [orca/README.md](orca/README.md)。
+
 ## 從舊名稱 claude-settings 更新
 
 這個專案原本叫 `claude-settings`。用舊名稱安裝過的電腦，執行一次上方的安裝指令即可，
@@ -60,7 +66,11 @@ agy 自己的全域檔案（`hooks.json`、`AGENTS.md`、`config.json`、`GEMINI
 
 `~/.claude` 內有不是這個工具安裝的同名檔案，或這個工具安裝的檔案被你手動改過時，
 指令會列出所有衝突並停止，**不寫入任何檔案**。
-agy 的部分也一樣：兩部分會先一起檢查，任一部分有衝突，兩部分都不寫入。
+agy 與 bot 的部分也一樣：三部分會先一起檢查，任一部分有衝突，三部分都不寫入。
+
+bot 會修改自己的規則，所以部署後被刪除的檔案也算衝突。指令會列出內容差異（`-` 是專案、`+` 是 bot；
+疑似機密的行會隱藏）。要保留 bot 的修改，先把它收回 `orca/project-supervisor/` 再更新；要放棄則用 `--replace`。
+同名的 bot 超過一個時以結束碼 2 停止，不寫入任何檔案；加上 `--replace` 也一樣。請只保留一個同名的 bot 再執行。
 
 確定要取代時加上 `--replace`，原檔會先備份：
 
@@ -82,6 +92,8 @@ Windows PowerShell：
 | 你對已安裝檔案的手動修改 | `~/.claude/.agent-settings/discarded/<時間>/` | 保留，不還原 |
 | agy 部分：不是這個工具安裝的原檔 | `~/.gemini/config/.agent-settings/backups/` | 還原到原位 |
 | agy 部分：你對已安裝檔案的手動修改 | `~/.gemini/config/.agent-settings/discarded/<時間>/` | 保留，不還原 |
+| bot 部分：不是這個工具安裝的原檔 | `~/.orca/bots/<資料夾>/.agent-settings/backups/` | 還原到原位 |
+| bot 部分：bot 或你對已安裝檔案的修改 | `~/.orca/bots/<資料夾>/.agent-settings/discarded/<時間>/` | 保留，不還原 |
 
 ## 移除
 
@@ -97,8 +109,8 @@ Windows PowerShell：
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/flysangel/agent-settings/main/tools/setup.ps1))) remove
 ```
 
-Claude 與 agy 兩部分一起移除；agy 已經解除安裝時也一樣。
-只刪除這個工具安裝的檔案，並還原備份的原檔；`~/.claude` 與 `~/.gemini/config` 的其他內容不受影響。
+Claude、agy 與 bot 三部分一起移除；agy 已經解除安裝時也一樣。bot 部分依安裝紀錄移除，bot 改名後也能移除；記憶保留。
+只刪除這個工具安裝的檔案，並還原備份的原檔；`~/.claude`、`~/.gemini/config` 與 bot 資料夾的其他內容不受影響。
 `~/.agent-settings` 這份 clone 不會被刪除，需要時請自行刪除。
 
 ## agy worker 的 push 攔截
@@ -213,7 +225,7 @@ implement 時，標 `[P]` 的任務由多個 subagent 同時執行，最多 5 �
 |---|---|
 | 0 | 成功 |
 | 1 | 執行失敗，例如無法取得 repo 或沒有寫入權限 |
-| 2 | 有衝突或手動修改，或新舊名稱並存，沒有寫入任何檔案 |
+| 2 | 有衝突或手動修改，或新舊名稱並存，或有多個同名的 bot，沒有寫入任何檔案 |
 | 3 | 缺少必要指令 |
 
 ## 開發

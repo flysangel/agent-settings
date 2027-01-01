@@ -1,4 +1,5 @@
 # Install or update agent-settings into ~/.claude and, when agy is on PATH, into ~/.gemini/config.
+# When Orca has a bot named "Project Supervisor", its rules and skills are installed too.
 #
 #   irm https://raw.githubusercontent.com/flysangel/agent-settings/main/tools/setup.ps1 | iex
 #   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/flysangel/agent-settings/main/tools/setup.ps1))) --replace
