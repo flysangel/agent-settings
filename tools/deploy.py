@@ -544,28 +544,64 @@ def apply_install(part: InstallPart, commit: str) -> dict[str, int] | None:
 # ----------------------------------------------------------------- remove
 
 
+@dataclass
+class RemovePart:
+    """One installed part that will be removed, planned but not yet touched."""
+
+    layout: Layout
+    manifest: Manifest
+    plan: dict[str, str]
+
+    @classmethod
+    def prepare(cls, layout: Layout, manifest: Manifest) -> "RemovePart":
+        plan: dict[str, str] = {}
+        for rel, entry in manifest.entries.items():
+            path = layout.file(rel)
+            if not path.is_file():
+                plan[rel] = "gone"
+            elif manifest.owns(rel, sha256_file(path)):
+                plan[rel] = "delete"
+            elif already_restored(layout, entry, rel):
+                plan[rel] = "gone"
+            else:
+                plan[rel] = "conflict-modified"
+        return cls(layout, manifest, plan)
+
+    def conflicts(self) -> list[tuple[str, str]]:
+        return [
+            (self.layout.show(rel), MODIFIED)
+            for rel, action in sorted(self.plan.items())
+            if action.startswith("conflict-")
+        ]
+
+
 def remove(layout: Layout, replace: bool) -> int:
-    manifest = Manifest.load(layout.manifest)
-    if not manifest.exists:
+    # Only the install records decide what is removed: agy itself may already be uninstalled.
+    parts = []
+    for candidate in (layout, agy_layout(layout.target)):
+        manifest = Manifest.load(candidate.manifest)
+        if manifest.exists:
+            parts.append(RemovePart.prepare(candidate, manifest))
+    if not parts:
         print("Nothing to remove.")
         return EXIT_OK
 
-    plan: dict[str, str] = {}
-    for rel, entry in manifest.entries.items():
-        path = layout.file(rel)
-        if not path.is_file():
-            plan[rel] = "gone"
-        elif manifest.owns(rel, sha256_file(path)):
-            plan[rel] = "delete"
-        elif already_restored(layout, entry, rel):
-            plan[rel] = "gone"
-        else:
-            plan[rel] = "conflict-modified"
-
-    conflicts = [(rel, MODIFIED) for rel, action in sorted(plan.items()) if action.startswith("conflict-")]
+    conflicts = [conflict for part in parts for conflict in part.conflicts()]
     if conflicts and not replace:
         return report_conflicts(conflicts)
 
+    results = [(part.layout, *apply_remove(part)) for part in parts]
+    removed = sum(count for _, count, _ in results)
+    print(f"Removed {removed} {'file' if removed == 1 else 'files'}.")
+    for part_layout, _, kept_discarded in results:
+        if kept_discarded:
+            print(f"Modified files were kept in {part_layout.show(part_layout.discarded)}.")
+    return EXIT_OK
+
+
+def apply_remove(part: RemovePart) -> tuple[int, bool]:
+    """Remove one part. Returns the number of files and whether modified files were kept."""
+    layout, manifest, plan = part.layout, part.manifest, part.plan
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     removed = 0
     for rel in sorted(plan):
@@ -575,7 +611,7 @@ def remove(layout: Layout, replace: bool) -> int:
         elif action == "delete":
             layout.file(rel).unlink()
         if action != "gone":
-            emit("deleted", rel)
+            emit("deleted", layout.show(rel))
             removed += 1
         restore_backup(layout, rel)
 
@@ -590,11 +626,7 @@ def remove(layout: Layout, replace: bool) -> int:
         layout.state.rmdir()
     if "." in manifest.created_dirs and layout.target.is_dir() and not any(layout.target.iterdir()):
         layout.target.rmdir()
-
-    print(f"Removed {removed} {'file' if removed == 1 else 'files'}.")
-    if kept_discarded:
-        print(f"Modified files were kept in {layout.rel(layout.discarded)}.")
-    return EXIT_OK
+    return removed, kept_discarded
 
 
 # ------------------------------------------------------------------- main
