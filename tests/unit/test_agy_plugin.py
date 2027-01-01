@@ -9,6 +9,7 @@ import json
 import os
 import re
 import subprocess
+import time
 
 import pytest
 
@@ -110,6 +111,12 @@ def test_hooks_json_matches_the_contract():
         "git \\\n  push",
         'bash -c "git push"',
         'bash -c "git -C \\"my path\\" push"',
+        'git -C "C:\\my path\\" push origin "main"',
+        'git -c "x.y=\\"a b\\"" push',
+        'git -C "$(dirname "$PWD/a b")" push',
+        "git -C $(dirname $(echo $PWD/x)) push",
+        'bash -c "git -c \\"x.y=\\\\\\"a b\\\\\\"\\" push"',
+        'git -C "$(git push)" status',
         'powershell -Command "git push"',
         "git send-pack origin main",
         "git subtree push --prefix=docs origin docs",
@@ -131,6 +138,8 @@ def test_a_worker_cannot_push(command):
         'git commit -m "push later"',
         "git -c push.default=current status",
         "git log origin/main..HEAD",
+        'git -c "x.y=\\"a b\\"" status',
+        'git -C "$(dirname "$PWD/a b")" stash push',
         "legit push",
         "./publish.sh",
     ],
@@ -192,7 +201,18 @@ def test_the_reason_explains_what_to_do_without_repeating_the_command():
     assert "example.invalid" not in reason
 
 
-def test_a_long_command_is_checked_quickly():
+@pytest.mark.parametrize(
+    "text",
+    [
+        'git -C "-C ' * 5000 + "git -c \\" * 5000,
+        'git -C "\\"' * 5000,
+        'git -C "$(' * 5000 + ')"' * 5000,
+    ],
+    ids=["options", "escaped-quotes", "nested-substitutions"],
+)
+def test_a_long_command_is_checked_quickly(text):
     # A hook that runs out of time does not block anything.
-    text = 'git -C "-C ' * 5000 + "git -c \\" * 5000 + "git push"
-    assert run_guard(payload(text), WORKER)["decision"] == "deny"
+    started = time.monotonic()
+    assert run_guard(payload(text + "; git push"), WORKER)["decision"] == "deny"
+    assert run_guard(payload(text + "; git status"), WORKER) == {}
+    assert time.monotonic() - started < guard_handler()["timeout"]

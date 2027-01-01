@@ -170,4 +170,4 @@ T009–T014 各改一個檔案，T008 完成後同時執行
 
 ## Phase 10: Convergence
 
-- [ ] T028 修正 `agy/plugins/agent-settings/hooks/block_push.py` 對 git 全域選項值的辨識（`VALUE`）：雙引號內有跳脫的引號，或 `$(...)` 內有巢狀的引號或 `$(...)`，且值含空白時，後面的 push 沒有被攔截。已以 `AGENT_SETTINGS_WORKER=1` 執行真實的 hook 指令重現（回覆 `{}`，同一指令在測試用的遠端 push 成功）：`git -c "x.y=\"a b\"" push`、`git -C "$(dirname "$PWD/a b")" push`、`git -C $(dirname $(echo $PWD/x)) push`；改為攔截這些寫法，維持不回溯（很長的輸入仍要很快判斷完）、契約「判斷 push」每一列與既有測試的結果不變（含 `bash -c "git -C \"my path\" push"` 與以 `\` 結尾的 Windows 路徑），並在 `tests/unit/test_agy_plugin.py` 的 `test_a_worker_cannot_push` 新增上述三種寫法 per FR-004 (partial)
+- [X] T028 修正 `agy/plugins/agent-settings/hooks/block_push.py` 對 git 全域選項值的辨識（`VALUE`）：雙引號內有跳脫的引號，或 `$(...)` 內有巢狀的引號或 `$(...)`，且值含空白時，後面的 push 沒有被攔截。已以 `AGENT_SETTINGS_WORKER=1` 執行真實的 hook 指令重現（回覆 `{}`，同一指令在測試用的遠端 push 成功）：`git -c "x.y=\"a b\"" push`、`git -C "$(dirname "$PWD/a b")" push`、`git -C $(dirname $(echo $PWD/x)) push`；改為攔截這些寫法，維持不回溯（很長的輸入仍要很快判斷完）、契約「判斷 push」每一列與既有測試的結果不變（含 `bash -c "git -C \"my path\" push"` 與以 `\` 結尾的 Windows 路徑），並在 `tests/unit/test_agy_plugin.py` 的 `test_a_worker_cannot_push` 新增上述三種寫法 per FR-004 (partial)

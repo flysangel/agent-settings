@@ -19,6 +19,7 @@ import json
 import os
 import re
 import sys
+from collections.abc import Iterator
 
 # Descriptions of the call, not part of what is executed.
 DESCRIPTIONS = {"toolSummary", "toolAction"}
@@ -57,29 +58,94 @@ VALUE = rf"""(?>(?:
 )+)"""
 
 
-def options(with_value: str) -> str:
-    """Zero or more options; the ones in with_value take the next argument as their value."""
-    return rf"""(?>(?:
+def compiled(pattern: str) -> re.Pattern[str]:
+    return re.compile(pattern, re.IGNORECASE | re.VERBOSE)
+
+
+def option(with_value: str) -> re.Pattern[str]:
+    """One option; the ones in with_value take the next argument as their value."""
+    return compiled(
+        rf"""
         {SEP}
-        (?:
+        (?>
             (?:{with_value}) (?: ={VALUE}? | {GAP}{VALUE} )
             | -[\w-]++ (?: ={VALUE}? )?
         )
-    )*)"""
+        """
+    )
 
 
-GIT_OPTIONS = options("-C|-c|--git-dir|--work-tree|--namespace|--super-prefix|--config-env|--attr-source")
-SUBTREE_OPTIONS = options("-P|--prefix|-m|--message|-b|--branch|--annotate|--onto")
+GIT = compiled(r"(?<![\w.-]) git (?:\.(?:exe|cmd))?")
+GIT_OPTION = option("-C|-c|--git-dir|--work-tree|--namespace|--super-prefix|--config-env|--attr-source")
+GIT_PUSH = compiled(rf"{SEP} (?: push | send-pack ) {END}")
+SUBTREE = compiled(rf"{SEP} subtree")
+SUBTREE_OPTION = option("-P|--prefix|-m|--message|-b|--branch|--annotate|--onto")
+SUBTREE_PUSH = compiled(rf"{SEP} push {END}")
 
-PUSH = re.compile(
-    rf"""
-    (?<![\w.-]) git (?:\.(?:exe|cmd))?
-    {GIT_OPTIONS} {SEP}
-    (?: push | send-pack | subtree {SUBTREE_OPTIONS} {SEP} push )
-    {END}
-    """,
-    re.IGNORECASE | re.VERBOSE,
-)
+
+def skip_options(pattern: re.Pattern[str], text: str, position: int, seen: set[int]) -> int | None:
+    """The end of the options at position, or None when an earlier call already went through here.
+
+    What follows a position does not depend on how it was reached. Without seen, every "git" in a long text would
+    go through all the options after it again.
+    """
+    while position not in seen:
+        seen.add(position)
+        match = pattern.match(text, position)
+        if match is None:
+            return position
+        position = match.end()
+    return None
+
+
+def reading_has_push(text: str) -> bool:
+    """git, its options, then push, send-pack or subtree push."""
+    seen: set[int] = set()
+    seen_subtree: set[int] = set()
+    for git in GIT.finditer(text):
+        end = skip_options(GIT_OPTION, text, git.end(), seen)
+        if end is None:
+            continue
+        if GIT_PUSH.match(text, end):
+            return True
+        if subtree := SUBTREE.match(text, end):
+            end = skip_options(SUBTREE_OPTION, text, subtree.end(), seen_subtree)
+            if end is not None and SUBTREE_PUSH.match(text, end):
+                return True
+    return False
+
+
+# These patterns cannot follow nesting, so the text is also checked in simplified readings. Each reading is checked before it
+# is simplified further, so a push inside the removed part is still seen. The limits keep the time short.
+INNERMOST_PARENTHESES = re.compile(r"\$?\([^()]*+\)")
+ESCAPED = re.compile(r"""\\(["\\])""")
+MAX_PARENTHESES = 10
+MAX_ESCAPES = 3
+
+
+def readings(text: str) -> Iterator[str]:
+    """The text itself, then without its $(...), innermost first. "$" stands for the removed part."""
+    yield text
+    for _ in range(MAX_PARENTHESES):
+        text, count = INNERMOST_PARENTHESES.subn("$", text)
+        if not count:
+            return
+        yield text
+
+
+def text_has_push(text: str) -> bool:
+    """Shells disagree on \\" inside double quotes: it ends a Windows path, or it is a quote in the value. Check both,
+    then do the same for the text a nested shell would get (bash -c "...")."""
+    for _ in range(MAX_ESCAPES):
+        if any(reading_has_push(reading) for reading in readings(text)):
+            return True
+        without_escapes, count = ESCAPED.subn("$", text)
+        if not count:
+            return False
+        if any(reading_has_push(reading) for reading in readings(without_escapes)):
+            return True
+        text = ESCAPED.sub(r"\1", text)
+    return False
 
 
 def has_push(args: dict) -> bool:
@@ -88,7 +154,7 @@ def has_push(args: dict) -> bool:
     while pending:
         value = pending.pop()
         if isinstance(value, str):
-            if PUSH.search(value):
+            if text_has_push(value):
                 return True
         elif isinstance(value, dict):
             pending.extend(item for key, item in value.items() if key not in DESCRIPTIONS)
