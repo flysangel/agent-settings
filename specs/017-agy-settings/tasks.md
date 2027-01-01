@@ -65,7 +65,7 @@ US2 只新增 plugin 內的檔案與其測試，部署工具會自動帶上，�
 - [X] T011 [P] [US1] 在 `tests/e2e/test_setup_sh.py` 讓既有斷言配合 `skipped` 行，並新增啟用假 agy 的安裝與更新測試：兩部分都部署，修改共用偏好後兩部分都更新
 - [X] T012 [P] [US1] 在 `tests/e2e/test_setup_ps1.py` 做與 T011 相同的修改與新增
 - [X] T013 [P] [US1] 只更新 `tools/setup.sh` 開頭的註解：同一指令安裝 `~/.claude` 與（有 agy 時）`~/.gemini/config`
-- [ ] T014 [P] [US1] 只更新 `tools/setup.ps1` 開頭的註解，內容同 T013
+- [X] T014 [P] [US1] 只更新 `tools/setup.ps1` 開頭的註解，內容同 T013
 
 **Checkpoint**: User Story 1 的測試全部通過。
 

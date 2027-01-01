@@ -1,4 +1,4 @@
-# Install or update agent-settings into ~/.claude.
+# Install or update agent-settings into ~/.claude and, when agy is on PATH, into ~/.gemini/config.
 #
 #   irm https://raw.githubusercontent.com/flysangel/agent-settings/main/tools/setup.ps1 | iex
 #   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/flysangel/agent-settings/main/tools/setup.ps1))) --replace
