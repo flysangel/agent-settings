@@ -1,4 +1,4 @@
-"""Structure and content tests for home/skills/sdd-grill/.
+"""Structure and content tests for claude/skills/sdd-grill/.
 
 The contract is specs/005-sdd-grill/contracts/skill.md, specs/014-tech-placement/contracts/skill.md for
 technical content, and specs/015-document-checks/contracts/skill.md for governance rules, the sync report and
@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-SKILL_DIR = REPO_ROOT / "home" / "skills" / "sdd-grill"
+SKILL_DIR = REPO_ROOT / "claude" / "skills" / "sdd-grill"
 SKILL_MD = SKILL_DIR / "SKILL.md"
 README_MD = SKILL_DIR / "README.md"
 SCRIPT = SKILL_DIR / "scripts" / "sdd_grill.py"

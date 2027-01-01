@@ -1,19 +1,23 @@
-# Install or update claude-settings into ~/.claude.
+# Install or update agent-settings into ~/.claude.
 #
-#   irm https://raw.githubusercontent.com/flysangel/claude-settings/main/tools/setup.ps1 | iex
-#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/flysangel/claude-settings/main/tools/setup.ps1))) --replace
-#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/flysangel/claude-settings/main/tools/setup.ps1))) remove
+#   irm https://raw.githubusercontent.com/flysangel/agent-settings/main/tools/setup.ps1 | iex
+#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/flysangel/agent-settings/main/tools/setup.ps1))) --replace
+#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/flysangel/agent-settings/main/tools/setup.ps1))) remove
 #
 # Exit codes: those of tools/deploy.py, plus 3 when a required command is missing.
 
 # The public repository this script installs from.
-$DefaultRepoUrl = 'https://github.com/flysangel/claude-settings.git'
+$DefaultRepoUrl = 'https://github.com/flysangel/agent-settings.git'
 
-function Invoke-ClaudeSettingsSetup {
+function Invoke-AgentSettingsSetup {
     param([string[]]$DeployArgs)
 
-    $repoUrl = if ($env:CLAUDE_SETTINGS_REPO) { $env:CLAUDE_SETTINGS_REPO } else { $DefaultRepoUrl }
-    $cloneDir = Join-Path $env:USERPROFILE '.claude-settings'
+    $repoUrl = if ($env:AGENT_SETTINGS_REPO) { $env:AGENT_SETTINGS_REPO } else { $DefaultRepoUrl }
+    $cloneDir = Join-Path $env:USERPROFILE '.agent-settings'
+    # The name used before the project was renamed.
+    $oldCloneDir = Join-Path $env:USERPROFILE '.claude-settings'
+    $record = Join-Path $env:USERPROFILE '.claude/.agent-settings'
+    $oldRecord = Join-Path $env:USERPROFILE '.claude/.claude-settings'
 
     $missing = @('git', 'uv') | Where-Object { -not (Get-Command $_ -ErrorAction SilentlyContinue) }
     if ($missing) {
@@ -21,6 +25,23 @@ function Invoke-ClaudeSettingsSetup {
         Write-Host 'Install the missing commands and run this again. Nothing was written.'
         return 3
     }
+
+    $hasOldClone = Test-Path (Join-Path $oldCloneDir '.git')
+    $conflicts = @()
+    if ($hasOldClone -and (Test-Path $cloneDir)) {
+        $conflicts += '~/.claude-settings and ~/.agent-settings both exist'
+    }
+    if ((Test-Path $oldRecord -PathType Container) -and (Test-Path $record)) {
+        $conflicts += '~/.claude/.claude-settings and ~/.claude/.agent-settings both exist'
+    }
+    if ($conflicts.Count -gt 0) {
+        foreach ($conflict in $conflicts) { Write-Host ('{0,-9} {1}' -f 'conflict', $conflict) }
+        Write-Host 'Nothing was written. Keep only one of each pair, then run this again.'
+        return 2
+    }
+
+    # deploy.py renames the old clone once it knows there are no conflicts.
+    if ($hasOldClone) { $cloneDir = $oldCloneDir }
 
     if (-not $repoUrl) {
         [Console]::Error.WriteLine('error: the repository URL is not configured in setup.ps1')
@@ -50,7 +71,7 @@ function Invoke-ClaudeSettingsSetup {
     return $LASTEXITCODE
 }
 
-$code = Invoke-ClaudeSettingsSetup -DeployArgs $args
+$code = Invoke-AgentSettingsSetup -DeployArgs $args
 $global:LASTEXITCODE = $code
 # Only end the process when run as a file; under `irm | iex` that would close the user's shell.
 if ($MyInvocation.MyCommand.Path) { exit $code }

@@ -1,4 +1,4 @@
-"""Unit tests for how home/skills/sdd-drive/scripts/sdd_drive.py treats specs/<name>/checklists/ (spec 015).
+"""Unit tests for how claude/skills/sdd-drive/scripts/sdd_drive.py treats specs/<name>/checklists/ (spec 015).
 
 The contract is specs/015-document-checks/contracts/ (cli.md, skill.md "work brief") and data-model.md. The fake
 projects, the fake claude and the isolation of HOME and git come from test_sdd_drive.py.

@@ -1,4 +1,4 @@
-"""Unit tests for home/skills/sdd-grill/scripts/sdd_grill.py.
+"""Unit tests for claude/skills/sdd-grill/scripts/sdd_grill.py.
 
 The contracts are specs/005-sdd-grill/contracts/cli.md and specs/005-sdd-grill/data-model.md; the technical content
 follows specs/014-tech-placement/data-model.md.

@@ -1,4 +1,4 @@
-"""Structure and content tests for home/skills/sdd-rebuild/ (SKILL.md, README.md and the script's static shape).
+"""Structure and content tests for claude/skills/sdd-rebuild/ (SKILL.md, README.md and the script's static shape).
 
 The contract is specs/012-rebuild-from-specs/contracts/skill.md. The checks look for the meaning of each required
 instruction (key words, and the order of sections); they prove the instructions are present, not that Claude
@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-SKILL_DIR = REPO_ROOT / "home" / "skills" / "sdd-rebuild"
+SKILL_DIR = REPO_ROOT / "claude" / "skills" / "sdd-rebuild"
 SKILL_MD = SKILL_DIR / "SKILL.md"
 README_MD = SKILL_DIR / "README.md"
 SCRIPT = SKILL_DIR / "scripts" / "sdd_rebuild.py"

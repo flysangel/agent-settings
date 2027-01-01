@@ -25,13 +25,13 @@ def git(cwd: Path, *args: str) -> None:
 
 
 def make_source_repo(root: Path) -> Path:
-    """A git repository holding the real tools/ and a small home/."""
+    """A git repository holding the real tools/ and a small claude/."""
     repo = root / "source"
     shutil.copytree(REPO_ROOT / "tools", repo / "tools", ignore=shutil.ignore_patterns("__pycache__"))
     # Same line-ending rules as the real repository, so a Windows clone keeps LF.
     shutil.copy(REPO_ROOT / ".gitattributes", repo / ".gitattributes")
     for rel, content in HOME_FILES.items():
-        path = repo / "home" / rel
+        path = repo / "claude" / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(content.encode("utf-8"))
     git(repo, "init", "--quiet")
@@ -41,9 +41,15 @@ def make_source_repo(root: Path) -> Path:
 
 
 def commit_change(repo: Path, rel: str, content: str) -> None:
-    (repo / "home" / rel).write_bytes(content.encode("utf-8"))
+    (repo / "claude" / rel).write_bytes(content.encode("utf-8"))
     git(repo, "add", "-A")
     git(repo, "commit", "--quiet", "-m", "change")
+
+
+def use_old_names(home: Path) -> None:
+    """Give an installed home the folder names used before the project was renamed (spec 016)."""
+    (home / ".agent-settings").rename(home / ".claude-settings")
+    (home / ".claude" / ".agent-settings").rename(home / ".claude" / ".claude-settings")
 
 
 def base_env(home: Path, repo: Path | None) -> dict[str, str]:
@@ -53,7 +59,7 @@ def base_env(home: Path, repo: Path | None) -> dict[str, str]:
     # Keep uv's cache outside the temporary home so runs stay fast.
     cache = subprocess.run(["uv", "cache", "dir"], capture_output=True, text=True, check=True).stdout.strip()
     env["UV_CACHE_DIR"] = cache
-    env.pop("CLAUDE_SETTINGS_REPO", None)
+    env.pop("AGENT_SETTINGS_REPO", None)
     if repo is not None:
-        env["CLAUDE_SETTINGS_REPO"] = str(repo)
+        env["AGENT_SETTINGS_REPO"] = str(repo)
     return env
