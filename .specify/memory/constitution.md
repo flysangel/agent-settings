@@ -1,7 +1,7 @@
-# claude-settings Constitution
+# agent-settings Constitution
 
-claude-settings 是個人化的 Claude Code 設定：全域 CLAUDE.md、一行部署指令，以及以 Spec Kit
-為主的 SDD skill。
+agent-settings 是個人化 AI 設定，包含 Claude（CLAUDE.md 與 SDD skill）、agy（Antigravity）與 Orca bot
+的設定，以及一行部署指令；SDD 以 Spec Kit 為主。
 
 ## Core Principles
 
@@ -62,6 +62,19 @@ claude-settings 是個人化的 Claude Code 設定：全域 CLAUDE.md、一行�
 
 理由：現有的 script 都是如此，寫成原則讓之後新 skill 的 plan 一致。
 
+### VIII. SDD 流程與監督分層
+
+- 本專案是個人化 AI 設定，名稱是 agent-settings，包含 Claude（CLAUDE.md 與 SDD skill）、agy（Antigravity）與 Orca bot 的設定；Orca bot 位於上層，由它驅動 Claude 與 agy 兩家 agent 的模型。
+- 由 bot 監督時，bot 判斷複雜度並把 SDD 的每個步驟派給 Claude 或 agy，並負責介入、push、PR、合併與回報；下一步、測試結果與是否完成 MUST 由 sdd-drive 判定，MUST NOT 採信執行者的說法。
+- sdd-drive 只負責判定下一步、驗收與執行測試，MUST NOT 自行啟動模型；步驟由 Claude 或 agy 的 subagent，或 Orca bot 派出的 worker 執行，三者使用同一套介面。
+- 沒有 Orca 時，sdd-drive MUST 仍能單獨把 spec 做完：從 Claude 啟動就全程使用 Claude，從 agy 啟動就全程使用 agy。混用兩家模型只由 Orca bot 負責。
+- bot 監督的每份 spec MUST 有自己的分支與一個以 main 為 base 的 PR，從最新的 main 開始，不疊在未合併的分支上；執行步驟的 agent 只 commit，MUST NOT push。
+- 把專案交給 bot 監督即視為授權它在該專案 push、開 PR，並在合併門檻全部通過後自動合併；門檻未通過時 MUST NOT 合併。這項授權只適用於 bot 監督的工作，不適用於一般對話。
+- SDD 的每個步驟不論由 Claude 或 agy 執行，MUST 依 Spec Kit 官方的 skill 進行，產出 MUST 符合 Spec Kit 的規範。
+- Claude 與 agy 的設定完全對等：個人偏好與所有 SDD skill 在兩家都 MUST 可用，且行為一致。
+
+理由：Orca 在上層才能使用兩家模型；驗收留在 sdd-drive，結果不依賴執行者的說法，Orca 改版或停用時 SDD 流程仍可運作。
+
 ## Governance
 
 - 本 constitution 優先於其他開發慣例。
@@ -69,4 +82,4 @@ claude-settings 是個人化的 Claude Code 設定：全域 CLAUDE.md、一行�
 - 遵循檢查：每份 plan MUST 對照本 constitution 的原則；實作後的對照檢查 MUST 把違反原則之處列為待修正的工作。
 - 版本規則：移除或改變原則時升主版號；新增原則或規則時升次版號；文字修正時升修訂號。
 
-**Version**: 1.2.0 | **Ratified**: 2026-11-19 | **Last Amended**: 2026-12-29
+**Version**: 1.3.0 | **Ratified**: 2026-11-19 | **Last Amended**: 2027-01-01
