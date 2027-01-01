@@ -2009,3 +2009,36 @@ def test_the_maintainer_can_finish_a_spec_that_was_given_up(bot):
             break
     assert status["action"] == "final-report"
     bot.ok("report", "--final", "--sent")
+
+
+def test_the_choice_for_an_implementation_does_not_count_for_the_next_one(bot):
+    """The maintainer kept the old version; the spec is reopened and then changed to the very same new version again."""
+    under_way(bot, True)
+    original = (bot.source / ALPHA).read_bytes()
+    change_the_spec(bot)
+    bot.confirm("spec-version", text="以舊版合併")
+    question = bot.events("question")[-1]["id"]
+    bot.ok("merge", "--spec", "001-alpha")
+
+    hand_over_documents(bot, {ALPHA: original})
+    reopen(bot)
+    bot.ok("handover")
+    bot.ok("sync")
+    bot.drive("abandon", "--id", str(bot.start("001-alpha")))
+    assert bot.ok("status")["action"] == "start"
+    push_other(bot, {ALPHA: "# Feature Specification: the second version\n"})
+    bot.git("fetch", "--quiet", "origin")
+    status = bot.ok("status")
+    assert (status["action"], status["answer"]) == ("spec-changed", None)
+    assert bot.module.facts_of(loaded(bot), "spec-change", "001-alpha") == bot.events("question")[-1]["covers"]
+    bot.refused("not-ready", "redo", "--spec", "001-alpha", "--question", question)
+    bot.refused("not-ready", *bot.confirm_args("spec-version", question))
+    bot.confirm("spec-version", text="還是舊版")
+    assert bot.ok("status")["action"] == "start"
+
+
+def loaded(bot):
+    """The Work of the project, for what no command prints."""
+    work = bot.module.Work(bot.source)
+    work.load()
+    return work

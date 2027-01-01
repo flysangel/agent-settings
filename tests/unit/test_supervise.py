@@ -1118,7 +1118,7 @@ def test_a_confirmation_covers_what_the_maintainer_was_told(bot):
     adopt(bot, "要用哪個函式庫？")  # a technical one is not asked about
     out = bot.ok(*ask_args("merge-confirmation"))
     question, first = out["event"], bot.events("adoption")[0]
-    assert question["covers"] == {"decisions": [first["id"]]}
+    assert question["covers"] == {"head": bot.git("rev-parse", "HEAD"), "decisions": [first["id"]]}
     assert "要不要支援空白？" in out["text"] and "要用哪個函式庫？" not in out["text"]
     adopt(bot, "要不要支援換行？", scope="requirement")
     intervene(bot, "ci", scope="requirement")
@@ -1156,6 +1156,35 @@ def test_a_confirmation_needs_an_answered_question_about_it(bot):
     bot.refused("usage", "confirm", "--spec", "001-alpha", "--condition", "risk", "--text", "可以")
     assert record_bytes(bot) == before
     bot.ok(*bot.confirm_args("risk", good))
+
+
+def test_the_consent_to_a_commit_does_not_confirm_a_later_one(bot):
+    bot.deliver_ready()
+    questions = {"risk": bot.answered("merge-confirmation"), "protected": bot.answered("protected-or-diverged")}
+    for name, question in questions.items():
+        assert bot.events("question")[-2 if name == "risk" else -1]["covers"]["head"] == bot.git("rev-parse", "HEAD")
+        bot.ok(*bot.confirm_args(name, question))
+    commit_clone(bot, {"src/later.txt": "later\n"})
+    before = record_bytes(bot)
+    for name, question in questions.items():
+        bot.refused("not-ready", *bot.confirm_args(name, question))
+    assert record_bytes(bot) == before
+    for name in questions:
+        bot.confirm(name)
+
+
+def test_the_consent_to_a_commit_of_the_documents_does_not_confirm_a_later_one(bot):
+    bot.commit_source({"specs/001-alpha/spec.md": "# 改過的規格\n"})
+    bot.ok("handover")
+    bot.ok("docs")
+    question = bot.answered("protected-or-diverged", None)
+    other = bot.answered("merge-confirmation", None)
+    head = bot.git("rev-parse", "HEAD")
+    assert [e["covers"] for e in bot.events("question")] == [{"head": head}, {"head": head, "decisions": []}]
+    bot.ok(*bot.confirm_args("secrets", question, "docs"))
+    commit_clone(bot, {"app.txt": "later\n"})
+    bot.refused("not-ready", *bot.confirm_args("secrets", question, "docs"))
+    assert other > question
 
 
 def test_the_pull_request_lists_the_adoptions_about_its_spec(make_bot):
@@ -1471,3 +1500,24 @@ def test_status_shows_only_the_answer_about_what_stopped_the_work(bot, files, ac
     assert (answer["question"], answer["text"]) == (question, "照做")
     bot.answered(other, text="不行")
     assert read_status(bot, action)["answer"] == answer
+
+
+@pytest.mark.parametrize("kind, path, first, second", [
+    ("checklist", "checklists/a.md", "# A\n\n- [ ] CHK001 One?\n", "# A\n\n- [ ] CHK001 One?\n- [ ] CHK002 Two?\n"),
+    ("plan-input", "plan-input.md", "# Plan input\n\n- [constraint] 甲\n", "# Plan input\n\n- [constraint] 乙\n"),
+], ids=["checklist", "plan-input"])
+def test_an_answer_holds_only_for_the_files_it_was_about(bot, kind, path, first, second):
+    action = "checklists" if kind == "checklist" else kind
+    bot.commit_source({f"specs/001-alpha/{path}": first}, push=True)
+    bot.ok("handover")
+    question = bot.answered(kind, text="照做")
+    assert list(bot.events("question")[-1]["covers"]["files"]) == [f"specs/001-alpha/{path}"]
+    assert read_status(bot, action)["answer"]["question"] == question
+    bot.commit_source({"app.txt": "only code\n"}, push=True)
+    bot.ok("sync")
+    assert read_status(bot, action)["answer"]["question"] == question  # the same content on another commit
+
+    bot.commit_source({f"specs/001-alpha/{path}": second}, push=True)
+    bot.ok("handover")
+    bot.ok("sync")
+    assert read_status(bot, action)["answer"] is None

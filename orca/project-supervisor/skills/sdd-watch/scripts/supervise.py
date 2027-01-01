@@ -592,7 +592,7 @@ def question_text(event: dict, events: list[dict]) -> str:
                   *(f"- {describe_intervention(e) if e['type'] == 'intervention' else describe_adoption(e, questions)}"
                     for e in of_type(events, "adoption", "intervention") if e["id"] in decisions), ""]
     files = (event["covers"] or {}).get("files")
-    if files:
+    if files and event["kind"] == "spec-change":
         lines += ["實作期間你修改過的文件：", *(f"- `{drive().clean_path(path)}`{'' if entry else '（已刪除）'}"
                                     for path, entry in files.items()), ""]
     if (event["covers"] or {}).get("wanted") is False:
@@ -604,11 +604,24 @@ def question_text(event: dict, events: list[dict]) -> str:
 
 def facts_of(work: Work, kind: str, spec: str | None) -> dict | None:
     """What the maintainer is asked about, as it is now: an answer covers this and nothing that comes later."""
-    if spec and kind == "merge-confirmation":
-        return {"decisions": [e["id"] for e in own_decisions(work.events, spec)]}
+    if kind in ("merge-confirmation", "protected-or-diverged"):
+        clone = work.need_workspace()
+        head = {"head": branch_tip(clone, spec or docs_branch(work))}
+        return head if kind != "merge-confirmation" else {
+            **head, "decisions": [e["id"] for e in own_decisions(work.events, spec)] if spec else []}
     if spec and kind == "spec-change":
         return situation(work, spec)
+    if spec and kind in ("checklist", "plan-input"):
+        place = f"specs/{spec}/" + ("checklists/" if kind == "checklist" else grill().PLAN_INPUT_NAME)
+        return {"files": {path: list(entry) for path, entry in tree_entries(work.need_workspace(), "HEAD").items()
+                          if path.startswith(place)}}
     return None
+
+
+def last_end(events: list[dict], spec: str | None) -> int:
+    """The event that ended the last implementation of a spec, by a merge or by giving it up; 0 without one. What the
+    maintainer said about its changes before does not count for the next implementation."""
+    return max((event["id"] for event in of_type(events, "merge", "closed") if event["spec"] == spec), default=0)
 
 
 def command_ask(work: Work, options) -> dict:
@@ -640,6 +653,8 @@ def answered_question(work: Work, number: int, spec: str | None, kind: str) -> d
         raise Failure("usage", f"--question has to be a question of the kind {kind} about the same")
     if not last_with(work.events, "answer", question=number):
         raise Failure("not-ready", "the maintainer has not answered this question")
+    if kind == "spec-change" and question["id"] < last_end(work.events, spec):
+        raise Failure("not-ready", "the question was about an earlier implementation of this spec; ask again")
     return question
 
 
@@ -1280,8 +1295,9 @@ def confirmation_of(work: Work, spec: str | None, condition: str, tip: str | Non
         own = {e["id"] for e in own_decisions(work.events, spec)}
         found = [e for e, told in zip(found, covers) if own <= set(told["decisions"])]
     elif condition == "spec-version" and found:
-        now_is = situation(work, spec, tip)
-        found = [e for e, told in zip(found, covers) if needs_decision(now_is) and told == now_is]
+        now_is, ended = situation(work, spec, tip), last_end(work.events, spec)
+        found = [e for e, told in zip(found, covers)
+                 if needs_decision(now_is) and told == now_is and e["question"] > ended]
     return found[-1] if found else None
 
 
@@ -1374,6 +1390,8 @@ def command_confirm(work: Work, options) -> dict:
     head = branch_tip(clone, branch)
     if head is None:
         raise Failure("not-ready", "there is no such branch in the clone")
+    if question["covers"].get("head", head) != head:
+        raise Failure("not-ready", "the branch has another commit since the question; ask again")
     return {"event": work.add_once("confirmation", ("spec", "condition"), spec=options.spec, condition=options.condition,
                                    question=question["id"], text=options.text, head=head)}
 
@@ -1626,14 +1644,15 @@ def command_drop(work: Work, options) -> dict:
     """The maintainer does not want the spec under way any more: keep its commits, and go back to main."""
     work.handover
     clone, spec = work.need_workspace(), options.spec
+    ended = last_with(work.events, "closed", spec=spec)
+    if ended and options.question < ended["id"] == last_end(work.events, spec) and spec not in in_progress(work) \
+            and last_with(work.events, "question", id=options.question, spec=spec, kind="spec-change"):
+        return {"branch": spec, "head": ended["head"], "kept": f"{PUT_ASIDE}{spec}/{ended['head'][:8]}"}  # done before
     question = answered_question(work, options.question, spec, "spec-change")
     refuse_unsettled(clone)
     fetch(clone)
     if spec not in in_progress(work) and spec not in kept_tips(work):
-        ended = last_with(work.events, "closed", spec=spec)
-        if ended is None or ended["id"] < question["id"]:
-            raise Failure("not-ready", "this spec is not under way")
-        return {"branch": spec, "head": ended["head"], "kept": f"{PUT_ASIDE}{spec}/{ended['head'][:8]}"}  # done before
+        raise Failure("not-ready", "this spec is not under way")
     now_is, delivery = situation(work, spec), open_delivery(work.events)
     if now_is["wanted"] or question["covers"] != now_is:
         raise Failure("not-ready", "the spec is still wanted, or this is not what the question was about; ask again")
@@ -1758,12 +1777,16 @@ def to_decide(work: Work, under_way: dict[str, dict]) -> str | None:
 ASKED_ABOUT = {"checklists": "checklist", "plan-input": "plan-input", "spec-changed": "spec-change"}  # the kind of question about an action
 
 
-def latest_decision(events: list[dict], action: str, spec: str | None, now_is: dict | None) -> dict | None:
-    """What the maintainer last answered about what stops the work on a spec now. now_is: its situation."""
-    asked = {e["id"] for e in of_type(events, "question")
-             if action in ASKED_ABOUT and (e["kind"], e["spec"]) == (ASKED_ABOUT[action], spec)
-             and (action != "spec-changed" or e["covers"] == now_is)}
-    return ([e for e in of_type(events, "answer") if e["question"] in asked] or [None])[-1]
+def latest_decision(work: Work, action: str, spec: str | None) -> dict | None:
+    """What the maintainer last answered about what stops the work on a spec, as that is now."""
+    if action not in ASKED_ABOUT:
+        return None
+    kind, ended = ASKED_ABOUT[action], last_end(work.events, spec)
+    asked = [e for e in of_type(work.events, "question") if (e["kind"], e["spec"]) == (kind, spec)
+             and (kind != "spec-change" or e["id"] > ended)]
+    now_is = facts_of(work, kind, spec) if asked else None
+    about = {e["id"] for e in asked if e["covers"] == now_is}
+    return ([e for e in of_type(work.events, "answer") if e["question"] in about] or [None])[-1]
 
 
 def command_status(work: Work, options) -> dict:
@@ -1788,7 +1811,7 @@ def command_status(work: Work, options) -> dict:
         "workspace": str(clone),
         "sdd_drive": {key: sdd.get(key) for key in ("next", "open_step", "dirty", "reason", "error")},
         "worker": worker,
-        "answer": latest_decision(work.events, action, about, under_way.get(about)),
+        "answer": latest_decision(work, action, about),
         "changed_documents": [drive().clean_path(path) for now_is in under_way.values() for path in now_is["files"]],
         "unwanted": [spec for spec, now_is in under_way.items() if not now_is["wanted"]],
     }
