@@ -301,14 +301,15 @@ def cmd_update(S, resolve_version, run_official) -> int:
         try:
             out_dir = staging / "out"
             out_dir.mkdir()
-            run_official(latest, out_dir)
-            S._check_generated_version(out_dir, latest)
+            generated = S.generate(latest, out_dir, S.BOTH, run_official)
             if os.path.lexists(out_dir / S.RECORD_PATH):
                 raise S.StepFailed(f"the official tool produced {S.RECORD_PATH}, which belongs to sdd-init")
-            generated = S._generated_files(out_dir)
             for path in generated:
                 if path.startswith(COPIES_DIR):
                     raise S.StepFailed(f"the official tool produced {path}, which is where sdd-update keeps its copies")
+        except S.CannotCoexist as exc:
+            S.report_cannot_coexist(exc, latest, SKILL, "changed")
+            return EXIT_UNAVAILABLE
         except Exception as exc:
             S.report_unavailable(exc, SKILL, "changed")
             return EXIT_UNAVAILABLE
@@ -410,8 +411,9 @@ def apply_update(S, root: Path, record, version: str, plan: Plan, new_scripts: l
         final.pop(path, None)
 
     result = S.Record(
-        "applying", record.speckit_version, list(applying.values()), sorted(new_dirs), record.repository_created
-    )
+        "applying", record.speckit_version, list(applying.values()), sorted(new_dirs),
+        record.repository_created, record.agents,
+    )  # fmt: skip
     staged, removed_dirs = [], set()
     try:
         S.write_record(root, result)
@@ -439,8 +441,9 @@ def apply_update(S, root: Path, record, version: str, plan: Plan, new_scripts: l
             to_stage = sorted(set(pending) | {p for p in plan.create if p.endswith(".sh")})
             staged = S.stage_executable(root, to_stage, final)
         result = S.Record(
-            "complete", version, list(final.values()), sorted(new_dirs - removed_dirs), record.repository_created
-        )
+            "complete", version, list(final.values()), sorted(new_dirs - removed_dirs),
+            record.repository_created, S.BOTH,
+        )  # fmt: skip
         S.write_record(root, result)
     except OSError as exc:
         S.error(f"error: writing into the project failed: {exc}", (

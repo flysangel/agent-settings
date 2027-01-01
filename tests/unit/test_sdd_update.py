@@ -186,7 +186,8 @@ class UpdateRunner:
         self.monkeypatch = monkeypatch
         self.latest = NEW_VERSION
         self.version_calls = 0
-        self.official_versions: list[str] = []
+        self.official_versions: list[str] = []  # one per run of the official tool, that is, per "claude" step
+        self.integrations: list[str] = []
         self.dests: list[Path] = []
         self.resolve_error: str | None = None
         self.official_error: str | None = None
@@ -199,18 +200,25 @@ class UpdateRunner:
             raise self.shared.StepFailed(self.resolve_error)
         return self.latest
 
-    def official(self, version: str, dest: Path) -> None:
-        self.official_versions.append(version)
-        self.dests.append(Path(dest))
-        assert list(Path(dest).iterdir()) == [], "the official tool must run in an empty directory"
+    def official(self, version: str, dest: Path, integration: str) -> None:
+        self.integrations.append(integration)
+        if integration == "claude":
+            self.official_versions.append(version)
+            self.dests.append(Path(dest))
+            assert list(Path(dest).iterdir()) == [], "the official tool must run in an empty directory"
+        else:
+            assert (version, Path(dest)) == (self.official_versions[-1], self.dests[-1]), "same version and directory"
         if self.official_error:
             raise self.shared.StepFailed(self.official_error)
-        write_versioned_official_output(Path(dest), self.produced_version or version)
-        write_tree(Path(dest), self.extra_output)
+        write_versioned_official_output(Path(dest), self.produced_version or version, integration)
+        # Extra files under .agents/ come from the "agy" step, all others from the "claude" step.
+        step = {p: c for p, c in self.extra_output.items() if p.startswith(".agents/") == (integration == "agy")}
+        write_tree(Path(dest), step)
 
     def reset(self) -> None:
         self.version_calls = 0
         self.official_versions.clear()
+        self.integrations.clear()
         self.dests.clear()
 
     def run(self, root: Path, *args: str) -> tuple[int, list[str], str]:
@@ -293,7 +301,7 @@ def test_without_an_adjacent_sdd_init_exit_1_and_change_nothing(tmp_path, make_p
     monkeypatch.chdir(root)
     calls = []
 
-    code = module.main([], resolve_version=lambda: calls.append("v") or NEW_VERSION, run_official=lambda v, d: calls.append(v))
+    code = module.main([], resolve_version=lambda: calls.append("v") or NEW_VERSION, run_official=lambda v, d, i: calls.append(v))
 
     captured = capsys.readouterr()
     assert code == 1
@@ -534,13 +542,15 @@ def test_record_after_an_update(runner, sdd_init, old_project):
 def test_new_directories_are_added_to_created_dirs(runner, old_project, sdd_update, monkeypatch):
     root = old_project()
     extra = ".claude/skills/speckit-newone/SKILL.md"
-    runner.extra_output = {extra: "---\nname: speckit-newone\n---\n"}
+    for_agy = ".agents/skills/speckit-newone/SKILL.md"  # a skill has to be there for both agents
+    runner.extra_output = {p: "---\nname: speckit-newone\n---\n" for p in (extra, for_agy)}
 
     code, out, _ = runner.run(root)
 
     assert code == 0
-    assert line("created", extra) in out
-    assert ".claude/skills/speckit-newone" in read_record(root)["created_dirs"]
+    assert line("created", extra) in out and line("created", for_agy) in out
+    created_dirs = read_record(root)["created_dirs"]
+    assert ".claude/skills/speckit-newone" in created_dirs and ".agents/skills/speckit-newone" in created_dirs
 
 
 def test_remove_by_sdd_init_after_an_update_deletes_what_nobody_changed(runner, sdd_init, old_project, capsys, monkeypatch):
@@ -866,9 +876,9 @@ def test_removed_sh_staged_earlier_and_not_committed_leaves_the_index(runner, sd
     root = make_project(git=True)
     old_sh = ".specify/scripts/bash/legacy.sh"
 
-    def official_with_legacy(version, dest):
-        write_versioned_official_output(Path(dest), version)
-        if version == OLD_VERSION:
+    def official_with_legacy(version, dest, integration):
+        write_versioned_official_output(Path(dest), version, integration)
+        if version == OLD_VERSION and integration == "claude":
             write_tree(Path(dest), {old_sh: "#!/usr/bin/env bash\necho legacy\n"})
 
     assert init_with_version(sdd_init, root, OLD_VERSION, official_with_legacy) == 0
@@ -1224,12 +1234,13 @@ def test_modified_file_no_longer_provided_is_kept_and_forgotten(runner, old_proj
 
     assert code == 0
     assert of(out, "kept") == [kept_orphan(LEGACY)]
-    assert of(out, "removed") == []
+    untouched = [p for p in REMOVED if p != LEGACY]  # agy's copy of the skill is still removed
+    assert of(out, "removed") == [line("removed", p) for p in untouched]
     assert (root / LEGACY).read_bytes() == b"my legacy skill\n"
     assert LEGACY not in entries(root)
     assert not (root / copy_of(LEGACY)).exists()
     assert not any(l.startswith("Next:") for l in out)
-    assert out[-2] == summary(OLD_VERSION, NEW_VERSION, len(UPDATED), len(CREATED), 0, 1)
+    assert out[-2] == summary(OLD_VERSION, NEW_VERSION, len(UPDATED), len(CREATED), len(untouched), 1)
 
 
 def test_file_no_longer_provided_and_already_gone_is_only_forgotten(runner, old_project):
@@ -1241,7 +1252,7 @@ def test_file_no_longer_provided_and_already_gone_is_only_forgotten(runner, old_
     assert code == 0
     assert LEGACY not in "\n".join(out)
     assert LEGACY not in entries(root)
-    assert out[-2] == summary(OLD_VERSION, NEW_VERSION, len(UPDATED), len(CREATED), 0, 0)
+    assert out[-2] == summary(OLD_VERSION, NEW_VERSION, len(UPDATED), len(CREATED), len(REMOVED) - 1, 0)
 
 
 def test_spec_kit_file_deleted_by_the_maintainer_is_created_again(runner, sdd_init, old_project):
@@ -1399,7 +1410,7 @@ def test_something_in_the_way_stops_before_writing(runner, old_project, blocker)
         write_tree(root, {".specify/sdd-update/.specify": "a file\n"})
         expected = ".specify/sdd-update/.specify"
     else:
-        runner.extra_output = {".claude/skills/speckit-newone/SKILL.md": "new\n"}
+        runner.extra_output = {f"{d}/skills/speckit-newone/SKILL.md": "new\n" for d in (".claude", ".agents")}
         write_tree(root, {".claude/skills/speckit-newone": "a file\n", copy_of(PLAN): "also in the way\n"})
         expected = ".claude/skills/speckit-newone"
     commit_all(root, "blocked")
@@ -1551,10 +1562,12 @@ def test_files_replaced_before_an_interruption_are_kept_if_a_newer_release_appea
     monkeypatch.setattr(sdd_update, "replace_file", real)
 
     # 1.2.0 changes every file again.
-    def official_120(version, dest):
-        write_versioned_official_output(Path(dest), version)
-        for path in UPDATED:
-            if path != ".specify/init-options.json":
+    def official_120(version, dest, integration):
+        write_versioned_official_output(Path(dest), version, integration)
+        # The files that name the version or the integrations stay as the tool wrote them.
+        keep = (".specify/init-options.json", ".specify/integration.json", ".specify/integrations/")
+        for path in versioned_official_files(version, integration):
+            if path in UPDATED and not path.startswith(keep):
                 (Path(dest) / path).write_bytes(NEW[path].encode() + b"# 1.2.0\n")
 
     monkeypatch.setattr(runner, "official", official_120)

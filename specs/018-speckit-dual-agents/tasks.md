@@ -37,10 +37,10 @@ description: "Spec Kit 同時導入 Claude 與 agy 的任務清單"
 - [X] T003 在 `claude/skills/sdd-init/scripts/sdd_init.py` 讓 `Record` 帶導入範圍並讀寫兩種格式（data-model.md `導入紀錄.init_options`），新的導入為兩家、寫回時保留原範圍；`is_recordable_path`、`is_recordable_dir` 與錯誤訊息加入 `.agents/` 的範圍（data-model.md `導入紀錄.entries[].path`、`導入紀錄.created_dirs`）；範圍只有 Claude 時（被中斷的舊導入、補回缺少的檔案）`cmd_init` 只執行 `claude` 步驟
 - [X] T004 在 `claude/skills/sdd-init/scripts/sdd_init.py` 新增共用函式，找出要寫入的兩個路徑解析符號連結後指向同一位置的情況（data-model.md「寫入前的衝突」、research.md R7），供兩個 script 使用
 - [X] T005 在 `claude/skills/sdd-init/scripts/sdd_init.py` 新增共用的還原機制（data-model.md「還原的範圍」、research.md R5）：寫入前把將被取代或刪除的檔案備份到專案外的暫存目錄並記下 index 項目；還原建立的檔案與目錄、被取代或刪除的檔案、index，紀錄最後還原；回傳無法還原的路徑
-- [ ] T006 [P] 在 `claude/skills/sdd-update/scripts/sdd_update.py` 改用 `sdd_init.py` 的兩步產生函式與無法並存的回報（`nothing` 用 `changed`），更新完成的紀錄範圍為兩家、`applying` 紀錄保留原範圍
-- [ ] T007 [P] 在 `tests/unit/test_sdd_init.py` 讓 `Runner.official` 接受 `integration`，並調整因兩家產出與紀錄格式而改變的既有預期（呼叫次數、檔案清單、數量）
-- [ ] T008 [P] 在 `tests/unit/test_sdd_init_git.py` 讓 `Init.official` 接受 `integration`，並調整初始 commit 的檔案清單與數量等既有預期
-- [ ] T009 [P] 在 `tests/unit/test_sdd_update.py` 讓假的官方工具（含 `UpdateRunner.official` 與直接傳入的 lambda）接受 `integration`，並調整因兩家產出而改變的既有預期
+- [X] T006 [P] 在 `claude/skills/sdd-update/scripts/sdd_update.py` 改用 `sdd_init.py` 的兩步產生函式與無法並存的回報（`nothing` 用 `changed`），更新完成的紀錄範圍為兩家、`applying` 紀錄保留原範圍
+- [X] T007 [P] 在 `tests/unit/test_sdd_init.py` 讓 `Runner.official` 接受 `integration`，並調整因兩家產出與紀錄格式而改變的既有預期（呼叫次數、檔案清單、數量）
+- [X] T008 [P] 在 `tests/unit/test_sdd_init_git.py` 讓 `Init.official` 接受 `integration`，並調整初始 commit 的檔案清單與數量等既有預期
+- [X] T009 [P] 在 `tests/unit/test_sdd_update.py` 讓假的官方工具（含 `UpdateRunner.official` 與直接傳入的 lambda）接受 `integration`，並調整因兩家產出而改變的既有預期
 
 **Checkpoint**: `uv run --with pytest pytest -m "not network"` 通過
 

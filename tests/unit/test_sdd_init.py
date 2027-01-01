@@ -110,7 +110,8 @@ class Runner:
         self.monkeypatch = monkeypatch
         self.latest = FAKE_VERSION
         self.version_calls = 0
-        self.official_versions: list[str] = []
+        self.official_versions: list[str] = []  # one per step, see official_steps for which
+        self.official_steps: list[str] = []
         self.dests: list[Path] = []
         self.resolve_error: str | None = None
         self.official_error: str | None = None
@@ -122,13 +123,17 @@ class Runner:
             raise self.module.StepFailed(self.resolve_error)
         return self.latest
 
-    def official(self, version: str, dest: Path) -> None:
+    def official(self, version: str, dest: Path, integration: str) -> None:
         self.official_versions.append(version)
+        self.official_steps.append(integration)
         self.dests.append(Path(dest))
-        assert list(Path(dest).iterdir()) == [], "the official tool must run in an empty directory"
+        if integration == "claude":
+            assert list(Path(dest).iterdir()) == [], "the official tool must run in an empty directory"
+        else:
+            assert Path(dest) == self.dests[-2], "agy must be added in the directory of the claude step"
         if self.official_error:
             raise self.module.StepFailed(self.official_error)
-        write_fake_official_output(Path(dest), self.produced_version or version)
+        write_fake_official_output(Path(dest), self.produced_version or version, integration)
 
     def run(self, root: Path, *args: str) -> tuple[int, list[str], str]:
         self.monkeypatch.chdir(root)
@@ -244,7 +249,7 @@ def test_record_round_trip_and_stable_bytes(sdd_init, tmp_path):
     ]
     parsed = json.loads(text)
     assert parsed["schema"] == 1
-    assert parsed["init_options"] == {"integration": "claude", "script": "sh"}
+    assert parsed["init_options"] == {"integrations": ["claude", "agy"], "script": "sh"}
     assert [list(e) for e in parsed["entries"]] == [["path", "sha256", "origin", "staged_executable"]] * 4
     paths = [e["path"] for e in parsed["entries"]]
     assert paths == sorted(paths)
@@ -399,7 +404,7 @@ def test_fresh_init_outside_git(runner, make_project):
     record = read_record(root)
     assert record["status"] == "complete"
     assert record["speckit_version"] == FAKE_VERSION
-    assert record["init_options"] == {"integration": "claude", "script": "sh"}
+    assert record["init_options"] == {"integrations": ["claude", "agy"], "script": "sh"}
     assert [e["path"] for e in record["entries"]] == ALL_CREATED
     assert RECORD not in [e["path"] for e in record["entries"]]
     origins = {e["path"]: e["origin"] for e in record["entries"]}
@@ -407,11 +412,16 @@ def test_fresh_init_outside_git(runner, make_project):
     assert {e["path"] for e in record["entries"] if e["staged_executable"]} == set(OFFICIAL_SH)
     assert record["repository_created"] is True
     assert record["created_dirs"] == [
+        ".agents",
+        ".agents/skills",
+        ".agents/skills/speckit-plan",
+        ".agents/skills/speckit-specify",
         ".claude",
         ".claude/skills",
         ".claude/skills/speckit-plan",
         ".claude/skills/speckit-specify",
         ".specify",
+        ".specify/integrations",
         ".specify/memory",
         ".specify/scripts",
         ".specify/scripts/bash",
@@ -419,7 +429,8 @@ def test_fresh_init_outside_git(runner, make_project):
     ]
 
     assert runner.version_calls == 1
-    assert runner.official_versions == [FAKE_VERSION]
+    assert runner.official_versions == [FAKE_VERSION] * 2
+    assert runner.official_steps == ["claude", "agy"]
     assert not runner.dests[0].exists()
     assert root not in runner.dests[0].parents and runner.dests[0] != root
 
@@ -558,7 +569,7 @@ def test_missing_file_is_restored_with_the_recorded_version(runner, make_project
 
     assert code == 0
     assert runner.version_calls == 0
-    assert runner.official_versions == [FAKE_VERSION]
+    assert runner.official_versions == [FAKE_VERSION] * 2
     assert of(out, "created") == [line("created", gone)]
     assert of(out, "skipped") == []
     assert out[-4] == f"Spec Kit {FAKE_VERSION} initialized: 1 created, 0 skipped."
@@ -604,7 +615,7 @@ def test_failure_while_copying_leaves_an_applying_record_and_the_next_run_finish
     code, out, _ = runner.run(root, "init")
 
     assert code == 0
-    assert runner.version_calls == 0 and runner.official_versions == [FAKE_VERSION]
+    assert runner.version_calls == 0 and runner.official_versions == [FAKE_VERSION] * 2
     record = read_record(root)
     assert record["status"] == "complete"
     assert [e["path"] for e in record["entries"]] == ALL_CREATED
@@ -633,7 +644,7 @@ def test_applying_record_with_all_files_present_becomes_complete(runner, make_pr
     code, out, _ = runner.run(root, "init")
 
     assert code == 0
-    assert runner.version_calls == 0 and runner.official_versions == [FAKE_VERSION]
+    assert runner.version_calls == 0 and runner.official_versions == [FAKE_VERSION] * 2
     assert read_record(root)["status"] == "complete"
     assert out[-4] == f"Spec Kit {FAKE_VERSION} initialized: 0 created, 0 skipped."
 
@@ -736,7 +747,7 @@ def test_version_mismatch_in_the_output_exits_4_and_writes_nothing(runner, make_
 def test_output_without_init_options_exits_4(runner, sdd_init, make_project):
     root = make_project(git=False)
 
-    def official(version, dest):
+    def official(version, dest, integration):
         write_tree(Path(dest), {".specify/templates/a.md": "a\n"})
 
     runner.monkeypatch.chdir(root)
@@ -1809,7 +1820,7 @@ def test_missing_spec_kit_file_is_still_restored_when_a_copy_is_missing_too(runn
     code, out, _ = runner.run(root, "init")
 
     assert code == 0
-    assert runner.official_versions == [FAKE_VERSION]
+    assert runner.official_versions == [FAKE_VERSION] * 2
     assert of(out, "created") == [line("created", gone)]
     assert not (root / COPY_OF_PLAN).exists()
     assert read_record(root)["status"] == "complete"

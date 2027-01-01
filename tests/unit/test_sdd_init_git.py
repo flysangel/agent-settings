@@ -189,9 +189,9 @@ class Init:
         self.module, self.capsys, self.monkeypatch = module, capsys, monkeypatch
         self.official_versions: list[str] = []
 
-    def official(self, version: str, dest: Path) -> None:
+    def official(self, version: str, dest: Path, integration: str) -> None:
         self.official_versions.append(version)
-        write_fake_official_output(Path(dest), version)
+        write_fake_official_output(Path(dest), version, integration)
 
     def __call__(self, root: Path, command: str = "init") -> tuple[int, list[str], str]:
         self.monkeypatch.chdir(root)
@@ -331,12 +331,18 @@ def test_ignored_files_are_listed_and_not_forced_in(init, make_project):
     code, out, _ = init(root)
 
     assert code == 0
-    options = ".specify/init-options.json"
-    assert [text for text in out if text.startswith("excluded")] == [
-        f"excluded  {SKILL} (ignored by git, not committed)",
-        f"excluded  {options} (ignored by git, not committed)",
+    ignored = [
+        ".agents/skills/speckit-plan/SKILL.md",
+        SKILL,
+        ".specify/init-options.json",
+        ".specify/integration.json",
+        ".specify/integrations/agy.manifest.json",
+        ".specify/integrations/claude.manifest.json",
     ]
-    assert sorted(committed(root)) == sorted([p for p in CREATED if p not in (SKILL, options)] + [RECORD])
+    assert [text for text in out if text.startswith("excluded")] == [
+        f"excluded  {path} (ignored by git, not committed)" for path in ignored
+    ]
+    assert sorted(committed(root)) == sorted([p for p in CREATED if p not in ignored] + [RECORD])
     # The ignore rules hide them; only the .gitignore itself is left to commit.
     assert status(root).splitlines() == ["?? .gitignore"]
 
@@ -565,7 +571,7 @@ def test_a_failure_before_the_commit_can_be_finished_by_hand(init, sdd_init, mak
     assert err.startswith(f"error: {step} failed: ")
     assert WILL_NOT_COMMIT in err and "excluded" not in err
     assert commands(err) == [
-        "git add .specify .claude/skills/speckit-*",
+        "git add .specify .claude/skills/speckit-* .agents/skills/speckit-*",
         "git add --chmod=+x .specify/scripts/bash/*.sh",
         COMMIT_COMMAND,
     ]
