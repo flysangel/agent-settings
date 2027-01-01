@@ -231,21 +231,103 @@ def sdd_init():
     return _load_sdd_init()
 
 
-def fake_official_files(version: str = FAKE_VERSION) -> dict[str, str]:
-    files = dict(FAKE_OFFICIAL_FILES)
-    files[".specify/init-options.json"] = (
-        '{\n  "integration": "claude",\n  "script": "sh",\n  "speckit_version": "%s"\n}\n' % version
-    )
-    return files
+INTEGRATION_JSON = ".specify/integration.json"
+CLAUDE_MANIFEST = ".specify/integrations/claude.manifest.json"
+AGY_MANIFEST = ".specify/integrations/agy.manifest.json"
 
 
-def write_fake_official_output(dest: Path, version: str = FAKE_VERSION) -> None:
-    """Write the fake official output into dest, the way `specify init` would: .sh files are executable."""
-    files = fake_official_files(version)
+def _integration_json(version: str, agents: list[str]) -> str:
+    import json
+
+    data = {
+        "version": version,
+        "installed_integrations": agents,
+        "integration_settings": {agent: {"script": "sh"} for agent in agents},
+        "integration": "claude",
+    }
+    return json.dumps(data, indent=2) + "\n"
+
+
+def _manifest(version: str, agent: str) -> str:
+    return '{\n  "integration": "%s",\n  "version": "%s"\n}\n' % (agent, version)
+
+
+def _with_integrations(shared: dict[str, str], version: str, integration: str | None) -> dict[str, str]:
+    """What one official step writes ("claude" or "agy"), or what both leave behind together (None).
+
+    shared is the output of the claude step without the files that name the integrations.
+    """
+    claude = {
+        **shared,
+        ".specify/init-options.json": (
+            '{\n  "integration": "claude",\n  "script": "sh",\n  "speckit_version": "%s"\n}\n' % version
+        ),
+        INTEGRATION_JSON: _integration_json(version, ["claude"]),
+        CLAUDE_MANIFEST: _manifest(version, "claude"),
+    }
+    agy = {
+        ".agents" + rel.removeprefix(".claude"): content + "for agy\n"
+        for rel, content in shared.items()
+        if rel.startswith(".claude/skills/speckit-")
+    }
+    agy[INTEGRATION_JSON] = _integration_json(version, ["claude", "agy"])
+    agy[AGY_MANIFEST] = _manifest(version, "agy")
+    return {"claude": claude, "agy": agy, None: {**claude, **agy}}[integration]
+
+
+def _write_official(dest: Path, files: dict[str, str]) -> None:
+    """Write files the way the official tool does: .sh files are executable."""
     write_tree(dest, files)
     for rel in files:
         if rel.endswith(".sh"):
             os.chmod(dest / rel, 0o755)
+
+
+def fake_official_files(version: str = FAKE_VERSION, integration: str | None = None) -> dict[str, str]:
+    """The fake output of one official step, or of both steps when integration is None."""
+    return _with_integrations(FAKE_OFFICIAL_FILES, version, integration)
+
+
+def write_fake_official_output(dest: Path, version: str = FAKE_VERSION, integration: str | None = None) -> None:
+    """Write the fake output of one official step (or of both, when integration is None) into dest."""
+    _write_official(dest, fake_official_files(version, integration))
+
+
+def make_claude_only(root: Path) -> None:
+    """Turn a project sdd-init set up for both into an older one that only has Claude.
+
+    Deletes the agy files and their record entries, takes agy out of integration.json and gives
+    the record its older init_options. Works on the fake and on the real official output.
+    """
+    import hashlib
+    import json
+
+    def dump(data: dict) -> bytes:
+        return (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+
+    integration = root / INTEGRATION_JSON
+    state = json.loads(integration.read_bytes())
+    state["installed_integrations"].remove("agy")
+    state["integration_settings"].pop("agy", None)
+    integration.write_bytes(dump(state))
+
+    record_path = root / ".specify" / "sdd-init.json"
+    record = json.loads(record_path.read_bytes())
+    kept = []
+    for entry in record["entries"]:
+        if entry["path"].startswith(".agents/") or entry["path"] == AGY_MANIFEST:
+            (root / entry["path"]).unlink()
+            continue
+        if entry["path"] == INTEGRATION_JSON:
+            entry["sha256"] = hashlib.sha256(integration.read_bytes()).hexdigest()
+        kept.append(entry)
+    record["entries"] = kept
+    agy_dirs = [d for d in record["created_dirs"] if d.split("/")[0] == ".agents"]
+    for directory in sorted(agy_dirs, key=len, reverse=True):
+        (root / directory).rmdir()
+    record["created_dirs"] = [d for d in record["created_dirs"] if d not in agy_dirs]
+    record["init_options"] = {"integration": "claude", "script": "sh"}
+    record_path.write_bytes(dump(record))
 
 
 def git_run(cwd: Path, *args: str) -> str:
@@ -383,30 +465,23 @@ _BY_VERSION: dict[str, dict[str, str]] = {
 }
 
 
-def versioned_official_files(version: str) -> dict[str, str]:
-    """The fake official output of OLD_VERSION or NEW_VERSION (any other version gets the new files)."""
-    files = dict(_SAME_IN_BOTH)
-    files.update(_BY_VERSION.get(version, _BY_VERSION[NEW_VERSION]))
-    files[".specify/init-options.json"] = (
-        '{\n  "integration": "claude",\n  "script": "sh",\n  "speckit_version": "%s"\n}\n' % version
-    )
-    return files
+def versioned_official_files(version: str, integration: str | None = None) -> dict[str, str]:
+    """The fake output of OLD_VERSION or NEW_VERSION (any other version gets the new files).
+
+    integration names one official step; None gives what both steps leave behind.
+    """
+    shared = {**_SAME_IN_BOTH, **_BY_VERSION.get(version, _BY_VERSION[NEW_VERSION])}
+    return _with_integrations(shared, version, integration)
 
 
-def write_versioned_official_output(dest: Path, version: str) -> None:
-    """Write the fake output of version into dest; .sh files are executable, as the official tool makes them."""
-    import os
-
-    files = versioned_official_files(version)
-    write_tree(dest, files)
-    for rel in files:
-        if rel.endswith(".sh"):
-            os.chmod(dest / rel, 0o755)
+def write_versioned_official_output(dest: Path, version: str, integration: str | None = None) -> None:
+    """Write the fake output of version into dest: one official step, or both when integration is None."""
+    _write_official(dest, versioned_official_files(version, integration))
 
 
-def fake_versioned_official(version: str, dest: Path) -> None:
-    """A stand-in for running the official tool: writes the fake output of the requested version."""
-    write_versioned_official_output(Path(dest), version)
+def fake_versioned_official(version: str, dest: Path, integration: str) -> None:
+    """A stand-in for running the official tool: writes the fake output of one step of the requested version."""
+    write_versioned_official_output(Path(dest), version, integration)
 
 
 def init_with_version(sdd_init_module, root: Path, version: str = OLD_VERSION, run_official=fake_versioned_official) -> int:

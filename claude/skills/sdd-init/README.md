@@ -7,8 +7,8 @@
 
 | 指令 | 作用 |
 |---|---|
-| `/sdd-init` | 導入當下最新的穩定版 Spec Kit |
-| `/sdd-init remove` | 移除 `/sdd-init` 建立、且之後沒有被修改過的檔案 |
+| `/sdd-init` | 導入當下最新的穩定版 Spec Kit（Claude 與 agy） |
+| `/sdd-init remove` | 移除兩家中由 `/sdd-init` 建立、且之後沒有被修改過的檔案 |
 
 導入完成後會回報版本、建立與略過的檔案，以及下一步的兩條路：
 `/sdd-grill`，或 `/speckit-constitution` 再 `/speckit-specify`。
@@ -26,6 +26,22 @@
   已完整導入的專案再次執行時不會連線。
 
 缺少工具或無法取得版本時，指令會說明原因並停止，不建立任何檔案，也不會改用其他方式安裝。
+
+## Claude 與 agy
+
+- 一次導入 Claude 與 agy，兩家是同一版本，共用 `.specify/`。不需要安裝 agy。
+
+  | 使用者 | Spec Kit skill 的位置 |
+  |---|---|
+  | Claude | `.claude/skills/speckit-*` |
+  | agy | `.agents/skills/speckit-*` |
+
+- 你自己的 agy skill（`.agents/skills/` 中 `speckit-*` 以外的內容）不讀也不寫；已存在的同名檔案一律略過。
+- 只有 Claude 的既有專案，再次執行 `/sdd-init` 不會補上 agy，請改用 `/sdd-update`。
+- 這一版 Spec Kit 無法讓兩家並存時，指令會停止，不改動專案。
+- `.agents/skills` 與 `.claude/skills` 以符號連結指向同一位置時，指令會停止並回報；移除連結後再執行。
+- 寫入專案失敗時，會還原到執行前的狀態。連還原也失敗時會列出可能不完整的路徑；
+  排除原因後再次執行 `/sdd-init` 即可完成，你修改過的檔案不會被覆蓋。
 
 ## 會做的事
 

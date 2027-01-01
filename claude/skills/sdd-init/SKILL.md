@@ -1,14 +1,15 @@
 ---
 name: sdd-init
-description: Bring the latest stable Spec Kit into the current project, or remove it again with the argument "remove".
+description: Bring the latest stable Spec Kit for Claude and agy into the current project, or remove it again with the argument "remove".
 disable-model-invocation: true
 argument-hint: "[remove]"
 ---
 
 # sdd-init
 
-Bring Spec Kit into the current project, or remove it. All decisions are made by the
-script; your job is to run it once and report what it printed.
+Bring Spec Kit into the current project, or remove it. The setup covers both Claude and
+agy, and agy does not need to be installed. All decisions are made by the script; your
+job is to run it once and report what it printed.
 
 Arguments: `$ARGUMENTS`
 
@@ -32,6 +33,8 @@ Report everything the script printed, without leaving out any path:
 - every `created`, `skipped`, `staged`, `excluded` and `warning` line (for remove:
   every `deleted`, `kept` and `unstaged` line)
 - all `Git:` lines, as there may be more than one (remove can print one too)
+- the `Agy:` line, when printed. It asks the maintainer to run `/sdd-update`; pass that
+  on, and do NOT run `/sdd-update` yourself
 - both next steps, not just one of them: `/sdd-grill`, or `/speckit-constitution`
   followed by `/speckit-specify`
 
@@ -41,6 +44,13 @@ If the exit code is not 0, report the reason and what the maintainer should do, 
 printed by the script, then stop. The same applies when the `uv` command does not
 exist: say that `uv` is missing and has to be installed, then stop.
 
+Exit code 4 can mean that this release of Spec Kit cannot be set up for both Claude and
+agy. Only report the reason: do NOT install the agy part in any other way, and do NOT
+run `specify` yourself.
+
+After a failed write the script has already undone its changes, unless it lists paths
+that it could not undo: report every one of them.
+
 Exit code 5 means Spec Kit is in place, but creating the repository or the initial
 commit failed. Report as in section 3, plus the failed step, the reason and the next
 steps the script listed, then stop.
@@ -49,7 +59,8 @@ steps the script listed, then stop.
   set a git identity, and do NOT skip hooks or commit signing.
 - Do NOT run the script again.
 - Do NOT install Spec Kit in any other way.
-- Do NOT create or edit files under `.specify/` or any `speckit-*` skill by hand.
+- Do NOT create or edit files under `.specify/` or any `speckit-*` skill by hand, neither
+  under `.claude/skills/` nor under `.agents/skills/`.
 
 ## 5. Leave the rest alone
 

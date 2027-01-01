@@ -2,8 +2,9 @@
 
 The official tool is replaced by a fake that writes a small file tree, and the
 version lookup by a function that returns a fixed version, so nothing here
-needs the network. Contracts: specs/003-sdd-init/contracts/cli.md and
-specs/003-sdd-init/data-model.md.
+needs the network. Contracts: specs/003-sdd-init/contracts/cli.md,
+specs/003-sdd-init/data-model.md and, for Claude and agy together,
+specs/018-speckit-dual-agents/contracts/cli.md.
 """
 
 from __future__ import annotations
@@ -11,15 +12,21 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
 from conftest import (
+    AGY_MANIFEST,
     FAKE_VERSION,
+    INTEGRATION_JSON,
     fake_official_files,
     git_run,
+    make_claude_only,
+    make_fake_agy,
+    path_without_agy,
     snapshot,
     write_fake_official_output,
     write_tree,
@@ -54,6 +61,7 @@ NOTHING_REMOVED = (
 OFFICIAL = sorted(fake_official_files())
 OFFICIAL_SH = [p for p in OFFICIAL if p.endswith(".sh")]
 ALL_CREATED = sorted(OFFICIAL + [GITATTRIBUTES])
+LAST = ALL_CREATED[-1]  # the file init copies last
 
 
 def line(action: str, rest: str) -> str:
@@ -110,11 +118,19 @@ class Runner:
         self.monkeypatch = monkeypatch
         self.latest = FAKE_VERSION
         self.version_calls = 0
-        self.official_versions: list[str] = []
+        self.official_versions: list[str] = []  # one per step, see official_steps for which
+        self.official_steps: list[str] = []
         self.dests: list[Path] = []
         self.resolve_error: str | None = None
         self.official_error: str | None = None
         self.produced_version: str | None = None
+        self.after_step = None  # called with (module, dest, integration) after each official step
+
+    def forget(self) -> None:
+        """Start counting the calls from zero again."""
+        self.version_calls = 0
+        self.official_versions.clear()
+        self.official_steps.clear()
 
     def resolve(self) -> str:
         self.version_calls += 1
@@ -122,13 +138,19 @@ class Runner:
             raise self.module.StepFailed(self.resolve_error)
         return self.latest
 
-    def official(self, version: str, dest: Path) -> None:
+    def official(self, version: str, dest: Path, integration: str) -> None:
         self.official_versions.append(version)
+        self.official_steps.append(integration)
         self.dests.append(Path(dest))
-        assert list(Path(dest).iterdir()) == [], "the official tool must run in an empty directory"
+        if integration == "claude":
+            assert list(Path(dest).iterdir()) == [], "the official tool must run in an empty directory"
+        else:
+            assert Path(dest) == self.dests[-2], "agy must be added in the directory of the claude step"
         if self.official_error:
             raise self.module.StepFailed(self.official_error)
-        write_fake_official_output(Path(dest), self.produced_version or version)
+        write_fake_official_output(Path(dest), self.produced_version or version, integration)
+        if self.after_step:
+            self.after_step(self.module, Path(dest), integration)
 
     def run(self, root: Path, *args: str) -> tuple[int, list[str], str]:
         self.monkeypatch.chdir(root)
@@ -141,6 +163,53 @@ class Runner:
 @pytest.fixture
 def runner(sdd_init, capsys, monkeypatch):
     return Runner(sdd_init, capsys, monkeypatch)
+
+
+class Killed(BaseException):
+    """Nothing catches this, so the project is left the way a forced kill would leave it."""
+
+
+def break_step(sdd_init, patch, step: tuple[str, str], exc: BaseException) -> None:
+    """Make one step of writing into the project raise exc.
+
+    step is ("record", <status being written>), ("copy", <path>), ("partial", <path>), which
+    leaves half a file behind, or ("stage", ""), which fails after the index was changed.
+    """
+    kind, what = step
+    real_record, real_copy, real_stage = sdd_init.write_record, sdd_init.copy_new_file, sdd_init.stage_executable
+
+    def write_record(root, record):
+        if kind == "record" and record.status == what:
+            raise exc
+        real_record(root, record)
+
+    def copy_new_file(source, target):
+        if kind in ("copy", "partial") and Path(target).as_posix().endswith("/" + what):
+            if kind == "partial":
+                Path(target).write_bytes(b"half")
+            raise exc
+        real_copy(source, target)
+
+    def stage_executable(*args):
+        staged = real_stage(*args)
+        if kind == "stage":
+            raise exc
+        return staged
+
+    patch.setattr(sdd_init, "write_record", write_record)
+    patch.setattr(sdd_init, "copy_new_file", copy_new_file)
+    patch.setattr(sdd_init, "stage_executable", stage_executable)
+
+
+def kill_init_at(runner, sdd_init, monkeypatch, root: Path, path: str) -> None:
+    """An init that is killed when it is about to copy path."""
+    with monkeypatch.context() as patch:
+        break_step(sdd_init, patch, ("copy", path), Killed())
+        with pytest.raises(Killed):
+            runner.run(root, "init")
+    assert read_record(root)["status"] == "applying"
+    assert not (root / path).exists()
+    runner.forget()
 
 
 def stay_outside_git(sdd_init, patch) -> None:
@@ -244,7 +313,7 @@ def test_record_round_trip_and_stable_bytes(sdd_init, tmp_path):
     ]
     parsed = json.loads(text)
     assert parsed["schema"] == 1
-    assert parsed["init_options"] == {"integration": "claude", "script": "sh"}
+    assert parsed["init_options"] == {"integrations": ["claude", "agy"], "script": "sh"}
     assert [list(e) for e in parsed["entries"]] == [["path", "sha256", "origin", "staged_executable"]] * 4
     paths = [e["path"] for e in parsed["entries"]]
     assert paths == sorted(paths)
@@ -301,6 +370,7 @@ UNREADABLE_RECORDS = {
     "schema missing": {k: v for k, v in valid_record_dict().items() if k != "schema"},
     "other tool": {"version": "1.2.6", "files": {"a": "b"}},
     "bad status": {**valid_record_dict(), "status": "done"},
+    "agy alone": {**valid_record_dict(), "init_options": {"integrations": ["agy"], "script": "sh"}},
 }
 
 BAD_PATH_RECORDS = {
@@ -311,7 +381,11 @@ BAD_PATH_RECORDS = {
     "backslash": with_path(".specify\\templates\\a.md"),
     "other skill": with_path(".claude/skills/mine/SKILL.md"),
     "claude root": with_path(".claude/settings.json"),
+    "other agy skill": with_path(".agents/skills/mine/SKILL.md"),
+    "agents root": with_path(".agents/rules.md"),
+    "agents instructions": with_path(".agents/AGENTS.md"),
     "created dir": {**valid_record_dict(), "created_dirs": ["specs"]},
+    "created agy dir": {**valid_record_dict(), "created_dirs": [".agents/rules"]},
 }
 
 
@@ -335,10 +409,14 @@ def test_records_with_paths_outside_spec_kit_are_invalid(sdd_init, tmp_path, nam
     assert info.value.kind == "paths"
 
 
-def test_valid_record_dict_loads(sdd_init, tmp_path):
+def test_claude_only_record_loads_and_keeps_its_scope(sdd_init, tmp_path):
     write_raw_record(tmp_path, valid_record_dict())
 
-    assert sdd_init.load_record(tmp_path).speckit_version == "1.4.3"
+    record = sdd_init.load_record(tmp_path)
+
+    assert record.speckit_version == "1.4.3" and record.agents == ("claude",)
+    sdd_init.write_record(tmp_path, record)
+    assert read_record(tmp_path) == valid_record_dict()
 
 
 # ============================================================ US1: version
@@ -399,7 +477,7 @@ def test_fresh_init_outside_git(runner, make_project):
     record = read_record(root)
     assert record["status"] == "complete"
     assert record["speckit_version"] == FAKE_VERSION
-    assert record["init_options"] == {"integration": "claude", "script": "sh"}
+    assert record["init_options"] == {"integrations": ["claude", "agy"], "script": "sh"}
     assert [e["path"] for e in record["entries"]] == ALL_CREATED
     assert RECORD not in [e["path"] for e in record["entries"]]
     origins = {e["path"]: e["origin"] for e in record["entries"]}
@@ -407,11 +485,16 @@ def test_fresh_init_outside_git(runner, make_project):
     assert {e["path"] for e in record["entries"] if e["staged_executable"]} == set(OFFICIAL_SH)
     assert record["repository_created"] is True
     assert record["created_dirs"] == [
+        ".agents",
+        ".agents/skills",
+        ".agents/skills/speckit-plan",
+        ".agents/skills/speckit-specify",
         ".claude",
         ".claude/skills",
         ".claude/skills/speckit-plan",
         ".claude/skills/speckit-specify",
         ".specify",
+        ".specify/integrations",
         ".specify/memory",
         ".specify/scripts",
         ".specify/scripts/bash",
@@ -419,7 +502,8 @@ def test_fresh_init_outside_git(runner, make_project):
     ]
 
     assert runner.version_calls == 1
-    assert runner.official_versions == [FAKE_VERSION]
+    assert runner.official_versions == [FAKE_VERSION] * 2
+    assert runner.official_steps == ["claude", "agy"]
     assert not runner.dests[0].exists()
     assert root not in runner.dests[0].parents and runner.dests[0] != root
 
@@ -558,7 +642,7 @@ def test_missing_file_is_restored_with_the_recorded_version(runner, make_project
 
     assert code == 0
     assert runner.version_calls == 0
-    assert runner.official_versions == [FAKE_VERSION]
+    assert runner.official_versions == [FAKE_VERSION] * 2
     assert of(out, "created") == [line("created", gone)]
     assert of(out, "skipped") == []
     assert out[-4] == f"Spec Kit {FAKE_VERSION} initialized: 1 created, 0 skipped."
@@ -572,39 +656,18 @@ def test_missing_file_is_restored_with_the_recorded_version(runner, make_project
     assert [e["path"] for e in record["entries"]] == ALL_CREATED
 
 
-def test_failure_while_copying_leaves_an_applying_record_and_the_next_run_finishes(
-    runner, sdd_init, make_project, monkeypatch
-):
+def test_init_that_was_killed_is_finished_by_the_next_run(runner, sdd_init, make_project, monkeypatch):
     root = make_project(git=False)
-    real_copy = sdd_init.copy_new_file
-    calls = {"n": 0}
-
-    def failing_copy(src, dst):
-        calls["n"] += 1
-        if calls["n"] == 3:
-            raise OSError("disk full")
-        real_copy(src, dst)
-
-    monkeypatch.setattr(sdd_init, "copy_new_file", failing_copy)
-
-    code, out, err = runner.run(root, "init")
-
-    assert code == 1
-    assert "disk full" in err and "/sdd-init" in err
-    assert read_record(root)["status"] == "applying"
+    kill_init_at(runner, sdd_init, monkeypatch, root, ALL_CREATED[2])
     assert not runner.dests[0].exists()
     existing = snap(root, with_mtime=True)
-    assert len([k for k in existing if not k.endswith("/")]) < len(ALL_CREATED) + 1
-
-    monkeypatch.setattr(sdd_init, "copy_new_file", real_copy)
+    assert {k for k in existing if not k.endswith("/")} == {*ALL_CREATED[:2], RECORD}
     runner.latest = "99.0.0"
-    runner.version_calls = 0
-    runner.official_versions.clear()
 
     code, out, _ = runner.run(root, "init")
 
     assert code == 0
-    assert runner.version_calls == 0 and runner.official_versions == [FAKE_VERSION]
+    assert runner.version_calls == 0 and runner.official_versions == [FAKE_VERSION] * 2
     record = read_record(root)
     assert record["status"] == "complete"
     assert [e["path"] for e in record["entries"]] == ALL_CREATED
@@ -633,7 +696,7 @@ def test_applying_record_with_all_files_present_becomes_complete(runner, make_pr
     code, out, _ = runner.run(root, "init")
 
     assert code == 0
-    assert runner.version_calls == 0 and runner.official_versions == [FAKE_VERSION]
+    assert runner.version_calls == 0 and runner.official_versions == [FAKE_VERSION] * 2
     assert read_record(root)["status"] == "complete"
     assert out[-4] == f"Spec Kit {FAKE_VERSION} initialized: 0 created, 0 skipped."
 
@@ -736,7 +799,7 @@ def test_version_mismatch_in_the_output_exits_4_and_writes_nothing(runner, make_
 def test_output_without_init_options_exits_4(runner, sdd_init, make_project):
     root = make_project(git=False)
 
-    def official(version, dest):
+    def official(version, dest, integration):
         write_tree(Path(dest), {".specify/templates/a.md": "a\n"})
 
     runner.monkeypatch.chdir(root)
@@ -932,7 +995,7 @@ def test_remove_right_after_init_restores_the_project(runner, make_project):
     assert out[-1] == f"Spec Kit removed: {len(ALL_CREATED)} deleted, 0 kept because they were modified."
     assert len(out) == len(ALL_CREATED) + len(OFFICIAL_SH) + 1
     assert snap(root, with_mtime=True) == before
-    assert not (root / ".specify").exists() and not (root / ".claude").exists()
+    assert not any((root / name).exists() for name in (".specify", ".claude", ".agents"))
     assert status(root) == before_status
     assert git_run(root, "ls-files", "-s") == before_index
     assert commit_count(root) == 1
@@ -965,17 +1028,31 @@ def test_remove_keeps_modified_files_and_everything_it_did_not_create(runner, ma
     crlf.write_bytes(crlf.read_bytes().replace(b"\n", b"\r\n"))
     gone = ".claude/skills/speckit-specify/SKILL.md"
     (root / gone).unlink()
-    write_tree(root, {"specs/001-demo/spec.md": "my spec\n", ".specify/feature.json": "{}\n"})
+    agy = ".agents/skills/speckit-plan/SKILL.md"
+    (root / agy).write_bytes(b"my agy skill\n")
+    write_tree(
+        root,
+        {
+            "specs/001-demo/spec.md": "my spec\n",
+            ".specify/feature.json": "{}\n",
+            ".agents/skills/mine/SKILL.md": "mine\n",
+        },
+    )
 
     code, out, err = runner.run(root, "remove")
 
     assert code == 0
-    assert of(out, "kept") == [line("kept", ".specify/memory/constitution.md (modified since init)")]
+    assert of(out, "kept") == [
+        line("kept", f"{p} (modified since init)") for p in (agy, ".specify/memory/constitution.md")
+    ]
     assert constitution.read_bytes() == kept_bytes
-    deleted = [p for p in ALL_CREATED if p not in (skipped, gone, ".specify/memory/constitution.md")]
+    assert (root / agy).read_bytes() == b"my agy skill\n"
+    deleted = [p for p in ALL_CREATED if p not in (skipped, gone, agy, ".specify/memory/constitution.md")]
     assert of(out, "deleted") == [line("deleted", p) for p in deleted]
     assert gone not in "\n".join(out) and err == ""
-    assert out[-2] == f"Spec Kit removed: {len(deleted)} deleted, 1 kept because they were modified."
+    assert "skills/mine" not in "\n".join(out)
+    assert (root / ".agents/skills/mine/SKILL.md").read_bytes() == b"mine\n"
+    assert out[-2] == f"Spec Kit removed: {len(deleted)} deleted, 2 kept because they were modified."
     assert out[-1].startswith("Git: the repository created by sdd-init")
     assert not crlf.exists()
     assert (root / skipped).read_bytes() == b"MINE"
@@ -983,6 +1060,12 @@ def test_remove_keeps_modified_files_and_everything_it_did_not_create(runner, ma
     assert (root / ".specify/feature.json").read_bytes() == b"{}\n"
     assert not (root / RECORD).exists()
     assert set(snap(root)) == {
+        ".agents/",
+        ".agents/skills/",
+        ".agents/skills/mine/",
+        ".agents/skills/mine/SKILL.md",
+        ".agents/skills/speckit-plan/",
+        ".agents/skills/speckit-plan/SKILL.md",
         ".specify/",
         ".specify/feature.json",
         ".specify/memory/",
@@ -1060,7 +1143,8 @@ def test_remove_with_an_unreadable_record_removes_nothing_and_exits_0(runner, ma
 def test_remove_refuses_records_with_paths_outside_spec_kit(runner, sdd_init, make_project, name):
     root = make_project(git=False)
     write_fake_official_output(root)
-    write_tree(root, {"specs/x.md": "keep\n"})
+    write_tree(root, {"specs/x.md": "keep\n", ".agents/skills/mine/SKILL.md": "mine\n", ".agents/AGENTS.md": "mine\n"})
+    (root / ".agents/rules").mkdir()
     write_tree(root.parent, {"x": "keep\n"})
     data = json.loads(json.dumps(BAD_PATH_RECORDS[name]))
     # Give every entry the hash of the file it points at, so only the path rule protects it.
@@ -1076,6 +1160,10 @@ def test_remove_refuses_records_with_paths_outside_spec_kit(runner, sdd_init, ma
     assert code == 1
     assert out == [NOTHING_REMOVED]
     assert ".specify/sdd-init.json" in err
+    assert err.splitlines()[-1] == (
+        "error: sdd-init only removes files under .specify/, .claude/skills/speckit-*/ "
+        "and .agents/skills/speckit-*/, so it refused."
+    )
     assert snap(root, with_mtime=True) == before
     assert (root.parent / "x").read_bytes() == b"keep\n"
 
@@ -1431,29 +1519,16 @@ def assert_nothing_changes_on_another_run(runner, root: Path) -> None:
 
 
 @pytest.mark.parametrize("filemode", ["true", "false"])
-def test_repair_after_a_failed_copy_stages_the_sh_copied_by_the_earlier_run(
+def test_run_after_a_killed_one_stages_the_sh_copied_by_the_earlier_run(
     runner, sdd_init, make_project, monkeypatch, filemode
 ):
     root = make_project(git=True)
     git_run(root, "config", "core.fileMode", filemode)
     head = branch(root)
-    real_copy = sdd_init.copy_new_file
-    copied: list[str] = []
-    second_sh = OFFICIAL_SH[1]
-
-    def failing_copy(src, dst):
-        if Path(dst).relative_to(root).as_posix() == second_sh:
-            raise OSError("disk full")
-        real_copy(src, dst)
-        copied.append(Path(dst).relative_to(root).as_posix())
-
-    monkeypatch.setattr(sdd_init, "copy_new_file", failing_copy)
-    code, _, _ = runner.run(root, "init")
-    assert code == 1
-    assert read_record(root)["status"] == "applying"
-    assert OFFICIAL_SH[0] in copied and second_sh not in copied
+    kill_init_at(runner, sdd_init, monkeypatch, root, OFFICIAL_SH[1])
+    copied = [p for p in ALL_CREATED if (root / p).exists()]
+    assert OFFICIAL_SH[0] in copied
     assert index(root) == {}
-    monkeypatch.setattr(sdd_init, "copy_new_file", real_copy)
     if filemode == "false":
         like_windows(root)
 
@@ -1601,19 +1676,10 @@ def test_only_sh_entries_that_came_from_spec_kit_are_staged_later(runner, sdd_in
     assert flags(root) == {p: p in OFFICIAL_SH[1:] for p in ALL_CREATED}
 
 
-def test_repair_outside_git_after_a_failed_copy_stages_nothing(runner, sdd_init, make_project, monkeypatch):
+def test_run_outside_git_after_a_killed_one_stages_nothing(runner, sdd_init, make_project, monkeypatch):
     root = make_project(git=False)
-    real_copy = sdd_init.copy_new_file
-
-    def failing_copy(src, dst):
-        if Path(dst).relative_to(root).as_posix() == OFFICIAL_SH[1]:
-            raise OSError("disk full")
-        real_copy(src, dst)
-
     stay_outside_git(sdd_init, monkeypatch)
-    monkeypatch.setattr(sdd_init, "copy_new_file", failing_copy)
-    assert runner.run(root, "init")[0] == 1
-    monkeypatch.setattr(sdd_init, "copy_new_file", real_copy)
+    kill_init_at(runner, sdd_init, monkeypatch, root, OFFICIAL_SH[1])
 
     code, out, _ = runner.run(root, "init")
 
@@ -1809,7 +1875,7 @@ def test_missing_spec_kit_file_is_still_restored_when_a_copy_is_missing_too(runn
     code, out, _ = runner.run(root, "init")
 
     assert code == 0
-    assert runner.official_versions == [FAKE_VERSION]
+    assert runner.official_versions == [FAKE_VERSION] * 2
     assert of(out, "created") == [line("created", gone)]
     assert not (root / COPY_OF_PLAN).exists()
     assert read_record(root)["status"] == "complete"
@@ -1831,3 +1897,418 @@ def test_remove_deletes_unchanged_copies_keeps_changed_ones_and_their_empty_dire
     assert not (root / unchanged).exists()
     assert not (root / ".specify/sdd-update/.claude").exists()
     assert (root / COPY_OF_PLAN).read_bytes() == b"my notes\n"
+
+
+# ================================================= 018: Claude and agy together
+
+AGY_LINE = "Agy: this project has Spec Kit for Claude only. Run /sdd-update to add agy."
+CLAUDE_FILES = [p for p in ALL_CREATED if not p.startswith(".agents/") and p != AGY_MANIFEST]
+
+
+def project_with_own_files(make_project) -> Path:
+    """A repository with a commit, a staged file, an agy skill of its own and one official file."""
+    root = make_project(git=True)
+    write_tree(root, {"README.md": "hello\n"})
+    commit_all(root, "first")
+    write_tree(
+        root,
+        {
+            "staged.txt": "staged\n",
+            ".agents/skills/mine/SKILL.md": "mine\n",
+            ".claude/skills/speckit-plan/SKILL.md": "MINE\n",
+        },
+    )
+    git_run(root, "add", "--", "staged.txt")
+    return root
+
+
+def state_of(root: Path) -> tuple:
+    """The project's files and its index, object ids included."""
+    return snap(root), git_run(root, "ls-files", "-s")
+
+
+def test_result_does_not_depend_on_agy_being_installed(runner, make_project, tmp_path, monkeypatch):
+    without = path_without_agy(tmp_path / "shims")
+    results = []
+    for path in (without, os.pathsep.join([str(make_fake_agy(tmp_path / "agy-bin")), without])):
+        monkeypatch.setenv("PATH", path)
+        assert (shutil.which("agy") is None) == (path == without)
+        root = make_project(git=True)
+        results.append((runner.run(root, "init"), state_of(root)))
+
+    assert results[0] == results[1]
+    (code, out, _err), _state = results[0]
+    assert code == 0 and of(out, "created") == [line("created", p) for p in ALL_CREATED]
+
+
+def test_existing_agy_skills_are_skipped_and_survive_remove(runner, make_project):
+    root = make_project(git=True)
+    existing = ".agents/skills/speckit-plan/SKILL.md"
+    write_tree(root, {existing: "MINE", ".agents/skills/mine/SKILL.md": "mine\n"})
+    before = snap(root, with_mtime=True)
+
+    code, out, _ = runner.run(root, "init")
+
+    assert code == 0
+    assert of(out, "skipped") == [line("skipped", f"{existing} (already exists, left untouched)")]
+    assert entry_paths(root) == [p for p in ALL_CREATED if p != existing]
+    assert "mine" not in "\n".join(out)
+    after = snap(root, with_mtime=True)
+    assert {k: after[k] for k in before} == before
+
+    code, out, err = runner.run(root, "remove")
+
+    assert code == 0 and err == ""
+    assert existing not in "\n".join(out) and "skills/mine" not in "\n".join(out)
+    assert snap(root, with_mtime=True) == before
+
+
+# ------------------------------------------------- the official tool's agy step
+
+
+def test_official_tool_command_lines(sdd_init, monkeypatch, tmp_path):
+    seen = []
+
+    def fake_run(command, **options):
+        seen.append((command, options["cwd"]))
+        return subprocess.CompletedProcess(command, 0, b"")
+
+    monkeypatch.setattr(sdd_init.subprocess, "run", fake_run)
+    for step in ("claude", "agy"):
+        sdd_init.run_official_tool(FAKE_VERSION, tmp_path, step)
+
+    uv = ["uv", "tool", "run", "--from", f"specify-cli=={FAKE_VERSION}"]
+    claude = "specify init --here --non-interactive --ignore-agent-tools --integration claude --script sh"
+    agy = "specify integration install agy --script sh --force"
+    assert seen == [(uv + claude.split(), tmp_path), (uv + agy.split(), tmp_path)]
+
+
+@pytest.mark.parametrize("step", ["claude", "agy"])
+def test_only_a_refused_agy_step_means_the_two_cannot_coexist(sdd_init, monkeypatch, tmp_path, step):
+    lines = [f"output {n}" for n in range(20)]
+    monkeypatch.setattr(
+        sdd_init.subprocess,
+        "run",
+        lambda command, **_: subprocess.CompletedProcess(command, 3, "\n".join(lines).encode()),
+    )
+
+    with pytest.raises(sdd_init.StepFailed) as info:
+        sdd_init.run_official_tool(FAKE_VERSION, tmp_path, step)
+
+    assert info.value.detail == "\n".join(lines[-15:])
+    if step == "agy":
+        assert type(info.value) is sdd_init.CannotCoexist
+        assert info.value.reason == "the official tool refused to add agy (exit code 3)"
+    else:
+        assert type(info.value) is sdd_init.StepFailed
+
+
+def test_agy_step_that_times_out_is_not_a_refusal(sdd_init, monkeypatch, tmp_path):
+    def fake_run(command, **options):
+        raise subprocess.TimeoutExpired(command, options["timeout"])
+
+    monkeypatch.setattr(sdd_init.subprocess, "run", fake_run)
+
+    with pytest.raises(sdd_init.StepFailed) as info:
+        sdd_init.run_official_tool(FAKE_VERSION, tmp_path, "agy")
+
+    assert type(info.value) is sdd_init.StepFailed
+    assert "did not finish in time" in info.value.reason
+
+
+# ------------------------------------------------------- they cannot coexist
+
+
+def refuse(module, _dest, step):
+    if step == "agy":
+        raise module.CannotCoexist("the official tool refused to add agy (exit code 1)", "last lines")
+
+
+def agy_writes(files: dict[str, str]):
+    return lambda _module, dest, step: write_tree(dest, files) if step == "agy" else None
+
+
+def agy_deletes(path: str):
+    return lambda _module, dest, step: (dest / path).unlink() if step == "agy" else None
+
+
+def no_skills(_module, dest, step):
+    shutil.rmtree(dest / {"claude": ".claude", "agy": ".agents"}[step])
+
+
+NOT_BOTH = f"{INTEGRATION_JSON} does not list both"
+CANNOT_COEXIST = {
+    "refused": (refuse, "the official tool refused to add agy (exit code 1)"),
+    "changed, first path is named": (
+        agy_writes({".specify/templates/plan-template.md": "x\n", ".specify/memory/constitution.md": "x\n"}),
+        "adding agy changed .specify/memory/constitution.md",
+    ),
+    "deleted": (
+        agy_deletes(".claude/skills/speckit-plan/SKILL.md"),
+        "adding agy changed .claude/skills/speckit-plan/SKILL.md",
+    ),
+    "claude only listed": (agy_writes({INTEGRATION_JSON: '{"installed_integrations": ["claude"]}'}), NOT_BOTH),
+    "agy only listed": (agy_writes({INTEGRATION_JSON: '{"installed_integrations": ["agy"]}'}), NOT_BOTH),
+    "no list": (agy_writes({INTEGRATION_JSON: "{}"}), NOT_BOTH),
+    "not an object": (agy_writes({INTEGRATION_JSON: "[]"}), NOT_BOTH),
+    "unparsable": (agy_writes({INTEGRATION_JSON: "{"}), NOT_BOTH),
+    "skill for agy only": (
+        agy_writes({".agents/skills/speckit-extra/SKILL.md": "x\n"}),
+        "speckit-extra is available to only one of them",
+    ),
+    "skill for claude only": (
+        agy_deletes(".agents/skills/speckit-specify/SKILL.md"),
+        "speckit-specify is available to only one of them",
+    ),
+    "no skills": (no_skills, "the official tool produced no speckit skills"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(CANNOT_COEXIST))
+def test_cannot_coexist_exits_4_and_changes_nothing(runner, make_project, name):
+    runner.after_step, reason = CANNOT_COEXIST[name]
+    root = project_with_own_files(make_project)
+    before = state_of(root)
+
+    code, out, err = runner.run(root, "init")
+
+    assert code == 4
+    assert out == [f"Spec Kit {FAKE_VERSION} cannot be set up for both Claude and agy: {reason}. Nothing was created."]
+    rows = err.splitlines()
+    assert rows[0] == f"error: {reason}"
+    assert rows[1:-1] == (["last lines"] if name == "refused" else [])
+    assert "not a network problem" in rows[-1]
+    assert "network connection" not in "\n".join(out) + err
+    assert state_of(root) == before
+    assert not runner.dests[0].exists()
+
+
+# ------------------------------------------------- two paths, one location
+
+
+@pytest.mark.parametrize(
+    "link, target",
+    [(".agents/skills", os.path.join("..", ".claude", "skills")), (".agents", ".claude")],
+)
+def test_linked_directories_stop_init_before_it_writes(runner, make_project, link, target):
+    root = make_project(git=True)
+    # One of the two files exists already: it would be skipped, and is still a conflict.
+    write_tree(root, {".claude/skills/speckit-plan/SKILL.md": "MINE\n"})
+    (root / link).parent.mkdir(exist_ok=True)
+    try:
+        (root / link).symlink_to(target, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("symbolic links cannot be created here")
+    before = state_of(root)
+
+    code, out, err = runner.run(root, "init")
+
+    assert code == 1 and out == []
+    assert err.splitlines() == [
+        "error: .agents/skills/speckit-plan/SKILL.md and .claude/skills/speckit-plan/SKILL.md are the same location "
+        "in this project, so Claude and agy would overwrite each other.",
+        "Nothing was changed. Remove the symbolic link, then run /sdd-init again.",
+    ]
+    assert state_of(root) == before
+    assert (root / link).is_symlink()
+
+
+# ------------------------------------------------- projects with Claude only
+
+
+@pytest.mark.parametrize("git", [True, False])
+def test_complete_claude_only_project_gets_the_agy_line(runner, sdd_init, make_project, monkeypatch, git):
+    root = make_project(git=git)
+    stay_outside_git(sdd_init, monkeypatch)  # only matters without git
+    runner.run(root, "init")
+    make_claude_only(root)
+    before = snap(root, with_mtime=True)
+    runner.forget()
+
+    code, out, err = runner.run(root, "init")
+
+    assert code == 0 and err == ""
+    assert out == [ALREADY, *([] if git else [GIT_UNKNOWN]), AGY_LINE]
+    assert runner.version_calls == 0 and runner.official_steps == []
+    assert snap(root, with_mtime=True) == before
+
+
+def test_staging_only_in_a_claude_only_project_ends_with_the_agy_line(runner, sdd_init, make_project, monkeypatch):
+    root = make_project(git=True)
+    init_with_failed_git_add(runner, sdd_init, root, monkeypatch)
+    make_claude_only(root)
+    runner.forget()
+
+    code, out, _ = runner.run(root, "init")
+
+    assert code == 0
+    assert out == [staged_line(p) for p in OFFICIAL_SH] + [
+        RESTAGED_ONLY,
+        git_added_line(len(OFFICIAL_SH), len(CLAUDE_FILES)),
+        *NEXT_LINES,
+        AGY_LINE,
+    ]
+    assert runner.official_steps == []
+    assert read_record(root)["init_options"] == {"integration": "claude", "script": "sh"}
+
+
+@pytest.mark.parametrize("record_status", ["complete", "applying"])
+def test_claude_only_project_is_finished_without_agy(runner, make_project, record_status):
+    root = make_project(git=True)
+    runner.run(root, "init")
+    make_claude_only(root)
+    record = read_record(root)
+    write_raw_record(root, {**record, "status": record_status})
+    (root / LAST).unlink()
+    runner.latest = "99.0.0"
+    runner.forget()
+
+    code, out, _ = runner.run(root, "init")
+
+    assert code == 0
+    assert of(out, "created") == [line("created", LAST)]
+    assert out[-3:] == [*NEXT_LINES, AGY_LINE]
+    assert runner.version_calls == 0
+    assert runner.official_versions == [FAKE_VERSION] and runner.official_steps == ["claude"]
+    assert read_record(root) == {**record, "status": "complete"}
+    assert not (root / ".agents").exists()
+
+
+@pytest.mark.parametrize("missing_file", [False, True])
+def test_claude_only_project_whose_commit_fails_still_gets_the_agy_line(
+    runner, sdd_init, make_project, monkeypatch, missing_file
+):
+    root = make_project(git=False)
+    with monkeypatch.context() as patch:
+        stay_outside_git(sdd_init, patch)
+        runner.run(root, "init")
+    make_claude_only(root)
+    if missing_file:
+        (root / LAST).unlink()
+    real_git = sdd_init.git
+
+    def git_without_commit(cwd, *args):
+        if "commit" in args:
+            return subprocess.CompletedProcess(["git", *args], 1, b"", b"error: commit refused\n")
+        return real_git(cwd, *args)
+
+    monkeypatch.setattr(sdd_init, "git", git_without_commit)
+
+    code, out, err = runner.run(root, "init")
+
+    assert code == 5 and "commit refused" in err
+    assert out[-3:] == [*NEXT_LINES, AGY_LINE]
+
+
+# ------------------------------------------- a failed write is taken back
+
+WRITE_FAILED = "error: writing into the project failed: disk full"
+UNDONE = [WRITE_FAILED, "Everything this run had written was undone. Fix the cause, then run /sdd-init again."]
+MIDDLE = ".specify/memory/constitution.md"
+STEPS = {
+    "first record": ("record", "applying"),
+    "middle copy": ("copy", MIDDLE),
+    "partial file": ("partial", MIDDLE),
+    "last copy": ("copy", LAST),
+    "after staging": ("stage", ""),
+    "last record": ("record", "complete"),
+}
+
+
+def run_broken(runner, sdd_init, monkeypatch, root: Path, step: tuple[str, str], error=OSError) -> list[str]:
+    """Run an init in which step fails with error, check how it ends and return the stderr lines."""
+    with monkeypatch.context() as patch:
+        break_step(sdd_init, patch, step, error("disk full"))
+        if error is KeyboardInterrupt:
+            with pytest.raises(KeyboardInterrupt):
+                runner.run(root, "init")
+            captured = runner.capsys.readouterr()
+            out, err = captured.out.splitlines(), captured.err
+        else:
+            code, out, err = runner.run(root, "init")
+            assert code == 1
+    assert out == []
+    return err.splitlines()
+
+
+@pytest.mark.parametrize("error", [OSError, KeyboardInterrupt])
+@pytest.mark.parametrize("step", sorted(STEPS))
+def test_failed_write_leaves_the_project_and_the_index_as_they_were(
+    runner, sdd_init, make_project, monkeypatch, step, error
+):
+    root = project_with_own_files(make_project)
+    before, before_times = state_of(root), snap(root, with_mtime=True)
+
+    err = run_broken(runner, sdd_init, monkeypatch, root, STEPS[step], error)
+
+    assert err == (UNDONE if error is OSError else [])
+    assert state_of(root) == before
+    assert snap(root, with_mtime=True) == before_times
+    assert not runner.dests[0].exists()
+
+    assert runner.run(root, "init")[0] == 0
+    assert read_record(root)["status"] == "complete"
+
+
+def test_failed_write_outside_git_creates_no_repository(runner, sdd_init, make_project, monkeypatch):
+    root = make_project(git=False)
+
+    assert run_broken(runner, sdd_init, monkeypatch, root, ("copy", LAST)) == UNDONE
+
+    assert list(root.iterdir()) == []
+
+
+@pytest.mark.parametrize("case", ["missing file", "killed before", "staging only"])
+def test_failed_write_in_an_initialized_project_restores_its_record(runner, sdd_init, make_project, monkeypatch, case):
+    root = make_project(git=True)
+    step = ("copy", LAST)
+    if case == "missing file":
+        runner.run(root, "init")
+        (root / LAST).unlink()
+    elif case == "killed before":
+        kill_init_at(runner, sdd_init, monkeypatch, root, MIDDLE)
+    else:
+        init_with_failed_git_add(runner, sdd_init, root, monkeypatch)
+        step = ("record", "complete")
+    before = state_of(root)
+
+    assert run_broken(runner, sdd_init, monkeypatch, root, step) == UNDONE
+
+    assert state_of(root) == before
+
+
+@pytest.mark.parametrize("error", [OSError, KeyboardInterrupt])
+def test_failed_undo_lists_the_paths_and_the_next_run_finishes(runner, sdd_init, make_project, monkeypatch, error):
+    root = make_project(git=True)
+    stuck = ".claude/skills/speckit-specify/SKILL.md"
+    real_delete = sdd_init.Undo._delete
+
+    def delete(self, path):
+        if path == stuck:
+            raise OSError("busy")
+        real_delete(self, path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sdd_init.Undo, "_delete", delete)
+        err = run_broken(runner, sdd_init, monkeypatch, root, ("record", "complete"), error)
+
+    assert err == [
+        WRITE_FAILED,
+        "Undoing it failed too. These paths may be incomplete:",
+        f"  {stuck}",
+        "Fix the cause, then run /sdd-init again; it finishes the work and never overwrites a file you changed.",
+    ]
+    assert read_record(root)["status"] == "applying"
+    assert {k for k in snap(root) if not k.endswith("/")} == {stuck, RECORD}
+    assert index(root) == {}
+    runner.latest = "99.0.0"
+    runner.forget()
+
+    code, out, _ = runner.run(root, "init")
+
+    assert code == 0
+    assert runner.version_calls == 0 and runner.official_versions == [FAKE_VERSION] * 2
+    assert of(out, "created") == [line("created", p) for p in ALL_CREATED if p != stuck]
+    assert of(out, "skipped") == []
+    assert read_record(root)["status"] == "complete" and entry_paths(root) == ALL_CREATED
+    assert index(root) == {p: "100755" for p in OFFICIAL_SH}

@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""Update the Spec Kit that sdd-init brought into the current project.
+"""Update the Spec Kit that sdd-init brought into the current project, for Claude and agy.
 
 Usage:
     uv run sdd_update.py      update to the latest stable Spec Kit
@@ -12,6 +12,10 @@ directory outside the project. Files nobody changed are replaced, created or
 removed; files somebody changed are left alone, and the new version is written
 next to them as a comparison copy under .specify/sdd-update/<path>.new.
 .specify/memory/ (the constitution) and specs/ are never touched.
+
+A project that only has Spec Kit for Claude gets agy's files as well, even when it
+already is at the latest release. When writing into the project fails, everything the
+run had written is undone.
 
 The record, the hashes, the version lookup, the official tool and the required
 tools all come from sdd-init's script, which is loaded from the sdd-init skill
@@ -54,6 +58,10 @@ BAD_RECORD = "Spec Kit was not updated: .specify/sdd-init.json cannot be used. N
 INTERRUPTED = (
     "Spec Kit was not updated: the setup by /sdd-init was interrupted. "
     "Run /sdd-init to finish it, then run /sdd-update again."
+)
+AGY_NOT_ADDED = (
+    "Agy: not added, because that would need a release as new as the project's. "
+    "Run /sdd-update again when there is one."
 )
 GIT_TAIL = "Review the update with git status, then commit it."
 GIT_NOT_A_REPO = (
@@ -123,13 +131,21 @@ def compare_versions(a: str, b: str) -> int:
     return (x > y) - (x < y)
 
 
-def decide(recorded: str, options: str | None, latest: str, status: str) -> str:
-    """newer, latest, interrupted or update, checked in that order (data-model.md, Versions)."""
+def decide(
+    recorded: str, options: str | None, latest: str, status: str, claude_only: bool = False, agy_started: bool = False
+) -> str:
+    """newer, latest, add-agy, interrupted or update, checked in that order (spec 018, data-model.md).
+
+    agy_started: the record already lists files under .agents/. Setting up Claude alone never
+    does that, so an unfinished record with such files is an interrupted add-agy.
+    """
     if compare_versions(recorded, latest) > 0 or (options is not None and compare_versions(options, latest) > 0):
         return "newer"
-    if compare_versions(recorded, latest) == 0:
-        return "latest" if status == "complete" else "interrupted"
-    return "update"
+    if compare_versions(recorded, latest) < 0:
+        return "update"
+    if claude_only and (status == "complete" or agy_started):
+        return "add-agy"
+    return "latest" if status == "complete" else "interrupted"
 
 
 def newer_of(recorded: str, options: str | None) -> str:
@@ -189,6 +205,7 @@ class Plan:
     new_hashes: dict[str, str] = field(default_factory=dict)
     origins: dict[str, str] = field(default_factory=dict)
     blocked: list[str] = field(default_factory=list)
+    same_location: tuple[str, str] | None = None  # two paths that are one place because of a linked directory
 
 
 def current_hash(S, root: Path, path: str) -> str | None:
@@ -200,13 +217,13 @@ def current_hash(S, root: Path, path: str) -> str | None:
 
 
 def make_plan(S, root: Path, record, version: str, sources: dict, origins: dict) -> Plan:
+    """Sort every file into what the update does with it, and find what has to stop the update."""
     plan = Plan(sources=dict(sources), origins=dict(origins))
     recorded = {e.path: e for e in record.entries}
     speckit_recorded = {e.path for e in record.entries if e.origin == "speckit"}
 
-    for path in sorted((set(sources) | speckit_recorded)):
-        if is_protected(path):
-            continue
+    paths = sorted(path for path in set(sources) | speckit_recorded if not is_protected(path))
+    for path in paths:
         exists = os.path.lexists(root / path)
         cur = current_hash(S, root, path) if exists else None
         rec = recorded[path].sha256 if path in recorded else None
@@ -245,6 +262,7 @@ def make_plan(S, root: Path, record, version: str, sources: dict, origins: dict)
         if os.path.lexists(target) and (copy not in old_copies or target.is_symlink() or not target.is_file()):
             blocked.add(copy)
     plan.blocked = sorted(blocked)
+    plan.same_location = S.same_location(root, [*paths, *plan.copies, S.RECORD_PATH])
     return plan
 
 
@@ -281,12 +299,16 @@ def cmd_update(S, resolve_version, run_official) -> int:
             return EXIT_UNAVAILABLE
 
         options = read_options_version(root)
-        decision = decide(record.speckit_version, options, latest, record.status)
+        claude_only = record.agents == S.CLAUDE_ONLY
+        agy_started = any(e.path.startswith(".agents/") for e in record.entries)
+        decision = decide(record.speckit_version, options, latest, record.status, claude_only, agy_started)
         if decision == "newer":
             print(
                 f"Spec Kit {newer_of(record.speckit_version, options)} is newer than the latest stable release "
                 f"{latest}. Nothing changed."
             )
+            if claude_only:
+                print(AGY_NOT_ADDED)
             return EXIT_OK
         if decision == "latest":
             return report_pending(S, root, record)
@@ -301,14 +323,15 @@ def cmd_update(S, resolve_version, run_official) -> int:
         try:
             out_dir = staging / "out"
             out_dir.mkdir()
-            run_official(latest, out_dir)
-            S._check_generated_version(out_dir, latest)
+            generated = S.generate(latest, out_dir, S.BOTH, run_official)
             if os.path.lexists(out_dir / S.RECORD_PATH):
                 raise S.StepFailed(f"the official tool produced {S.RECORD_PATH}, which belongs to sdd-init")
-            generated = S._generated_files(out_dir)
             for path in generated:
                 if path.startswith(COPIES_DIR):
                     raise S.StepFailed(f"the official tool produced {path}, which is where sdd-update keeps its copies")
+        except S.CannotCoexist as exc:
+            S.report_cannot_coexist(exc, latest, SKILL, "changed")
+            return EXIT_UNAVAILABLE
         except Exception as exc:
             S.report_unavailable(exc, SKILL, "changed")
             return EXIT_UNAVAILABLE
@@ -320,6 +343,14 @@ def cmd_update(S, resolve_version, run_official) -> int:
             origins[S.GITATTRIBUTES_PATH] = "sdd-init"
 
         plan = make_plan(S, root, record, latest, sources, origins)
+        if plan.same_location:
+            first, second = plan.same_location
+            print(
+                f"Spec Kit was not updated: {first} and {second} are the same location in this project. "
+                "Nothing was changed. Remove the symbolic link and run /sdd-update again."
+            )
+            S.report_same_location(plan.same_location, SKILL)
+            return EXIT_FAILED
         if plan.blocked:
             first = plan.blocked[0]
             print(f"Spec Kit was not updated: {first} is in the way. Nothing was changed. Move it away and run /sdd-update again.")
@@ -360,10 +391,14 @@ def report_pending(S, root: Path, record) -> int:
 def replace_file(source: Path, target: Path) -> None:
     """Write the new content next to target, give it source's mode, then swap it in."""
     temporary = target.with_name(target.name + REPLACE_SUFFIX)
-    with open(temporary, "wb") as handle:
-        handle.write(source.read_bytes())
-    shutil.copymode(source, temporary)
-    os.replace(temporary, target)
+    try:
+        with open(temporary, "wb") as handle:
+            handle.write(source.read_bytes())
+        shutil.copymode(source, temporary)
+        os.replace(temporary, target)
+    except (OSError, KeyboardInterrupt):
+        temporary.unlink(missing_ok=True)
+        raise
 
 
 def remove_file(target: Path) -> None:
@@ -410,44 +445,46 @@ def apply_update(S, root: Path, record, version: str, plan: Plan, new_scripts: l
         final.pop(path, None)
 
     result = S.Record(
-        "applying", record.speckit_version, list(applying.values()), sorted(new_dirs), record.repository_created
-    )
+        "applying", record.speckit_version, list(applying.values()), sorted(new_dirs),
+        record.repository_created, record.agents,
+    )  # fmt: skip
     staged, removed_dirs = [], set()
-    try:
-        S.write_record(root, result)
-        for copy in old_copies:
-            target = root / copy
-            if target.is_symlink() or target.is_file():
-                target.unlink()
-        for copy, path in sorted(plan.copies.items()):
-            (root / copy).parent.mkdir(parents=True, exist_ok=True)
-            write_copy(plan.sources[path], root / copy)
-        for path in plan.create:
-            (root / path).parent.mkdir(parents=True, exist_ok=True)
-            S.copy_new_file(plan.sources[path], root / path)
-        for path in plan.update:
-            replace_file(plan.sources[path], root / path)
-        for path in plan.remove:
-            remove_file(root / path)
-        for directory in sorted(new_dirs, key=lambda d: (-d.count("/"), d)):
-            target = root / directory
-            if target.is_dir() and not target.is_symlink() and not any(target.iterdir()):
-                os.rmdir(target)
-                removed_dirs.add(directory)
-        if in_git:
-            unstage_removed(S, root, [recorded[p] for p in plan.remove])
-            to_stage = sorted(set(pending) | {p for p in plan.create if p.endswith(".sh")})
-            staged = S.stage_executable(root, to_stage, final)
-        result = S.Record(
-            "complete", version, list(final.values()), sorted(new_dirs - removed_dirs), record.repository_created
-        )
-        S.write_record(root, result)
-    except OSError as exc:
-        S.error(f"error: writing into the project failed: {exc}", (
-            "Some files may already have been updated. Fix the cause, then run /sdd-update again; "
-            "it finishes the update and never overwrites a file you changed."
-        ))  # fmt: skip
-        return EXIT_FAILED
+    with S.Undo(root, result) as undo:
+        try:
+            undo.begin_record()
+            S.write_record(root, result)
+            for copy in old_copies:
+                target = root / copy
+                if target.is_symlink() or target.is_file():
+                    undo.save(copy)
+                    target.unlink()
+            for copy, path in sorted(plan.copies.items()):
+                undo.create(copy, lambda target, source=plan.sources[path]: write_copy(source, target))
+            for path in plan.create:
+                undo.create(path, lambda target, source=plan.sources[path]: S.copy_new_file(source, target))
+            for path in plan.update:
+                undo.save(path)
+                replace_file(plan.sources[path], root / path)
+            for path in plan.remove:
+                undo.save(path)
+                remove_file(root / path)
+            for directory in sorted(new_dirs, key=lambda d: (-d.count("/"), d)):
+                target = root / directory
+                if target.is_dir() and not target.is_symlink() and not any(target.iterdir()):
+                    undo.remove_dir(directory)
+                    removed_dirs.add(directory)
+            if in_git:
+                to_stage = sorted(set(pending) | {p for p in plan.create if p.endswith(".sh")})
+                undo.remember_index(to_stage + plan.remove)
+                unstage_removed(S, root, [recorded[p] for p in plan.remove])
+                staged = S.stage_executable(root, to_stage, final)
+            result = S.Record(
+                "complete", version, list(final.values()), sorted(new_dirs - removed_dirs),
+                record.repository_created, S.BOTH,
+            )  # fmt: skip
+            S.write_record(root, result)
+        except (OSError, KeyboardInterrupt) as exc:
+            return S.undo_failed_write(undo, exc, SKILL)
 
     warnings = S.scripts_without_lf_eol(root, new_scripts) if in_git else []
 
@@ -466,10 +503,18 @@ def apply_update(S, root: Path, record, version: str, plan: Plan, new_scripts: l
             "warning",
             f"{path} has no eol=lf rule in git; it will not run after a checkout that converts line endings",
         ))  # fmt: skip
+    adds_agy = record.agents == S.CLAUDE_ONLY
+    same_version = compare_versions(record.speckit_version, version) == 0
+    if adds_agy and same_version:
+        what = f"Spec Kit {version} now supports both Claude and agy"
+    else:
+        what = f"Spec Kit updated from {record.speckit_version} to {version}"
     print(
-        f"Spec Kit updated from {record.speckit_version} to {version}: {len(plan.update)} updated, "
+        f"{what}: {len(plan.update)} updated, "
         f"{len(plan.create)} created, {len(plan.remove)} removed, {len(plan.keep)} kept."
     )
+    if adds_agy and not same_version:
+        print(f"Agy: added, so both Claude and agy now use Spec Kit {version}.")
     if not in_git:
         print(GIT_NOT_A_REPO)
     elif staged:

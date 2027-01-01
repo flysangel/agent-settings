@@ -140,6 +140,75 @@ def test_readme_is_traditional_chinese_and_covers_the_contract():
     assert not EMAIL.search(content)
 
 
+def flatten(content: str) -> str:
+    return " ".join(content.split())
+
+
+def section(content: str, title: str) -> str:
+    """The body of the `## ` section whose heading contains the title."""
+    for part in re.split(r"^## ", content, flags=re.MULTILINE)[1:]:
+        heading, _, body = part.partition("\n")
+        if title.lower() in heading.lower():
+            return body
+    raise AssertionError(f"no section titled {title!r}")
+
+
+def test_skill_says_the_update_covers_claude_and_agy():
+    _, body = split_frontmatter(text(SKILL_MD))
+    flat = flatten(body)
+
+    assert "Claude and agy" in flat
+    # A project that has only Claude gets agy added.
+    assert "Claude only" in flat
+
+
+def test_skill_reports_the_agy_line():
+    _, body = split_frontmatter(text(SKILL_MD))
+
+    assert "`Agy:`" in section(body, "Report")
+
+
+def test_skill_does_not_work_around_a_failed_dual_setup():
+    _, body = split_frontmatter(text(SKILL_MD))
+    failure = flatten(section(body, "fails")).lower()
+
+    for needle in (
+        "cannot be set up for both",
+        "do not install the agy part",
+        "do not run `specify`",
+    ):
+        assert needle in failure, needle
+
+
+def test_skill_forbids_hand_edits_for_both_agents():
+    _, body = split_frontmatter(text(SKILL_MD))
+    flat = flatten(body)
+
+    for needle in ("`.claude/skills/", "`.agents/skills/"):
+        assert needle in flat, needle
+
+
+def test_readme_covers_claude_and_agy():
+    flat = flatten(text(README_MD))
+
+    for needle in (
+        "`.agents/skills/speckit-*`",
+        "兩家",
+        "只有 Claude",
+        "補上 agy",
+        "已是最新",
+        "還原",
+    ):
+        assert needle in flat, needle
+
+
+def test_readme_says_an_up_to_date_project_still_gets_agy():
+    # A paragraph, list item or table row that ties the latest version to adding agy.
+    blocks = re.split(r"\n\s*\n|\n(?=\s*[-|])", text(README_MD))
+
+    assert any("已是最新" in block and "補上 agy" in flatten(block) for block in blocks)
+
+
 def test_script_has_inline_metadata_without_dependencies():
     metadata = inline_metadata(text(SCRIPT))
 

@@ -118,6 +118,9 @@ Claude 與 agy 兩部分一起移除；agy 已經解除安裝時也一樣。
 | `/sdd-init` | 導入當下最新穩定版的 Spec Kit；既有檔案不會被覆蓋，重複執行不產生異動 |
 | `/sdd-init remove` | 移除 `/sdd-init` 建立且之後沒有被修改過的檔案；`specs/` 與你改過的檔案都會保留 |
 
+導入、更新與移除都同時涵蓋 Claude（`.claude/skills/speckit-*`）與 agy（`.agents/skills/speckit-*`），
+兩家使用同一版本，不需要安裝 agy。只有 Claude 的既有專案執行 `/sdd-update` 就會補上 agy。
+
 專案不在任何 git repository 內時，`/sdd-init` 會建立 repository，並產生一個只含導入檔案的初始 commit；
 你原有的檔案不會被提交，執行 `/sdd-drive` 前請自行提交。已在 repository 內時不建立也不 commit；
 無法確定是否在 repository 內時不建立，並說明原因。初始 commit 沿用你的 git 身分、預設分支、簽章與 hook，
@@ -150,7 +153,8 @@ Claude 與 agy 兩部分一起移除；agy 已經解除安裝時也一樣。
 
 沒有被修改的 Spec Kit 檔案會換成新版，新版新增的檔案會被建立，不再提供的會被移除；
 你改過的檔案保留不動，新版內容另存在 `.specify/sdd-update/<原路徑>.new` 供比對。
-`.specify/memory/`（constitution）與 `specs/` 永遠不動。已是最新穩定版時不產生任何異動。
+`.specify/memory/`（constitution）與 `specs/` 永遠不動。
+已是最新穩定版且兩家都有時不產生任何異動；只有 Claude 時仍會補上 agy。
 
 前置需求：專案已由 `/sdd-init` 導入；`uv`、`git`、`bash` 都在 `PATH` 上（Windows 的 `bash` 是 Git Bash）；
 可以連線到 PyPI。細節見 [claude/skills/sdd-update/README.md](claude/skills/sdd-update/README.md)。
