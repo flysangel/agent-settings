@@ -111,8 +111,8 @@ description: "sdd-drive 瘦身為判定與驗收的任務清單"
 ## Phase 7: Polish & Cross-Cutting Concerns
 
 - [X] T029 清理 `claude/skills/sdd-drive/scripts/sdd_drive.py` 中不再使用的常數、函式、訊息與匯入，更新用法文字與開頭說明
-- [ ] T030 執行 `uv run --with pytest pytest`，修正 `claude/skills/sdd-drive/scripts/sdd_drive.py` 與 `tests/unit/` 中的失敗直到全部通過，並確認路徑、換行與鎖的寫法在 Windows 與 Linux 一致（FR-021）
-- [ ] T031 依 `specs/019-sdd-drive-slim/quickstart.md` 第 2 節在暫存的 git 專案走過 CLI，不符合預期時修正 `claude/skills/sdd-drive/scripts/sdd_drive.py`
+- [X] T030 執行 `uv run --with pytest pytest`，修正 `claude/skills/sdd-drive/scripts/sdd_drive.py` 與 `tests/unit/` 中的失敗直到全部通過，並確認路徑、換行與鎖的寫法在 Windows 與 Linux 一致（FR-021）
+- [X] T031 依 `specs/019-sdd-drive-slim/quickstart.md` 第 2 節在暫存的 git 專案走過 CLI，不符合預期時修正 `claude/skills/sdd-drive/scripts/sdd_drive.py`
 
 ---
 

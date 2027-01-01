@@ -183,3 +183,15 @@ spec 已依紀錄判定完成時不適用這條規則。
 
 本 repo 正由**已部署的舊版** sdd-drive 執行。`~/.claude/skills/sdd-drive` 是複製品而不是連結，修改 repo 內的腳本不影響執行中的流程。
 因此實作期間 MUST NOT 重新部署；019 完成並合併後再由維護者部署，新版會依 R8 讀取本 repo 的舊紀錄。
+
+## R13. 實作時補充的決定
+
+- **R7 的重做規則多一個前提**：要重做的步驟所依據的檔案必須還在。tasks 需要 `plan.md`，implement 需要 `plan.md` 與 `tasks.md`；缺少時依檔案判定。
+  理由：implement 失敗後，維護者依 014 的說明刪除 `plan.md` 與 `tasks.md` 來重做 plan 時，若仍要求重做 implement，流程就無法繼續。判定只會退回較早的步驟，不會略過沒通過的步驟。
+- **`abandon` 不需要 `plan-inputs.json` 可讀取**：`clear` 在有未結束的步驟時會拒絕，若 `abandon` 也拒絕，就沒有出路。
+- **`start` 的機密檢查也涵蓋 `--model`**：兩者都會寫入紀錄。
+- **push 的檢查也看開始時的分支**：執行者可能在 commit 並 push 之後換到別的分支。
+- **工作說明一律列出 `plan-input.md` 受保護**，不再只在該檔存在時列出：新增這個檔案同樣會使驗收失敗，執行者必須事先知道。
+- **以 `git --no-optional-locks status` 查詢狀態**：一般的 `git status` 會順便更新 `.git/index`，與 `status` 只讀的規定不符。
+- **取得鎖時最多等 0.5 秒**：`status` 以短暫試鎖得知是否有人持有，不應讓同時執行的寫入指令誤判為 `locked`。
+- **腳本約 2400 行**，多於 plan 估計的 2000 行：增加的是舊紀錄轉換、快照檢查與兩家共用的工作說明。
