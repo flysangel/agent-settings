@@ -93,7 +93,7 @@ description: "Task list for 016-rename-agent-settings"
 ## Phase 6: Polish & Cross-Cutting Concerns
 
 - [X] T022 在 `tests/unit/test_repo_layout.py` 新增 FR-001 的檢查：`README.md`、`tools/`、`claude/`、`agy/`、`orca/` 的追蹤檔案中，`claude-settings`（含 `CLAUDE_SETTINGS`）只出現在 `README.md` 的舊名稱更新一節與 `tools/` 偵測舊安裝的程式
-- [ ] T023 執行 `uv run --with pytest pytest` 與 quickstart.md「檢查 repo 內容」的三項檢查（`home`→`claude` 全為 `R100`、既有 spec 沒有異動、舊名稱位置正確），修正 `tools/`、`tests/` 或 `README.md` 中發現的問題
+- [X] T023 執行 `uv run --with pytest pytest` 與 quickstart.md「檢查 repo 內容」的三項檢查（`home`→`claude` 全為 `R100`、既有 spec 沒有異動、舊名稱位置正確），修正 `tools/`、`tests/` 或 `README.md` 中發現的問題
 
 ---
 
