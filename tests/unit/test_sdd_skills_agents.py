@@ -132,3 +132,24 @@ def test_claude_still_only_lets_the_maintainer_start_it(skill):
 
     assert "\ndisable-model-invocation: true" in frontmatter
     assert f"Started only by the maintainer with /{skill}." in frontmatter
+
+
+# ------------------------------------------------------- both agents get all five; what comes next
+
+
+def test_both_agents_get_all_five_skills(deploy, tmp_path):
+    shared = deploy.scan_source(REPO_ROOT / "claude")
+    for_agy = deploy.agy_source(REPO_ROOT / "claude", shared, tmp_path)
+
+    for skill in SKILLS:
+        assert f"skills/{skill}/SKILL.md" in shared
+        assert f"plugins/agent-settings/skills/{skill}/SKILL.md" in for_agy
+
+
+@pytest.mark.parametrize("skill", ["sdd-grill", "sdd-rebuild"])
+def test_the_report_lists_both_next_steps_and_starts_neither(skill):
+    text = flat(text_of(skill))
+
+    assert "`/sdd-drive`" in text
+    assert "Project Supervisor" in text
+    assert "bot" in text
