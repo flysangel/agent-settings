@@ -33,8 +33,8 @@ US2 只新增 plugin 內的檔案與其測試，部署工具會自動帶上，�
 
 **Purpose**: 讓測試能決定「有沒有 agy」，並有 agy 的暫存來源與目標。
 
-- [ ] T001 在 `tests/conftest.py` 新增受控 `PATH` 與假 agy 的輔助函式（research R10）：從原 `PATH` 去掉含 `agy` 指令的資料夾，若因此找不到 `git`、`uv` 或 `bash`，讓它們仍可使用；假 agy 在 POSIX 是可執行的 `agy`，在 Windows 是 `agy.cmd`。`env` fixture 預設套用沒有 agy 的 `PATH`；`Env` 加上啟用假 agy 的方法、agy 來源 `tmp_path / "repo" / "agy" / "plugins"`（寫入小型的 `agent-settings/plugin.json`、`hooks.json`、`hooks/block_push.py`）、agy 目標 `home / ".gemini" / "config"` 與其安裝紀錄路徑
-- [ ] T002 在 `tests/e2e/_common.py` 讓 `make_source_repo` 一併放入 repo 的 `agy/`（忽略 `__pycache__`；此時 `agy/plugins/` 尚未齊全也能通過），`commit_change` 可修改 `claude/` 的檔案；`base_env` 改用 T001 的受控 `PATH`，預設沒有 agy，可用參數加入假 agy（依賴 T001）
+- [X] T001 在 `tests/conftest.py` 新增受控 `PATH` 與假 agy 的輔助函式（research R10）：從原 `PATH` 去掉含 `agy` 指令的資料夾，若因此找不到 `git`、`uv` 或 `bash`，讓它們仍可使用；假 agy 在 POSIX 是可執行的 `agy`，在 Windows 是 `agy.cmd`。`env` fixture 預設套用沒有 agy 的 `PATH`；`Env` 加上啟用假 agy 的方法、agy 來源 `tmp_path / "repo" / "agy" / "plugins"`（寫入小型的 `agent-settings/plugin.json`、`hooks.json`、`hooks/block_push.py`）、agy 目標 `home / ".gemini" / "config"` 與其安裝紀錄路徑
+- [X] T002 在 `tests/e2e/_common.py` 讓 `make_source_repo` 一併放入 repo 的 `agy/`（忽略 `__pycache__`；此時 `agy/plugins/` 尚未齊全也能通過），`commit_change` 可修改 `claude/` 的檔案；`base_env` 改用 T001 的受控 `PATH`，預設沒有 agy，可用參數加入假 agy（依賴 T001）
 
 **Checkpoint**: `uv run --with pytest pytest` 通過，行為不變。
 

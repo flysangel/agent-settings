@@ -7,6 +7,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from conftest import make_fake_agy, path_without_agy
+
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
 HOME_FILES = {
@@ -25,9 +27,10 @@ def git(cwd: Path, *args: str) -> None:
 
 
 def make_source_repo(root: Path) -> Path:
-    """A git repository holding the real tools/ and a small claude/."""
+    """A git repository holding the real tools/ and agy/, and a small claude/."""
     repo = root / "source"
-    shutil.copytree(REPO_ROOT / "tools", repo / "tools", ignore=shutil.ignore_patterns("__pycache__"))
+    for name in ("tools", "agy"):
+        shutil.copytree(REPO_ROOT / name, repo / name, ignore=shutil.ignore_patterns("__pycache__"))
     # Same line-ending rules as the real repository, so a Windows clone keeps LF.
     shutil.copy(REPO_ROOT / ".gitattributes", repo / ".gitattributes")
     for rel, content in HOME_FILES.items():
@@ -41,6 +44,7 @@ def make_source_repo(root: Path) -> Path:
 
 
 def commit_change(repo: Path, rel: str, content: str) -> None:
+    """Commit new content for a file of claude/."""
     (repo / "claude" / rel).write_bytes(content.encode("utf-8"))
     git(repo, "add", "-A")
     git(repo, "commit", "--quiet", "-m", "change")
@@ -52,8 +56,12 @@ def use_old_names(home: Path) -> None:
     (home / ".claude" / ".agent-settings").rename(home / ".claude" / ".claude-settings")
 
 
-def base_env(home: Path, repo: Path | None) -> dict[str, str]:
+def base_env(home: Path, repo: Path | None, agy: bool = False) -> dict[str, str]:
+    """The environment for a setup script. agy is not installed unless asked for, whatever this machine has."""
     env = dict(os.environ)
+    env["PATH"] = path_without_agy(home.parent / "shims")
+    if agy:
+        env["PATH"] = os.pathsep.join([str(make_fake_agy(home.parent / "agy-bin")), env["PATH"]])
     env["HOME"] = str(home)
     env["USERPROFILE"] = str(home)
     # Keep uv's cache outside the temporary home so runs stay fast.
