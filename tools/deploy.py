@@ -26,7 +26,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 EXIT_OK = 0
 EXIT_FAILURE = 1
@@ -186,9 +186,12 @@ class Manifest:
 class Layout:
     """Where one part (Claude or agy) is installed, and how its files are shown to the user."""
 
-    def __init__(self, target: Path, state_dir: str = STATE_DIR, prefix: str = "") -> None:
+    def __init__(
+        self, target: Path, state_dir: str = STATE_DIR, prefix: str = "", name: str = "~/.claude"
+    ) -> None:
         self.target = target
         self.prefix = prefix
+        self.name = name  # the target folder as shown to the user
         self.state = target / state_dir
         self.manifest = self.state / "manifest.json"
         self.backups = self.state / "backups"
@@ -208,7 +211,8 @@ class Layout:
 
 
 def agy_layout(claude_target: Path) -> Layout:
-    return Layout(claude_target.parent / ".gemini" / "config", prefix="~/.gemini/config/")
+    name = "~/.gemini/config"
+    return Layout(claude_target.parent / ".gemini" / "config", prefix=f"{name}/", name=name)
 
 
 def missing_dirs(layout: Layout, rels: list[str]) -> list[str]:
@@ -351,15 +355,22 @@ def migrate(layout: Layout, manifest: Manifest, clone: Move, record: Move) -> bo
 
 
 def check_folders(layout: Layout, rel: str, source: dict[str, bytes], manifest: Manifest) -> None:
-    """Stop when a file is where a folder is needed, unless this run deletes that file first."""
+    """Stop when a file is where a folder is needed, unless this run deletes that file first.
+
+    The search goes up to the first folder that exists, which may be above the target.
+    """
     parent = layout.file(rel).parent
     while not parent.is_dir():
         if os.path.lexists(parent):
-            blocker = "" if parent == layout.target else layout.rel(parent)
-            if blocker not in manifest.entries or blocker in source:
-                raise DeployError(f"a file is in the way of a folder: {layout.show(blocker) or '~/.claude'}")
-        if parent == layout.target:
-            break
+            if layout.target in parent.parents:
+                blocker = layout.rel(parent)
+                if blocker not in manifest.entries or blocker in source:
+                    raise DeployError(f"a file is in the way of a folder: {layout.show(blocker)}")
+            else:
+                shown = PurePosixPath(layout.name)
+                for _ in range(len(layout.target.parts) - len(parent.parts)):
+                    shown = shown.parent
+                raise DeployError(f"a file is in the way of a folder: {shown}")
         parent = parent.parent
 
 

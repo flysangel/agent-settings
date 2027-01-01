@@ -152,4 +152,4 @@ T009–T014 各改一個檔案，T008 完成後同時執行
 
 ## Phase 7: Convergence
 
-- [ ] T025 修正 `tools/deploy.py` 的 `check_folders`：目前只檢查到部分的目標資料夾為止，目標的上層（例如 `~/.gemini`）是檔案時不會在規劃時發現，Claude 部分全部寫入後 agy 部分才失敗（結束碼 1）；改為往上檢查到第一個存在的資料夾，在任何寫入之前以結束碼 1 停止並指出擋住的路徑，並在 `tests/unit/test_deploy_agy.py` 新增 `~/.gemini` 是檔案時（含 `--replace`）兩部分都沒有寫入的測試 per FR-008 (partial)
+- [X] T025 修正 `tools/deploy.py` 的 `check_folders`：目前只檢查到部分的目標資料夾為止，目標的上層（例如 `~/.gemini`）是檔案時不會在規劃時發現，Claude 部分全部寫入後 agy 部分才失敗（結束碼 1）；改為往上檢查到第一個存在的資料夾，在任何寫入之前以結束碼 1 停止並指出擋住的路徑，並在 `tests/unit/test_deploy_agy.py` 新增 `~/.gemini` 是檔案時（含 `--replace`）兩部分都沒有寫入的測試 per FR-008 (partial)

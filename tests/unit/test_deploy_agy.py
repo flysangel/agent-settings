@@ -337,6 +337,22 @@ def test_something_in_the_way_of_agy_stops_both_parts(env, existing, shown, args
     assert snapshot(env.home, with_mtime=True) == before
 
 
+@pytest.mark.parametrize("args", [(), ("--replace",)], ids=["install", "replace"])
+@pytest.mark.parametrize("blocker", [".gemini", ".gemini/config"], ids=["above-the-target", "target"])
+def test_a_file_at_or_above_the_agy_target_stops_both_parts(env, blocker, args):
+    write_tree(env.home, {blocker: "mine\n"})
+    env.install_agy()
+    before = snapshot(env.home, with_mtime=True)
+
+    env.capsys.readouterr()
+    code = env.deploy.main(list(args), source=env.source, target=env.target)
+    error = env.capsys.readouterr().err
+
+    assert code == 1
+    assert error.rstrip().endswith(f": ~/{blocker}")
+    assert snapshot(env.home, with_mtime=True) == before
+
+
 def test_a_file_that_becomes_a_folder_is_still_updated(env):
     write_tree(env.agy_source, {"agent-settings/extra": "a file\n"})
     env.install_agy()
