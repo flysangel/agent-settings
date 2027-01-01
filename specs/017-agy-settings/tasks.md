@@ -114,7 +114,7 @@ US2 只新增 plugin 內的檔案與其測試，部署工具會自動帶上，�
 
 - [X] T022 [P] 更新 `README.md`：agy 的內容與安裝位置（目錄表與目前狀態）、`agy` 須在 `PATH` 上（之後才安裝時再執行一次更新）、衝突與備份位置、移除、push 攔截只是第一層（research R7）
 - [X] T023 [P] 改寫 `agy/README.md`（繁體中文、此檔不部署）：plugin 的內容、安裝位置、攔截的規則與限制、派工方要設定 `AGENT_SETTINGS_WORKER=1` 與 `--no-server`
-- [ ] T024 執行 `uv run --with pytest pytest`，並確認 `git status` 沒有測試產生的檔案、`specs/` 其他目錄沒有異動；修正 `tools/`、`tests/`、`agy/` 或 `README.md` 中發現的問題
+- [X] T024 執行 `uv run --with pytest pytest`，並確認 `git status` 沒有測試產生的檔案、`specs/` 其他目錄沒有異動；修正 `tools/`、`tests/`、`agy/` 或 `README.md` 中發現的問題
 
 ---
 
