@@ -302,3 +302,7 @@ US3 與 US4 每個檔案各有相依順序，依編號進行。
 - [X] T083 在 `supervise.py` 的 `content_condition` 也檢查合併後的結果：PR 改動的檔案在分岔點與目前的 `origin/main` 內容不同，且 `main` 還沒有 PR 的內容時是 `fail` 並列出路徑，與 `holds_documents` 使用相同的規則並共用程式。目前維護者在自己的分支併入 `main`、捨棄其中不重疊的改動並重新交付後，`status` 是 `docs`，但直接執行 `gate --docs` 會通過，`merge --docs` 會由 GitHub 三方合併而保留已捨棄的改動。在 `tests/unit/test_supervise_git.py` 加測試：這個情境的 `gate --docs` 不通過且 `merge --docs` 不合併；依 `status` 再執行 `docs` 與 `deliver --docs` 後可以合併，`main` 的內容與維護者的 commit 逐位元組相同；T070 中仍可合併的情況維持通過 per FR-003、FR-009、SC-002
 - [X] T084 在 `check.py` 讓 `state.json` 的讀取與取代在 Windows 遇到短暫的 `PermissionError` 時重試：`observe` 讀取時沒有持有鎖，另一個專案的檢查可能同時執行 `os.replace`。重試有期限，其他系統的 `PermissionError` 照舊立即處理；讀取逾時不得當成沒有紀錄而覆寫其他專案的內容。在 `tests/unit/test_orca_bot.py` 以替身模擬讀取與取代各被拒絕兩次後成功，其他專案的紀錄都保留，且在非 Windows 不重試 per FR-018、constitution 原則 II
 - [X] T085 收尾：實作與 research.md R16、data-model.md、contracts/cli.md 或 contracts/merge-gate.md 的說明不同時更新文件；以 `uv run --with pytest --with pytest-xdist pytest -n 4` 執行全部測試；確認 T082 到 T084 要求的測試都存在 per FR-018
+
+## Phase 15: Convergence
+
+- [ ] T086 確認並記錄 `.github/workflows/ci.yml` 的 `test` job 改以 `pytest-xdist` 平行執行（`--with pytest-xdist`、`-n auto`）：目前 `plan.md` 仍寫 CI 的 `test` job 執行 `uv run --with pytest pytest` 同一指令，且「CI 設定不需要修改」，只有 commit 45b3410 的訊息說明原因（Windows 逐項執行超過一小時）。保留時更新 `plan.md` 的 Testing、Project Structure 與 Structure Decision，並在 `research.md` R13 記下決定、理由與沒有選擇的做法；不保留時還原該行。測試內容與兩個平台的範圍不變 per plan: Testing 與 Structure Decision (unrequested)
