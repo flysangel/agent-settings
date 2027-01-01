@@ -490,10 +490,12 @@ def command_handover(project: Path, options) -> dict:
         dirty = [path for path in changed_files(root) if is_document(path, lambda spec: spec not in finished)]
         if dirty:
             raise Failure("source-dirty", paths=[drive().clean_path(path) for path in dirty])
-        event, recorded = active_handover(work.events), False
-        if event is None or (event["commit"], event["workspace"]) != (commit, str(clone)):
+        event, recorded, specs = active_handover(work.events), False, {*theirs, *ours} - finished
+        same = event is not None and (event["commit"], event["workspace"]) == (commit, str(clone))
+        if not same or specs - set(event["specs"]):  # the second: new specs on main, and the maintainer wants them
+            specs |= set(event["specs"]) if same else set()
             event = work.add("handover", source=str(source), workspace=str(clone), commit=commit,
-                             specs=in_number_order({*theirs, *ours} - finished))
+                             specs=in_number_order(specs))
             recorded = True
     return {"project": work.path.stem, **{key: event[key] for key in ("source", "workspace", "commit", "specs")},
             "created": created, "recorded": recorded}
@@ -609,7 +611,7 @@ def changes(clone: Path, old: str, new: str) -> dict[str, tuple[tuple | None, tu
 
 
 def added_secrets(clone: Path, old: str, new: str) -> list[dict]:
-    """Where the added lines look like they hold a secret: file and line, never the line itself."""
+    """File and line of every added line that looks like it holds a secret, never the line itself."""
     done = call(["git", "-c", "core.quotepath=false", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv",
                  "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", old, new], clone)
     if done.returncode != 0:

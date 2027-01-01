@@ -4,23 +4,56 @@
 # ///
 """Automation precheck: exit 0 wakes the supervisor, exit 1 stays quiet.
 
-Read-only towards the project. Own state lives next to this skill, one entry per project.
+Without a record of supervise.py the project folder itself is watched. With one, its clone is: the end of the executor
+of a step and 30 minutes without progress wake too, and nothing does after the tracking was stopped.
+Read-only towards the project and the clone. Own state lives next to this skill, one entry per project.
 Usage: check.py <project path>
 """
 
 from __future__ import annotations
 
+import hashlib
+import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import NamedTuple
 
 STATE_FILE = Path(__file__).resolve().parent.parent / "state.json"
 STALL_SECONDS = 30 * 60
 REMIND_SECONDS = 6 * 3600
+ENDED = "worker-ended:"
+
+
+def load_supervise():
+    keep, sys.dont_write_bytecode = sys.dont_write_bytecode, True  # no __pycache__ in the folder of the bot
+    try:
+        path = Path(__file__).resolve().with_name("supervise.py")
+        spec = importlib.util.spec_from_file_location("sdd_watch_supervise", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    finally:
+        sys.dont_write_bytecode = keep
+
+
+supervise = load_supervise()
+
+
+class Look(NamedTuple):
+    """What one check found, before it is compared with the state. No fingerprint: nothing to wake for."""
+
+    fingerprint: str | None = None
+    second_look: bool = False
+    remind: bool = False
+    step: dict | None = None  # an open step whose progress decides, with its mark
+    mark: str = ""
+    running: bool = False  # its executor is known to work
 
 
 def run(project: Path, *cmd: str) -> subprocess.CompletedProcess:
@@ -39,14 +72,20 @@ def head(project: Path) -> str | None:
     return done.stdout.strip() if done.returncode == 0 else None
 
 
-def pull_requests(project: Path) -> list | None:
-    """Open PRs with a coarse check result, so the end of CI is a change. None when they cannot be told."""
+def pull_requests(project: Path, number: int | None = None) -> list | None:
+    """Open PRs, or the one with this number, with a coarse check result, so the end of CI is a change. None when they
+    cannot be told."""
+    fields = "number,mergeable,reviewDecision,statusCheckRollup"
     try:
-        done = run(project, "gh", "pr", "list", "--json", "number,mergeable,reviewDecision,statusCheckRollup")
+        if number is None:
+            done = run(project, "gh", "pr", "list", "--json", fields)
+        else:
+            done = run(project, "gh", "pr", "view", str(number), "--json", f"{fields},state")
         if done.returncode != 0:
             return None
+        found = json.loads(done.stdout)
         result = []
-        for pr in json.loads(done.stdout):
+        for pr in found if number is None else [found]:
             checks = [c.get("conclusion") or c.get("state") or "PENDING" for c in pr["statusCheckRollup"] or []]
             if any(c in ("PENDING", "EXPECTED") for c in checks):
                 bucket = "pending"
@@ -55,6 +94,8 @@ def pull_requests(project: Path) -> list | None:
             else:
                 bucket = "failed"
             result.append([pr["number"], bucket, pr["mergeable"] == "CONFLICTING", pr["reviewDecision"]])
+            if number is not None:
+                result[-1].append(pr.get("state"))  # the list holds only open ones
         return result
     except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, AttributeError):
         return None
@@ -63,36 +104,110 @@ def pull_requests(project: Path) -> list | None:
 def running_seconds(started: object) -> float:
     try:
         begun = datetime.fromisoformat(started.replace("Z", "+00:00"))
-        return (datetime.now(timezone.utc) - begun).total_seconds()
+        return (datetime.fromtimestamp(time.time(), timezone.utc) - begun).total_seconds()
     except (ValueError, TypeError, AttributeError):
         return 0  # the start is unknown
 
 
-def observe(project: Path) -> tuple[str | None, bool, bool]:
-    """Return (fingerprint, needs_second_look, remind). No fingerprint: a step is running normally."""
+def recorded_events(project: Path) -> list[dict] | None:
+    """The events of a project that was handed over, None for any other. Raises supervise.Unreadable."""
+    if not any(supervise.RECORDS.glob("*.jsonl")):
+        return None
+    try:
+        source = supervise.main_work_tree(project)
+    except (supervise.Failure, OSError):
+        source = None
+    path = supervise.record_path(source or project)
+    return supervise.read_events(path) if path.exists() else None
+
+
+def progress_mark(clone: Path, step: dict, dirty: list[str]) -> str:
+    """Changes with HEAD, the uncommitted files and the tasks."""
+    files = []
+    for name in dirty:
+        try:
+            found = (clone / name).stat()
+            files.append([name, found.st_size, found.st_mtime_ns])
+        except (OSError, ValueError):
+            files.append([name])
+    try:
+        text = (clone / "specs" / str(step.get("spec")) / "tasks.md").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        text = ""
+    boxes = re.findall(r"^\s*- \[([ xX])\] T\d{3,}\b", text, re.MULTILINE)
+    facts = [head(clone), files, len(boxes) - boxes.count(" "), len(boxes)]
+    return hashlib.sha256(json.dumps(facts).encode("utf-8")).hexdigest()
+
+
+def look_at_step(clone: Path, events: list[dict], step: dict, dirty: list[str]) -> Look:
+    state, worker = supervise.worker_state(events, step, clone)
+    if state == "ended":
+        return Look(f"{ENDED}{step.get('spec')}:{step.get('id')}:{worker['state'] or 'gone'}")
+    return Look(step=step, mark=progress_mark(clone, step, dirty), running=state == "running")
+
+
+def look_at(folder: Path, events: list[dict] | None = None) -> Look:
+    """Look at a project, or with events at the clone of a supervised one."""
     drive = Path.home() / ".claude/skills/sdd-drive/scripts/sdd_drive.py"
     try:
-        status = json.loads(run(project, "uv", "run", str(drive), "status").stdout)
+        status = json.loads(run(folder, "uv", "run", str(drive), "status").stdout)
         if not isinstance(status, dict):
             raise ValueError("not an object")
     except (ValueError, OSError, subprocess.SubprocessError) as error:
-        return f"status-unreadable:{type(error).__name__}", True, True
+        return Look(f"status-unreadable:{type(error).__name__}", second_look=True, remind=events is None)
+    if events is not None and status.get("open_step"):
+        return look_at_step(folder, events, status["open_step"], status.get("dirty") or [])
     if status.get("locked") or status.get("open_step"):
         # While the tests run there is no open step; holder tells when they started.
         step = status.get("open_step") or status.get("holder") or {}
         started = step.get("started_at")
-        if running_seconds(started) > STALL_SECONDS:
-            return f"stalled:{step.get('spec')}:{started}", False, False
-        return None, False, False
+        return Look(f"stalled:{step.get('spec')}:{started}" if running_seconds(started) > STALL_SECONDS else None)
+    if events is None:
+        pulls = pull_requests(folder)
+    else:
+        delivery = supervise.open_delivery(events)
+        pulls = pull_requests(folder, delivery["pr"]) if delivery else []
     following = status.get("next") or {}
     last = status.get("last_attempt") or {}
     fingerprint = json.dumps([
-        status.get("reason"), status.get("branch"), head(project),
+        status.get("reason"), status.get("branch"), head(folder),
         following.get("action"), following.get("spec"), following.get("phase"),
-        last.get("ended_at"), status.get("dirty"), pull_requests(project),
+        last.get("ended_at"), status.get("dirty"), pulls,
     ])
     # There is briefly no open step between two phases.
-    return fingerprint, True, True
+    return Look(fingerprint, second_look=True, remind=True)
+
+
+def observe(project: Path) -> Look:
+    try:
+        events = recorded_events(project)
+    except supervise.Unreadable:
+        return Look("records-unreadable", second_look=True)
+    if events is None:
+        return look_at(project)
+    handover = supervise.active_handover(events)
+    return look_at(Path(handover["workspace"]), events) if handover else Look()
+
+
+def stalled(saved: dict, look: Look) -> str | None:
+    """The fingerprint of an open step without progress. Keeps in the entry since when there is none."""
+    resumed = look.running and (saved.get("woken") or "").startswith(ENDED)
+    if resumed:
+        del saved["woken"]  # the next end wakes again
+    started = look.step.get("started_at")
+    step = f"{look.step.get('id')}:{started}:"
+    mark = step + look.mark
+    try:
+        before, since = str(saved["progress"]["mark"]), saved["progress"]["since"]
+        supervise.parse_time(since)
+    except (KeyError, TypeError, ValueError):
+        before, since = "", started
+    if resumed or (before.startswith(step) and before != mark):
+        since = supervise.format_time(time.time())  # the time spent waiting for input does not count either
+    elif before != mark:
+        since = started
+    saved["progress"] = {"mark": mark, "since": since}
+    return f"stalled:{look.step.get('spec')}:{since}" if running_seconds(since) > STALL_SECONDS else None
 
 
 def is_record(entry: object) -> bool:
@@ -130,14 +245,15 @@ def main(argv: list[str] | None = None) -> int:
         print("usage: check.py <project path>", file=sys.stderr)
         return 1
     project = Path(args[0]).resolve()
-    fingerprint, second_look, remind = observe(project)
+    look = observe(project)
     state = load_state()  # after the slow part: the check of another project may have written meanwhile
     saved = state.setdefault(str(project), {})
+    fingerprint = stalled(saved, look) if look.step else look.fingerprint
     wake = False
     if fingerprint is not None:
         known = saved.get("woken") == fingerprint
-        confirmed = not second_look or saved.get("seen") == fingerprint
-        overdue = remind and time.time() - saved.get("woken_at", 0) > REMIND_SECONDS
+        confirmed = not look.second_look or saved.get("seen") == fingerprint
+        overdue = look.remind and time.time() - saved.get("woken_at", 0) > REMIND_SECONDS
         wake = confirmed and (not known or overdue)
     saved["seen"] = fingerprint
     if wake:
