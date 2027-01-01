@@ -5,13 +5,14 @@
 | 目錄 | 內容 | 安裝位置 |
 |---|---|---|
 | `claude/` | Claude Code 的全域 `CLAUDE.md`，加上以 [Spec Kit](https://github.com/github/spec-kit) 進行規格驅動開發（SDD）的 skill | `~/.claude` |
-| `agy/` | agy（Antigravity）的設定，尚無內容 | 不安裝 |
+| `agy/` | agy（Antigravity）的 plugin `agent-settings`：與 Claude 相同的個人偏好，以及攔截 worker 的 push | `~/.gemini/config/plugins/agent-settings`（有安裝 agy 時） |
 | `orca/` | Orca bot 的設定，尚無內容 | 不安裝 |
 
 > **目前狀態**：部署工具（spec 001）已合併進 `main`，Linux 與 Windows 的 CI 都通過，下方的指令已可使用。
 > `claude/` 目前有全域 `CLAUDE.md`（spec 002）、`sdd-init` skill（spec 003）、`sdd-update` skill（spec 004）、`sdd-grill` skill（spec 005）、
 > `sdd-rebuild` skill（spec 007，spec 012 起改以舊專案的 constitution 與 spec 重建）與 `sdd-drive` skill（spec 008）；
 > `CLAUDE.md` 引用的 5 個 SDD skill 都已提供。
+> agy 已有相同的個人偏好與 push 攔截（spec 017）；SDD skill 目前在 agy 還不能使用。
 
 ## 安裝與更新
 
@@ -31,6 +32,11 @@ irm https://raw.githubusercontent.com/flysangel/agent-settings/main/tools/setup.
 
 指令會把 repo 取得到 `~/.agent-settings`，再把 `claude/` 的內容安裝到 `~/.claude`。
 再執行一次同一行指令就是更新；沒有變更時不會產生任何異動。
+
+`PATH` 上有 `agy` 時，同一行指令也把 agy 的部分安裝到 `~/.gemini/config/plugins/agent-settings`。
+沒有時輸出一行 `skipped`，其餘照常安裝，結束碼仍是 0；之後才安裝 agy，再執行一次同一行指令即可。
+agy 自己的全域檔案（`hooks.json`、`AGENTS.md`、`config.json`、`GEMINI.md`）不會被修改。
+兩邊的個人偏好都只來自 `claude/CLAUDE.md`。
 
 ## 從舊名稱 claude-settings 更新
 
@@ -54,6 +60,7 @@ irm https://raw.githubusercontent.com/flysangel/agent-settings/main/tools/setup.
 
 `~/.claude` 內有不是這個工具安裝的同名檔案，或這個工具安裝的檔案被你手動改過時，
 指令會列出所有衝突並停止，**不寫入任何檔案**。
+agy 的部分也一樣：兩部分會先一起檢查，任一部分有衝突，兩部分都不寫入。
 
 確定要取代時加上 `--replace`，原檔會先備份：
 
@@ -73,6 +80,8 @@ Windows PowerShell：
 |---|---|---|
 | 不是這個工具安裝的原檔 | `~/.claude/.agent-settings/backups/` | 還原到原位 |
 | 你對已安裝檔案的手動修改 | `~/.claude/.agent-settings/discarded/<時間>/` | 保留，不還原 |
+| agy 部分：不是這個工具安裝的原檔 | `~/.gemini/config/.agent-settings/backups/` | 還原到原位 |
+| agy 部分：你對已安裝檔案的手動修改 | `~/.gemini/config/.agent-settings/discarded/<時間>/` | 保留，不還原 |
 
 ## 移除
 
@@ -88,8 +97,17 @@ Windows PowerShell：
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/flysangel/agent-settings/main/tools/setup.ps1))) remove
 ```
 
-只刪除這個工具安裝的檔案，並還原備份的原檔；`~/.claude` 的其他內容不受影響。
+Claude 與 agy 兩部分一起移除；agy 已經解除安裝時也一樣。
+只刪除這個工具安裝的檔案，並還原備份的原檔；`~/.claude` 與 `~/.gemini/config` 的其他內容不受影響。
 `~/.agent-settings` 這份 clone 不會被刪除，需要時請自行刪除。
+
+## agy worker 的 push 攔截
+
+以 `AGENT_SETTINGS_WORKER=1` 啟動的 agy，或 agy 的 subagent，執行 git push 時會被拒絕並得知原因；
+維護者直接使用的 agy 不會被攔截。
+
+攔截只是第一層：hook 失敗或逾時時 agy 會放行，腳本內部或 git alias 裡的 push 也看不出來。
+是否發生過 push，仍由 `sdd-drive` 的驗收檢查判定。細節見 [agy/README.md](agy/README.md)。
 
 ## 在專案導入 Spec Kit
 

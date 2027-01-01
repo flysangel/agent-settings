@@ -1,5 +1,62 @@
 # agy
 
-這個目錄存放 agy（Antigravity）的設定。
+這個目錄存放 agy（Antigravity）的設定：一個名為 `agent-settings` 的 plugin，提供共用偏好與 push 攔截。
 
-內容尚未提供，目前執行安裝指令時不會安裝這個目錄的任何檔案。
+`agy/plugins/` 會部署到 `~/.gemini/config/plugins/`；本 README 不部署。
+
+## 部署的檔案
+
+位置相對於 `~/.gemini/config/plugins/agent-settings/`。
+
+| 檔案 | 來源 | 內容 |
+|---|---|---|
+| `plugin.json` | `agy/plugins/agent-settings/plugin.json` | 名稱、版本與說明 |
+| `hooks.json` | `agy/plugins/agent-settings/hooks.json` | push 攔截的 `PreToolUse` hook |
+| `hooks/block_push.py` | `agy/plugins/agent-settings/hooks/block_push.py` | 判斷是否攔截 |
+| `rules/AGENTS.md` | `claude/CLAUDE.md` | 與 Claude 共用的偏好，內容相同 |
+
+共用偏好只改 `claude/CLAUDE.md`。不要在本目錄新增 `rules/AGENTS.md`，否則同一個目標有兩個來源，部署工具會以錯誤停止。
+
+安裝與更新只在 `PATH` 上有 `agy` 時部署這部分；安裝紀錄與備份放在 `~/.gemini/config/.agent-settings/`。
+
+## 誰算 worker
+
+符合任一條件就是 worker：
+
+- 環境變數 `AGENT_SETTINGS_WORKER` 的值剛好是 `1`。
+- 呼叫來自 subagent，也就是 `conversationId` 與 `rootConversationId` 不同。
+
+你自己直接使用 agy 的主 agent 不會被攔截。你要求 push 而主 agent 交給 subagent 時會被拒絕，應改由主 agent 執行。
+
+## 攔截的規則
+
+只檢查 `run_command` 與 `send_command_input` 的參數文字（`toolSummary`、`toolAction` 除外）。
+
+| worker 的指令 | 是否攔截 |
+|---|---|
+| `git push`、`git.exe push`、`git -C path push` | 是 |
+| `cd x && git push`、`bash -c "git push"`、`powershell -Command "git push"` | 是 |
+| `git send-pack`、`git subtree push` | 是 |
+| `git commit -m "explain git push"` | 是（刻意多擋，改寫文字即可） |
+| `git stash push`、`git status`、`git commit -m "push later"` | 否 |
+| 內部會 push 的腳本、git alias | 否 |
+
+拒絕時會告訴 agent 原因：worker 不得 push，完成 commit 後回報即可。不攔截時不會代為允許，仍由 agy 的權限檢查決定。
+
+## 限制
+
+攔截只是第一層防線：
+
+- hook 執行失敗或逾時（30 秒）、`PATH` 上沒有 `uv`、plugin 被停用時，agy 會放行。
+- 看不到腳本內部、git alias 或以變數組成的指令所做的 push。
+
+因此派工的一方仍必須驗收是否發生 push，不能因為有攔截就省略。
+
+## 派工方要做的事
+
+啟動 agy worker 時：
+
+1. 設定環境變數 `AGENT_SETTINGS_WORKER=1`。
+2. 加上 `--no-server`。否則 hook 可能拿到共用 server 的環境變數，而不是這次派工設定的值。
+
+agy 主 agent 派出的 subagent 會自動辨識，不需要設定。
