@@ -103,8 +103,8 @@ US2 只新增 plugin 內的檔案與其測試，部署工具會自動帶上，�
 ### Implementation for User Story 3
 
 - [X] T019 [US3] 修改 `tools/deploy.py` 的 `remove`（research R3、R8，data-model.md「執行順序」「agy 部分的狀態」）：先規劃每個有安裝紀錄的部分，任一部分有衝突就全部列出並停止；依序移除 Claude、agy；不看 `agy` 是否存在；agy 的路徑加 `~/.gemini/config/` 前綴；合計 `Removed N files.`，各部分的 `Modified files were kept in ...` 分別輸出。同時修正 T018 在安裝與更新的衝突處理中發現的問題
-- [ ] T020 [P] [US3] 在 `tests/e2e/test_setup_sh.py` 新增啟用假 agy 時的衝突（兩部分都不寫入）與移除（還原 agy 原檔）測試
-- [ ] T021 [P] [US3] 在 `tests/e2e/test_setup_ps1.py` 新增與 T020 相同的測試
+- [X] T020 [P] [US3] 在 `tests/e2e/test_setup_sh.py` 新增啟用假 agy 時的衝突（兩部分都不寫入）與移除（還原 agy 原檔）測試
+- [X] T021 [P] [US3] 在 `tests/e2e/test_setup_ps1.py` 新增與 T020 相同的測試
 
 **Checkpoint**: 三個 user story 都可獨立驗證。
 

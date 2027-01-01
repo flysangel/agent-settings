@@ -92,6 +92,43 @@ def test_agy_is_installed_and_updated_with_claude(tmp_path):
     assert rules.read_bytes() == b"# Changed\n"
 
 
+def test_agy_conflict_stops_both_parts_and_remove_restores_the_original(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    repo = make_source_repo(tmp_path)
+    env = base_env(home, repo, agy=True)
+    config = home / ".gemini" / "config"
+    plugin = config / "plugins" / "agent-settings" / "plugin.json"
+    hooks = config / "hooks.json"
+    plugin.parent.mkdir(parents=True)
+    plugin.write_bytes(b"mine\n")
+    hooks.write_bytes(b"{}\n")
+
+    result = run(env)
+    assert result.returncode == 2, result.stderr
+    conflict = "conflict  ~/.gemini/config/plugins/agent-settings/plugin.json (not installed by this tool)"
+    assert conflict in result.stdout.splitlines()
+    assert plugin.read_bytes() == b"mine\n"
+    assert not (home / ".claude").exists()
+    assert not (config / ".agent-settings").exists()
+
+    result = run(env, "--replace")
+    assert result.returncode == 0, result.stderr
+    backup = config / ".agent-settings" / "backups" / "plugins" / "agent-settings" / "plugin.json"
+    assert backup.read_bytes() == b"mine\n"
+    assert plugin.read_bytes() == (repo / "agy" / "plugins" / "agent-settings" / "plugin.json").read_bytes()
+    assert (home / ".claude" / "CLAUDE.md").exists()
+
+    result = run(env, "remove")
+    assert result.returncode == 0, result.stderr
+    assert "restored  ~/.gemini/config/plugins/agent-settings/plugin.json" in result.stdout.splitlines()
+    assert not (home / ".claude").exists()
+    left = sorted(path.relative_to(config).as_posix() for path in config.rglob("*") if path.is_file())
+    assert left == ["hooks.json", "plugins/agent-settings/plugin.json"]
+    assert plugin.read_bytes() == b"mine\n"
+    assert hooks.read_bytes() == b"{}\n"
+
+
 def test_conflict_exit_code_and_replace_are_passed_through(tmp_path):
     home = tmp_path / "home"
     (home / ".claude").mkdir(parents=True)
