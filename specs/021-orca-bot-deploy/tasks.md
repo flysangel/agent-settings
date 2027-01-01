@@ -69,10 +69,10 @@
 
 ## Phase 6: Polish & Cross-Cutting Concerns
 
-- [ ] T019 [P] 改寫 `orca/README.md`（繁體中文）：內容、安裝位置、收回 bot 修改的作法、重建後以 `--replace` 恢復
-- [ ] T020 [P] 更新根目錄 `README.md`：bot 的內容、安裝位置、略過、衝突與移除；舊名稱 claude-settings 的章節不動
-- [ ] T021 [P] 更新 `tools/setup.sh` 與 `tools/setup.ps1` 檔頭註解，只改註解
-- [ ] T022 對照 `specs/021-orca-bot-deploy/quickstart.md`「自動測試」表逐列確認有測試涵蓋，缺少的補在 `tests/unit/test_deploy_orca.py` 或 `tests/unit/test_orca_bot.py`；逐檔確認 `orca/project-supervisor/` 沒有特定專案的名稱；執行 `uv run --with pytest pytest` 全部通過（依賴 T019 至 T021）
+- [X] T019 [P] 改寫 `orca/README.md`（繁體中文）：內容、安裝位置、收回 bot 修改的作法、重建後以 `--replace` 恢復
+- [X] T020 [P] 更新根目錄 `README.md`：bot 的內容、安裝位置、略過、衝突與移除；舊名稱 claude-settings 的章節不動
+- [X] T021 [P] 更新 `tools/setup.sh` 與 `tools/setup.ps1` 檔頭註解，只改註解
+- [X] T022 對照 `specs/021-orca-bot-deploy/quickstart.md`「自動測試」表逐列確認有測試涵蓋，缺少的補在 `tests/unit/test_deploy_orca.py` 或 `tests/unit/test_orca_bot.py`；逐檔確認 `orca/project-supervisor/` 沒有特定專案的名稱；執行 `uv run --with pytest pytest` 全部通過（依賴 T019 至 T021）
 
 ## Dependencies & Execution Order
 
