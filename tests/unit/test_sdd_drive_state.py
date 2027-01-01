@@ -350,7 +350,7 @@ def test_the_start_is_recorded(m, tmp_path):
     assert list(step) == ["tool", "schema", "attempt", "branch", "head", "refs", "protected", "plan_items", "tasks",
                           "tree"]
     assert (step["attempt"], step["branch"], step["head"]) == (1, SPEC, head_of(root))
-    assert list(step["refs"].values()) == [head_of(root)]
+    assert set(step["refs"].values()) == {head_of(root)}  # since git 2.48 origin/HEAD is there too
     assert (step["plan_items"], step["tasks"], step["tree"]) == ([], None, None)
     for rel in (".specify/memory/constitution.md", f"specs/{SPEC}/spec.md", ".specify/templates/plan-template.md",
                 ".claude/skills/speckit-plan/SKILL.md", ".agents/skills/speckit-plan/SKILL.md"):

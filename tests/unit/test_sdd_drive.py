@@ -833,7 +833,9 @@ def test_remote_refs_snapshot_changes_on_push(m, tmp_path):
     root = make_project(tmp_path)
     bare_remote(tmp_path, root)
     before = m.remote_refs(root)
-    assert before == {f"refs/remotes/origin/{branch_of(root)}": head_of(root)}
+    # Since git 2.48 a fetch also creates refs/remotes/origin/HEAD.
+    assert set(before) - {"refs/remotes/origin/HEAD"} == {f"refs/remotes/origin/{branch_of(root)}"}
+    assert set(before.values()) == {head_of(root)}
     write_tree(root, {"x.txt": "x"})
     commit_all(root)
     git_run(root, "push", "--quiet", "origin", "HEAD")
