@@ -913,6 +913,16 @@ def documents(work: Work) -> dict[str, tuple[str, str]]:
     return {path: document.theirs for path, document in open_ones.items()}
 
 
+def documents_left(work: Work) -> bool:
+    """Whether main still lacks documents, also those that are in conflict: the command docs tells about them."""
+    try:
+        return bool(documents(work))
+    except Failure as error:
+        if error.reason != "docs-conflict":
+            raise
+        return True
+
+
 def docs_branch(work: Work) -> str:
     delivery = open_delivery(work.events)
     if delivery is not None and delivery["spec"] is None:
@@ -1301,6 +1311,18 @@ def command_deliver(work: Work, options) -> dict:
 
 # ------------------------------------------------------------------ merge
 
+
+def is_merged(work: Work, spec: str, rows: dict[str, dict], on_main: dict[str, bool], started: list[str]) -> bool:
+    """Whether a spec is finished on main, no matter who merged it or how often: sdd-drive calls it done and nothing
+    of it is under way. on_main: what origin's main says, which the files of the clone may not show yet."""
+    return rows.get(spec, {}).get("state") == "done" and spec not in started and on_main.get(spec) is not False
+
+
+def merged_specs(work: Work, rows: dict[str, dict]) -> set[str]:
+    on_main, started = specs_at(work.workspace, f"origin/{MAIN}"), in_progress(work)
+    return {spec for spec in rows if is_merged(work, spec, rows, on_main, started)}
+
+
 MERGE_OPTIONS = {"MERGE": "--merge", "SQUASH": "--squash", "REBASE": "--rebase"}
 
 
@@ -1310,6 +1332,9 @@ def command_merge(work: Work, options) -> dict:
     clone = work.need_workspace()
     earlier = last_with(work.events, "merge", spec=options.spec)
     if open_delivery(work.events) is None and earlier is not None:
+        rows = {row["spec"]: row for row in drive_status(clone).get("specs") or []}
+        if options.spec not in merged_specs(work, rows) if options.spec else documents_left(work):
+            raise Failure("not-ready", "there is something new to merge that has no pull request yet")
         return {"merged": True, "pr": earlier["pr"], "head": earlier["head"], "main": branch_tip(clone, MAIN)}
     delivery = delivery_of(work, options.spec)
     sdd = refuse_unsettled(clone)
@@ -1378,12 +1403,7 @@ def needs_documents(work: Work, branch: str | None) -> bool:
         return False
     if in_progress(work):
         return False
-    try:
-        return bool(documents(work))
-    except Failure as error:
-        if error.reason != "docs-conflict":
-            raise
-        return True  # the command docs tells about it
+    return documents_left(work)
 
 
 def is_settled(work: Work, delivery: dict, pull: dict | None, nxt: dict, dirty: list) -> bool:
@@ -1457,7 +1477,7 @@ def command_status(work: Work, options) -> dict:
     delivery = open_delivery(work.events)
     pull = pull_request(clone, delivery["pr"]) if delivery else None
     action, worker = decide(work, sdd, delivery, pull)
-    merged = {e["spec"] for e in of_type(work.events, "merge")}
+    merged = merged_specs(work, {row["spec"]: row for row in sdd.get("specs") or []})
     return {
         "action": action,
         "specs": [{**row, "handed_over": row["spec"] in handover["specs"], "merged": row["spec"] in merged}
@@ -1526,15 +1546,13 @@ STATE_NAMES = {"not-started": "未開始", "planned": "已有 plan", "tasked": "
 
 
 def unmerged(work: Work, rows: dict[str, dict]) -> list[str]:
-    """The handed over specs that are not in main yet. One the maintainer merged without the bot counts as merged."""
-    merged, delivery = {e["spec"] for e in of_type(work.events, "merge")}, open_delivery(work.events)
-    return [spec for spec in work.handover["specs"] if spec not in merged and (
-        rows.get(spec, {}).get("state") != "done" or branch_tip(work.workspace, spec) is not None
-        or delivery is not None and delivery["spec"] == spec)]
+    """The handed over specs that are not in main yet."""
+    merged = merged_specs(work, rows)
+    return [spec for spec in work.handover["specs"] if spec not in merged]
 
 
-def progress_line(spec: str, rows: dict[str, dict], left: list[str]) -> str:
-    if spec not in left:
+def progress_line(spec: str, rows: dict[str, dict], merged: set[str]) -> str:
+    if spec in merged:
         return f"`{spec}`：已合併"
     row = rows.get(spec)
     if row is None:
@@ -1574,16 +1592,16 @@ def reported_events(work: Work) -> list[dict]:
     return [e for e in of_type(before, "delivery", "intervention", "adoption") if belongs(e)] + current
 
 
-def report_text(work: Work, kind: str, sdd: dict, left: list[str]) -> str:
+def report_text(work: Work, kind: str, sdd: dict) -> str:
     """Everything from the records, so that no intervention can be missing."""
     events, rows = reported_events(work), {row["spec"]: row for row in sdd.get("specs") or []}
     questions = {e["id"]: e for e in of_type(work.events, "question")}
     specs = {*work.handover["specs"], *(e["spec"] for e in of_type(events, "merge") if e["spec"])}
     deliveries = {e["pr"]: e for e in of_type(events, "delivery")}
-    current = open_delivery(work.events)
+    current, merged = open_delivery(work.events), merged_specs(work, rows)
     parts = [
         f"# {work.source.name}：{'結案回報' if kind == 'final' else '總回報'}\n",
-        bullets("Spec 進度", [progress_line(spec, rows, left) for spec in in_number_order(specs)]
+        bullets("Spec 進度", [progress_line(spec, rows, merged) for spec in in_number_order(specs)]
                 + ([f"sdd-drive 無法判定：{sdd['reason']}"] if "error" in sdd else [])),
         bullets("PR 與 CI", [pull_line(work.workspace, e, current is not None and current["pr"] == number)
                             for number, e in deliveries.items()]),
@@ -1611,7 +1629,7 @@ def command_report(work: Work, options) -> dict:
     if options.sent:
         return {"event": append_events(work.path, work.events, [
             {"type": "report", "kind": "final"}, {"type": "stop", "reason": "結案回報已送出"}])[0]}
-    text = report_text(work, options.kind, sdd, left)
+    text = report_text(work, options.kind, sdd)
     work.check(text)
     return {"text": text}
 

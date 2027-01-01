@@ -669,6 +669,18 @@ def test_the_same_commit_keeps_the_finished_specs_in_the_handover(make_bot):
     assert bot.ok("handover")["recorded"] is False
 
 
+def test_a_repeated_merge_of_the_documents_sees_the_new_ones(bot):
+    commit = hand_over_documents(bot, {ALPHA: "# Feature Specification: one\n"})
+    bring_in(bot, commit, [ALPHA])
+    earlier = bot.ok("merge", "--docs")
+    assert earlier["pr"] == 1
+    hand_over_documents(bot, {ALPHA: "# Feature Specification: two\n"})
+    bot.refused("not-ready", "merge", "--docs")
+    push_other(bot, {ALPHA: "# Feature Specification: three\n"})
+    bot.ok("sync")
+    bot.refused("not-ready", "merge", "--docs")  # also when they are in conflict
+
+
 # --------------------------------------------------------- sync
 
 def test_sync_follows_origin_only_when_nothing_would_be_lost(bot):

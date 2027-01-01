@@ -1211,3 +1211,44 @@ def test_a_report_with_something_private_is_refused(bot, make):
     result = bot.run("report", "--hourly")
     assert result.out["reason"] == ("secret" if value.startswith("ghp_") else "private")
     assert value not in result.raw.decode("utf-8") and "text" not in result.out
+
+
+def change_main(bot, files: dict[str, str]) -> None:
+    """The maintainer takes over what was merged and pushes a change to main."""
+    bot.git("pull", "--quiet", "--no-rebase", "origin", "main", cwd=bot.source)
+    bot.commit_source(files, push=True)
+
+
+def test_a_merged_spec_that_was_reopened_is_not_merged(bot):
+    first = bot.deliver_ready()
+    bot.ok("merge", "--spec", "001-alpha")
+    assert read_status(bot, "final-report")["specs"][0]["merged"] is True
+    tasks = "# Tasks\n\n- [x] T001 Do one\n- [x] T002 Do two\n- [ ] T003 Do three\n"
+    change_main(bot, {"specs/001-alpha/tasks.md": tasks})
+    assert bot.ok("handover")["specs"] == ["001-alpha"]
+
+    assert read_status(bot, "sync")["specs"][0]["merged"] is False  # before the clone shows the new main
+    assert bot.refused("not-ready", "report", "--final")["unmerged"] == ["001-alpha"]
+    bot.ok("sync")
+    assert read_status(bot, "start")["specs"][0]["merged"] is False
+    text = bot.ok("report", "--hourly")["text"]
+    assert "（任務 2/3）" in text and "- `001-alpha`：已合併" not in text
+    assert bot.refused("not-ready", "report", "--final")["unmerged"] == ["001-alpha"]
+    bot.refused("not-ready", "merge", "--spec", "001-alpha")  # not the result of the first time
+
+    second = bot.deliver_ready()
+    assert second != first
+    assert bot.ok("merge", "--spec", "001-alpha")["pr"] == second
+    assert read_status(bot, "final-report")["specs"][0]["merged"] is True
+    assert "`001-alpha`：已合併" in bot.ok("report", "--final")["text"]
+
+
+def test_a_spec_the_maintainer_merged_counts_as_merged(bot):
+    bot.ok("handover")
+    bot.commit_source(bot.spec_files("001-alpha", "done"), push=True)
+    bot.ok("sync")
+    assert read_status(bot, "test")["specs"][0]["merged"] is False  # sdd-drive decides, and has not tested it yet
+    assert bot.drive("test", "--spec", "001-alpha", "--agent", "claude")["passed"]
+    status = read_status(bot, "final-report")
+    assert status["specs"][0]["merged"] is True and not bot.events("merge")
+    assert "`001-alpha`：已合併" in bot.ok("report", "--final")["text"]
