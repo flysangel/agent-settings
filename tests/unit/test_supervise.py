@@ -1213,7 +1213,6 @@ def test_the_reports_tell_a_closed_pull_request_from_a_merged_one(bot):
         add_event(bot, "delivery", branch="b", spec=None, pr=number, head="0" * 40, files={})
         if kind:
             add_event(bot, kind, pr=number, spec=None, head="0" * 40, **more)
-    for command in (("report", "--hourly"),):
     text = bot.ok("report", "--hourly")["text"]
     assert "#1 `文件`：已合併 " in text and "#2 `文件`：已關閉 " in text and "#3 `文件`：等待合併；" in text
 
