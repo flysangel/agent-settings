@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 
-from conftest import DEFAULT_SOURCE, snapshot, write_tree
+import pytest
+
+from conftest import DEFAULT_SOURCE, GIT_IDENTITY, NEW_ORIGIN, OLD_ORIGIN, git_run, snapshot, write_tree
 
 
 def manifest(env) -> dict:
@@ -13,7 +16,7 @@ def manifest(env) -> dict:
 
 
 def installed_files(env) -> dict:
-    return {k: v for k, v in snapshot(env.target).items() if not k.startswith(".claude-settings")}
+    return {k: v for k, v in snapshot(env.target).items() if not k.startswith(".agent-settings")}
 
 
 # ------------------------------------------------------- US1: fresh install
@@ -221,7 +224,7 @@ def test_replace_backs_up_foreign_file(env):
     assert code == 0
     assert (env.state / "backups" / "CLAUDE.md").read_text(encoding="utf-8") == "mine\n"
     assert (env.target / "CLAUDE.md").read_text(encoding="utf-8") == DEFAULT_SOURCE["CLAUDE.md"]
-    assert env.lines(out, "backup") == ["backup    CLAUDE.md -> .claude-settings/backups/CLAUDE.md"]
+    assert env.lines(out, "backup") == ["backup    CLAUDE.md -> .agent-settings/backups/CLAUDE.md"]
     entry = next(e for e in manifest(env)["entries"] if e["path"] == "CLAUDE.md")
     assert entry["backup"] is True
 
@@ -403,3 +406,336 @@ def test_a_modified_file_of_a_removed_skill_is_a_conflict_and_nothing_changes(en
     assert code == 2
     assert env.lines(out, "conflict") == ["conflict  skills/sdd-old/README.md (modified since install)"]
     assert snapshot(env.target, with_mtime=True) == before
+
+
+# ------------------------------------- spec 016: installs made under the old name
+
+MIGRATED_CLONE = "migrated  ~/.claude-settings -> ~/.agent-settings"
+MIGRATED_RECORD = "migrated  ~/.claude/.claude-settings -> ~/.claude/.agent-settings"
+MIGRATED_ONLY = "Migrated. Files are already up to date."
+BOTH_CLONES = "conflict  ~/.claude-settings and ~/.agent-settings both exist"
+BOTH_RECORDS = "conflict  ~/.claude/.claude-settings and ~/.claude/.agent-settings both exist"
+KEEP_ONE = "Nothing was written. Keep only one of each pair, then run this again."
+OLD_TMP = ".claude-settings-tmp"
+
+
+def make_old_setup(env, *args: str) -> None:
+    """An old install record and an old clone. The install comes first: running it would migrate the clone."""
+    env.make_old_install(*args)
+    env.make_old_clone()
+
+
+def assert_only_new_names(env) -> None:
+    assert not env.old_state.exists()
+    assert not env.old_clone.exists()
+    assert (env.state / "manifest.json").is_file()
+    assert (env.clone / ".git").is_dir()
+
+
+def test_update_migrates_the_clone_and_the_record(env):
+    make_old_setup(env)
+    write_tree(env.old_clone, {"notes.txt": "mine\n"})
+    installed = installed_files(env)
+    record = snapshot(env.old_state)
+
+    code, out = env.run()
+
+    assert code == 0
+    assert out.splitlines() == [MIGRATED_CLONE, MIGRATED_RECORD, MIGRATED_ONLY]
+    assert_only_new_names(env)
+    assert snapshot(env.state) == record
+    assert {k: v for k, v in installed.items() if not k.startswith(".claude-settings")} == installed_files(env)
+    assert (env.clone / "notes.txt").read_bytes() == b"mine\n"
+    code, out = env.run()
+    assert code == 0
+    assert out.strip() == "Already up to date."
+
+
+def test_migration_also_applies_source_changes(env):
+    make_old_setup(env)
+    write_tree(env.source, {"CLAUDE.md": "# Changed\n"})
+
+    code, out = env.run()
+
+    assert code == 0
+    assert out.splitlines() == [MIGRATED_CLONE, MIGRATED_RECORD, "updated   CLAUDE.md", "Installed: 1 updated."]
+    assert_only_new_names(env)
+    assert (env.target / "CLAUDE.md").read_bytes() == b"# Changed\n"
+
+
+def test_migration_works_when_the_source_is_in_the_moved_clone(env):
+    make_old_setup(env)
+    env.source = env.old_clone / "claude"
+    write_tree(env.source, {**DEFAULT_SOURCE, "CLAUDE.md": "# Changed\n"})
+    git_run(env.old_clone, "add", "-A")
+    git_run(env.old_clone, *GIT_IDENTITY, "commit", "--quiet", "-m", "change")
+    head = git_run(env.old_clone, "rev-parse", "HEAD").strip()
+
+    code, _ = env.run()
+
+    assert code == 0
+    assert_only_new_names(env)
+    assert (env.target / "CLAUDE.md").read_bytes() == b"# Changed\n"
+    assert manifest(env)["repo_commit"] == head
+
+
+def test_remove_after_migration_restores_the_backup(env):
+    write_tree(env.target, {"CLAUDE.md": "original\n", "settings.json": "{}\n"})
+    before = snapshot(env.target)
+    make_old_setup(env, "--replace")
+    assert env.run()[0] == 0
+    assert (env.state / "backups" / "CLAUDE.md").read_bytes() == b"original\n"
+
+    code, out = env.run("remove")
+
+    assert code == 0
+    assert env.lines(out, "restored") == ["restored  CLAUDE.md"]
+    assert snapshot(env.target) == before
+
+
+def test_manual_edit_blocks_migration(env):
+    make_old_setup(env)
+    (env.target / "CLAUDE.md").write_bytes(b"edited by hand\n")
+    before = snapshot(env.home, with_mtime=True)
+
+    code, out = env.run()
+
+    assert code == 2
+    assert env.lines(out, "conflict") == ["conflict  CLAUDE.md (modified since install)"]
+    assert env.lines(out, "migrated") == []
+    assert snapshot(env.home, with_mtime=True) == before
+
+
+def test_replace_migrates_despite_a_manual_edit(env):
+    make_old_setup(env)
+    (env.target / "CLAUDE.md").write_bytes(b"edited by hand\n")
+
+    code, out = env.run("--replace")
+
+    assert code == 0
+    assert env.lines(out, "migrated") == [MIGRATED_CLONE, MIGRATED_RECORD]
+    assert_only_new_names(env)
+    assert [d.read_bytes() for d in (env.state / "discarded").rglob("CLAUDE.md")] == [b"edited by hand\n"]
+    assert " -> .agent-settings/discarded/" in env.lines(out, "discarded")[0]
+    assert (env.target / "CLAUDE.md").read_bytes() == DEFAULT_SOURCE["CLAUDE.md"].encode("utf-8")
+
+
+@pytest.mark.parametrize(
+    "args",
+    [(), ("--replace",), ("remove",), ("remove", "--replace")],
+    ids=["update", "update-replace", "remove", "remove-replace"],
+)
+@pytest.mark.parametrize(
+    "pairs, conflicts",
+    [
+        (("clone",), [BOTH_CLONES]),
+        (("state",), [BOTH_RECORDS]),
+        (("clone", "state"), [BOTH_CLONES, BOTH_RECORDS]),
+    ],
+    ids=["clone", "record", "both"],
+)
+def test_old_and_new_names_together_stop_everything(env, pairs, conflicts, args):
+    make_old_setup(env)
+    for name in pairs:
+        getattr(env, name).mkdir()
+    before = snapshot(env.home, with_mtime=True)
+
+    code, out = env.run(*args)
+
+    assert code == 2
+    assert out.splitlines() == [*conflicts, KEEP_ONE]
+    assert snapshot(env.home, with_mtime=True) == before
+
+
+@pytest.mark.parametrize("name, conflict", [("clone", BOTH_CLONES), ("state", BOTH_RECORDS)])
+def test_a_file_at_the_new_name_also_counts_as_existing(env, name, conflict):
+    make_old_setup(env)
+    getattr(env, name).write_bytes(b"something\n")
+    before = snapshot(env.home, with_mtime=True)
+
+    code, out = env.run()
+
+    assert code == 2
+    assert out.splitlines() == [conflict, KEEP_ONE]
+    assert snapshot(env.home, with_mtime=True) == before
+
+
+@pytest.mark.parametrize(
+    "rel",
+    [".claude-settings", ".claude-settings/notes.txt", ".claude/.claude-settings"],
+    ids=["clone-is-a-file", "clone-without-git", "record-is-a-file"],
+)
+def test_unrelated_items_with_the_old_name_are_left_alone(env, rel):
+    write_tree(env.home, {rel: "mine\n"})
+    env.clone.mkdir()
+
+    code, out = env.run()
+
+    assert code == 0
+    assert env.lines(out, "migrated") == []
+    assert (env.home / rel).read_bytes() == b"mine\n"
+    assert (env.state / "manifest.json").is_file()
+    # The new record now exists next to the unrelated item; that is not a conflict either.
+    code, out = env.run()
+    assert code == 0
+    assert out.strip() == "Already up to date."
+    assert (env.home / rel).read_bytes() == b"mine\n"
+
+
+@pytest.mark.parametrize("content", [b"{not json", None], ids=["corrupt", "missing"])
+def test_a_record_without_a_usable_manifest_is_moved_as_a_whole(env, content):
+    write_tree(env.target, {"CLAUDE.md": "original\n"})
+    env.make_old_install("--replace")
+    write_tree(env.old_state, {"discarded/20260101T000000Z/CLAUDE.md": "edited\n"})
+    if content is None:
+        (env.old_state / "manifest.json").unlink()
+    else:
+        (env.old_state / "manifest.json").write_bytes(content)
+
+    code, out = env.run()
+
+    assert code == 0
+    assert env.lines(out, "migrated") == [MIGRATED_RECORD]
+    assert sorted(l.split()[1] for l in env.lines(out, "adopted")) == sorted(DEFAULT_SOURCE)
+    assert not env.old_state.exists()
+    assert (env.state / "backups" / "CLAUDE.md").read_bytes() == b"original\n"
+    assert (env.state / "discarded" / "20260101T000000Z" / "CLAUDE.md").read_bytes() == b"edited\n"
+    assert manifest(env)["status"] == "complete"
+
+
+def test_interrupted_migration_continues_with_the_record(env):
+    make_old_setup(env)
+    env.old_clone.rename(env.clone)
+
+    code, out = env.run()
+
+    assert code == 0
+    assert out.splitlines() == [MIGRATED_RECORD, MIGRATED_ONLY]
+    assert_only_new_names(env)
+
+
+def test_record_migrates_when_there_is_no_clone(env):
+    env.make_old_install()
+
+    code, out = env.run()
+
+    assert code == 0
+    assert out.splitlines() == [MIGRATED_RECORD, MIGRATED_ONLY]
+    assert not env.old_state.exists()
+    assert not env.clone.exists()
+
+
+def test_clone_migrates_when_the_record_is_already_new(env):
+    env.run()
+    env.make_old_clone()
+
+    code, out = env.run()
+
+    assert code == 0
+    assert out.splitlines() == [MIGRATED_CLONE, MIGRATED_ONLY]
+    assert_only_new_names(env)
+
+
+def test_migration_deletes_leftover_temporary_files(env):
+    env.make_old_install()
+    unrelated = "notes.txt" + OLD_TMP
+    write_tree(env.target, {
+        "CLAUDE.md" + OLD_TMP: "half",
+        "skills/sdd-init/SKILL.md" + OLD_TMP: "half",
+        ".claude-settings/manifest.json" + OLD_TMP: "half",
+        unrelated: "mine\n",
+    })
+
+    code, _ = env.run()
+
+    assert code == 0
+    assert [rel for rel in snapshot(env.target) if rel.endswith(OLD_TMP)] == [unrelated]
+    assert (env.target / unrelated).read_bytes() == b"mine\n"
+
+
+@pytest.mark.parametrize(
+    "origin, expected",
+    [
+        (OLD_ORIGIN, NEW_ORIGIN),
+        ("https://example.invalid/fork/claude-settings.git", "https://example.invalid/fork/claude-settings.git"),
+        ("git@github.com:flysangel/claude-settings.git", "git@github.com:flysangel/claude-settings.git"),
+    ],
+    ids=["old-default", "fork", "ssh"],
+)
+def test_only_the_old_default_origin_is_rewritten(env, origin, expected):
+    env.make_old_install()
+    env.make_old_clone(origin)
+
+    code, _ = env.run()
+
+    assert code == 0
+    assert env.origin_of(env.clone) == expected
+
+
+def test_failed_clone_move_changes_nothing_in_the_target(env, monkeypatch):
+    make_old_setup(env)
+    write_tree(env.source, {"CLAUDE.md": "# Changed\n"})
+    before = snapshot(env.target, with_mtime=True)
+    real_rename = env.deploy.os.rename
+
+    def refuse_the_clone(src, dst, **kwargs):
+        if Path(src) == env.old_clone:
+            raise PermissionError(13, "Permission denied", str(src), None, str(dst))
+        return real_rename(src, dst, **kwargs)
+
+    env.capsys.readouterr()
+    with monkeypatch.context() as patch:
+        patch.setattr(env.deploy.os, "rename", refuse_the_clone)
+        code = env.deploy.main([], source=env.source, target=env.target)
+    captured = env.capsys.readouterr()
+
+    assert code == 1
+    assert captured.err.startswith("error: could not move ~/.claude-settings to ~/.agent-settings: ")
+    assert "Leave that folder, close programs using it, then run this again." in captured.err
+    assert env.lines(captured.out, "migrated") == []
+    for text in (captured.out, captured.err):
+        assert str(env.home) not in text
+        assert "\\" not in text
+    assert snapshot(env.target, with_mtime=True) == before
+    assert (env.old_clone / ".git").is_dir()
+    assert not env.clone.exists()
+
+    code, out = env.run()
+    assert code == 0
+    assert env.lines(out, "migrated") == [MIGRATED_CLONE, MIGRATED_RECORD]
+    assert_only_new_names(env)
+
+
+def test_remove_uses_the_old_record_without_migrating(env):
+    write_tree(env.target, {"CLAUDE.md": "original\n", "settings.json": "{}\n"})
+    before = snapshot(env.target)
+    make_old_setup(env, "--replace")
+    clone = snapshot(env.old_clone, with_mtime=True)
+
+    code, out = env.run("remove")
+
+    assert code == 0
+    assert env.lines(out, "migrated") == []
+    assert env.lines(out, "restored") == ["restored  CLAUDE.md"]
+    assert snapshot(env.target) == before
+    assert snapshot(env.old_clone, with_mtime=True) == clone
+    assert not env.clone.exists()
+
+
+def test_files_discarded_by_removing_an_old_install_migrate_with_the_next_install(env):
+    env.make_old_install()
+    (env.target / "CLAUDE.md").write_bytes(b"edited by hand\n")
+
+    code, out = env.run("remove", "--replace")
+
+    assert code == 0
+    assert " -> .claude-settings/discarded/" in env.lines(out, "discarded")[0]
+    assert out.splitlines()[-1] == "Modified files were kept in .claude-settings/discarded."
+    assert not env.state.exists()
+
+    code, out = env.run()
+
+    assert code == 0
+    assert env.lines(out, "migrated") == [MIGRATED_RECORD]
+    assert not env.old_state.exists()
+    assert [d.read_bytes() for d in (env.state / "discarded").rglob("CLAUDE.md")] == [b"edited by hand\n"]
