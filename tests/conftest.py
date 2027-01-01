@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -86,13 +87,57 @@ DEFAULT_SOURCE = {
 }
 
 
+# What the repo keeps under agy/plugins/, in a small version.
+DEFAULT_AGY_SOURCE = {
+    "agent-settings/plugin.json": '{"name": "agent-settings"}\n',
+    "agent-settings/hooks.json": "{}\n",
+    "agent-settings/hooks/block_push.py": "print('{}')\n",
+}
+
+
+def path_without_agy(shims: Path) -> str:
+    """The current PATH without any folder that has an agy command.
+
+    Such a folder can also hold commands the tests need (uv is often installed next to agy); those
+    stay available through shims, a folder this function creates.
+    """
+    folders = [f for f in os.environ.get("PATH", "").split(os.pathsep) if f]
+    kept = os.pathsep.join(f for f in folders if not shutil.which("agy", path=f))
+    shims.mkdir(parents=True, exist_ok=True)
+    for name in ("git", "uv", "bash"):
+        original = shutil.which(name)
+        if original is None or shutil.which(name, path=kept):
+            continue
+        shim = shims / Path(original).name
+        if shim.exists():
+            continue
+        if os.name == "nt":
+            shutil.copy2(original, shim)  # symbolic links need extra rights on Windows
+        else:
+            shim.symlink_to(original)
+    return os.pathsep.join([str(shims), kept])
+
+
+def make_fake_agy(folder: Path) -> Path:
+    """Create an agy command in folder. It is only ever looked up; running it fails."""
+    folder.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":
+        (folder / "agy.cmd").write_bytes(b"@exit /b 1\r\n")
+    else:
+        command = folder / "agy"
+        command.write_bytes(b"#!/bin/sh\nexit 1\n")
+        command.chmod(0o755)
+    return folder
+
+
 OLD_ORIGIN = "https://github.com/flysangel/claude-settings.git"
 NEW_ORIGIN = "https://github.com/flysangel/agent-settings.git"
 
 
 class Env:
-    def __init__(self, deploy, tmp_path: Path, capsys):
+    def __init__(self, deploy, tmp_path: Path, capsys, monkeypatch):
         self.deploy = deploy
+        self.monkeypatch = monkeypatch
         self.home = tmp_path / "home"
         self.home.mkdir()
         self.source = tmp_path / "repo" / "claude"
@@ -102,8 +147,22 @@ class Env:
         # The names used before the project was renamed (spec 016).
         self.old_state = self.target / ".claude-settings"
         self.old_clone = self.home / ".claude-settings"
+        self.agy_source = tmp_path / "repo" / "agy" / "plugins"
+        self.agy_target = self.home / ".gemini" / "config"
+        self.agy_state = self.agy_target / ".agent-settings"
         self.capsys = capsys
         write_tree(self.source, DEFAULT_SOURCE)
+        write_tree(self.agy_source, DEFAULT_AGY_SOURCE)
+        # Whether agy is installed never depends on the machine: it is not, until a test says so.
+        self._path = path_without_agy(tmp_path / "shims")
+        self._agy_bin = make_fake_agy(tmp_path / "agy-bin")
+        self.uninstall_agy()
+
+    def install_agy(self) -> None:
+        self.monkeypatch.setenv("PATH", os.pathsep.join([str(self._agy_bin), self._path]))
+
+    def uninstall_agy(self) -> None:
+        self.monkeypatch.setenv("PATH", self._path)
 
     def run(self, *args: str) -> tuple[int, str]:
         self.capsys.readouterr()
@@ -132,7 +191,7 @@ class Env:
 
 @pytest.fixture
 def env(deploy, tmp_path, capsys, monkeypatch):
-    e = Env(deploy, tmp_path, capsys)
+    e = Env(deploy, tmp_path, capsys, monkeypatch)
     monkeypatch.setenv("HOME", str(e.home))
     monkeypatch.setenv("USERPROFILE", str(e.home))
     return e

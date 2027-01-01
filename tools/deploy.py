@@ -2,7 +2,10 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""Deploy the contents of claude/ into ~/.claude.
+"""Deploy claude/ into ~/.claude and, when agy is installed, the agy plugin into ~/.gemini/config.
+
+The plugin is agy/plugins/ plus the shared preferences (claude/CLAUDE.md) as its rules file. Both parts
+are planned before anything is written, so a conflict in one of them leaves both untouched.
 
 Usage:
     uv run tools/deploy.py                   install or update
@@ -21,8 +24,10 @@ import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Collection
+from dataclasses import dataclass
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 EXIT_OK = 0
 EXIT_FAILURE = 1
@@ -40,6 +45,9 @@ OLD_STATE_DIR = ".claude-settings"
 OLD_CLONE_DIR = ".claude-settings"
 OLD_TMP_SUFFIX = ".claude-settings-tmp"
 OLD_DEFAULT_ORIGIN = "https://github.com/flysangel/claude-settings.git"
+
+AGY_RULES = "plugins/agent-settings/rules/AGENTS.md"  # in agy's target; the content is claude/CLAUDE.md
+AGY_SKIPPED = "agy (no agy command on PATH; install agy, then run this again)"
 
 IGNORED_NAMES = {".gitkeep", "__pycache__"}  # files or folders, at any depth
 
@@ -74,6 +82,17 @@ def scan_source(source: Path) -> dict[str, bytes]:
         rel = path.relative_to(source)
         if path.is_file() and IGNORED_NAMES.isdisjoint(rel.parts):
             files[rel.as_posix()] = path.read_bytes()
+    return files
+
+
+def agy_source(source: Path, shared: dict[str, bytes]) -> dict[str, bytes]:
+    """The files of the agy part, keyed by their path in agy's target. source is the claude/ folder."""
+    files = {f"plugins/{rel}": data for rel, data in scan_source(source.parent / "agy" / "plugins").items()}
+    if AGY_RULES in files:
+        raise DeployError(f"two sources for one file: agy/{AGY_RULES} and claude/CLAUDE.md")
+    if "CLAUDE.md" not in shared:
+        raise DeployError("the shared preferences are missing: claude/CLAUDE.md")
+    files[AGY_RULES] = shared["CLAUDE.md"]
     return files
 
 
@@ -166,8 +185,14 @@ class Manifest:
 
 
 class Layout:
-    def __init__(self, target: Path, state_dir: str = STATE_DIR) -> None:
+    """Where one part (Claude or agy) is installed, and how its files are shown to the user."""
+
+    def __init__(
+        self, target: Path, state_dir: str = STATE_DIR, prefix: str = "", name: str = "~/.claude"
+    ) -> None:
         self.target = target
+        self.prefix = prefix
+        self.name = name  # the target folder as shown to the user
         self.state = target / state_dir
         self.manifest = self.state / "manifest.json"
         self.backups = self.state / "backups"
@@ -181,6 +206,14 @@ class Layout:
 
     def rel(self, path: Path) -> str:
         return path.relative_to(self.target).as_posix()
+
+    def show(self, item: str | Path) -> str:
+        return self.prefix + (item if isinstance(item, str) else self.rel(item))
+
+
+def agy_layout(claude_target: Path) -> Layout:
+    name = "~/.gemini/config"
+    return Layout(claude_target.parent / ".gemini" / "config", prefix=f"{name}/", name=name)
 
 
 def missing_dirs(layout: Layout, rels: list[str]) -> list[str]:
@@ -223,7 +256,7 @@ def set_aside(layout: Layout, rel: str, stamp: str) -> None:
     dest = layout.discarded.joinpath(stamp, *rel.split("/"))
     dest.parent.mkdir(parents=True, exist_ok=True)
     os.replace(layout.file(rel), dest)
-    emit("discarded", f"{rel} -> {layout.rel(dest)}")
+    emit("discarded", f"{layout.show(rel)} -> {layout.show(dest)}")
 
 
 def restore_backup(layout: Layout, rel: str) -> None:
@@ -232,7 +265,7 @@ def restore_backup(layout: Layout, rel: str) -> None:
         dest = layout.file(rel)
         dest.parent.mkdir(parents=True, exist_ok=True)
         os.replace(backup, dest)
-        emit("restored", rel)
+        emit("restored", layout.show(rel))
 
 
 def report_conflicts(conflicts: list[tuple[str, str]]) -> int:
@@ -322,13 +355,45 @@ def migrate(layout: Layout, manifest: Manifest, clone: Move, record: Move) -> bo
 # ---------------------------------------------------------------- install
 
 
+def check_folders(layout: Layout, rel: str, source: Collection[str], manifest: Manifest) -> None:
+    """Stop when a file is where a folder is needed, unless this run deletes that file first.
+
+    The search goes up to the first folder that exists, which may be above the target.
+    """
+    parent = layout.file(rel).parent
+    while not parent.is_dir():
+        if os.path.lexists(parent):
+            if layout.target in parent.parents:
+                blocker = layout.rel(parent)
+                if blocker not in manifest.entries or blocker in source:
+                    raise DeployError(f"a file is in the way of a folder: {layout.show(blocker)}")
+            else:
+                shown = PurePosixPath(layout.name)
+                for _ in range(len(layout.target.parts) - len(parent.parts)):
+                    shown = shown.parent
+                raise DeployError(f"a file is in the way of a folder: {shown}")
+        parent = parent.parent
+
+
+def check_record(layout: Layout, source: dict[str, bytes], manifest: Manifest, foreign: list[str]) -> None:
+    """Stop when something is in the way of the install record or of a backup this run may write."""
+    backups = [layout.backup(rel) for rel in foreign]
+    for path in (layout.manifest, *backups):
+        if path.is_dir():
+            raise DeployError(f"a directory is in the way of a file: {layout.show(path)}")
+    # The names below backups/ and discarded/ only stand for any file in those folders.
+    for path in (layout.manifest, layout.backups / "file", layout.discarded / "file", *backups):
+        check_folders(layout, layout.rel(path), source, manifest)
+
+
 def plan_install(layout: Layout, source: dict[str, bytes], manifest: Manifest) -> dict[str, str]:
     """Classify every path without touching the disk. See data-model.md."""
     plan: dict[str, str] = {}
     for rel, data in source.items():
         path = layout.file(rel)
         if path.is_dir():
-            raise DeployError(f"a directory is in the way of a file: {rel}")
+            raise DeployError(f"a directory is in the way of a file: {layout.show(rel)}")
+        check_folders(layout, rel, source, manifest)
         if not path.exists():
             plan[rel] = "create"
             continue
@@ -354,25 +419,64 @@ def plan_install(layout: Layout, source: dict[str, bytes], manifest: Manifest) -
             plan[rel] = "forget"
         else:
             plan[rel] = "conflict-modified"
+    check_record(layout, source, manifest, [r for r, action in plan.items() if action == "conflict-foreign"])
     return plan
 
 
-def install(layout: Layout, source_dir: Path, replace: bool, clone: Move, record: Move) -> int:
-    source = scan_source(source_dir)
-    manifest = Manifest.load(layout.manifest)
-    plan = plan_install(layout, source, manifest)
+@dataclass
+class InstallPart:
+    """One part that will be installed, planned but not yet written."""
 
-    conflicts = [
-        (rel, FOREIGN if action == "conflict-foreign" else MODIFIED)
-        for rel, action in sorted(plan.items())
-        if action.startswith("conflict-")
-    ]
+    layout: Layout
+    source: dict[str, bytes]
+    manifest: Manifest
+    plan: dict[str, str]
+
+    @classmethod
+    def prepare(cls, layout: Layout, source: dict[str, bytes]) -> "InstallPart":
+        manifest = Manifest.load(layout.manifest)
+        return cls(layout, source, manifest, plan_install(layout, source, manifest))
+
+    def conflicts(self) -> list[tuple[str, str]]:
+        return [
+            (self.layout.show(rel), FOREIGN if action == "conflict-foreign" else MODIFIED)
+            for rel, action in sorted(self.plan.items())
+            if action.startswith("conflict-")
+        ]
+
+
+def install(layout: Layout, source_dir: Path, replace: bool, clone: Move, record: Move) -> int:
+    shared = scan_source(source_dir)
+    claude = InstallPart.prepare(layout, shared)
+    parts = [claude]
+    has_agy = shutil.which("agy") is not None
+    if has_agy:
+        parts.append(InstallPart.prepare(agy_layout(layout.target), agy_source(source_dir, shared)))
+
+    conflicts = [conflict for part in parts for conflict in part.conflicts()]
     if conflicts and not replace:
         return report_conflicts(conflicts)
 
     commit = git_output(source_dir, "rev-parse", "HEAD")  # the source may be in the clone that moves
-    migrated = migrate(layout, manifest, clone, record)
-    layout = Layout(layout.target)
+    migrated = migrate(layout, claude.manifest, clone, record)
+    claude.layout = Layout(layout.target)
+
+    results = [apply_install(part, commit) for part in parts]
+    if not has_agy:
+        emit("skipped", AGY_SKIPPED)
+    changed = [counts for counts in results if counts is not None]
+    if not changed:
+        print("Migrated. Files are already up to date." if migrated else "Already up to date.")
+        return EXIT_OK
+    totals = {name: sum(counts[name] for counts in changed) for name in changed[0]}
+    summary = ", ".join(f"{count} {name}" for name, count in totals.items() if count)
+    print(f"Installed: {summary}." if summary else "Installed.")
+    return EXIT_OK
+
+
+def apply_install(part: InstallPart, commit: str) -> dict[str, int] | None:
+    """Write one part. Returns what was done, or None when it was already up to date."""
+    layout, source, manifest, plan = part.layout, part.source, part.manifest, part.plan
 
     # The state we are aiming for.
     final = Manifest()
@@ -397,8 +501,7 @@ def install(layout: Layout, source_dir: Path, replace: bool, clone: Move, record
         == {r: e["sha256"] for r, e in final.entries.items()}
     )
     if unchanged or (not manifest.exists and not source):
-        print("Migrated. Files are already up to date." if migrated else "Already up to date.")
-        return EXIT_OK
+        return None
 
     # Journal first: an interrupted run can be finished by running again.
     journal = Manifest()
@@ -425,7 +528,7 @@ def install(layout: Layout, source_dir: Path, replace: bool, clone: Move, record
             if action == "keep":
                 continue
             if action == "adopt":
-                emit("adopted", rel)
+                emit("adopted", layout.show(rel))
                 counts["adopted"] += 1
                 continue
             if action == "conflict-foreign":
@@ -433,16 +536,16 @@ def install(layout: Layout, source_dir: Path, replace: bool, clone: Move, record
                 if not backup.exists():  # keep the first original only
                     backup.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(path, backup)
-                emit("backup", f"{rel} -> {layout.rel(backup)}")
+                emit("backup", f"{layout.show(rel)} -> {layout.show(backup)}")
             elif action == "conflict-modified":
                 set_aside(layout, rel, stamp)
             path.parent.mkdir(parents=True, exist_ok=True)
             write_atomic(path, source[rel])
             if action == "create":
-                emit("created", rel)
+                emit("created", layout.show(rel))
                 counts["created"] += 1
             else:
-                emit("updated", rel)
+                emit("updated", layout.show(rel))
                 counts["updated"] += 1
         else:
             if action == "forget":
@@ -451,7 +554,7 @@ def install(layout: Layout, source_dir: Path, replace: bool, clone: Move, record
                 set_aside(layout, rel, stamp)
             else:
                 path.unlink()
-            emit("deleted", rel)
+            emit("deleted", layout.show(rel))
             counts["deleted"] += 1
             restore_backup(layout, rel)
 
@@ -459,36 +562,85 @@ def install(layout: Layout, source_dir: Path, replace: bool, clone: Move, record
     final.repo_commit = commit
     final.save(layout.manifest)
 
-    summary = ", ".join(f"{count} {name}" for name, count in counts.items() if count)
-    print(f"Installed: {summary}." if summary else "Installed.")
-    return EXIT_OK
+    return counts
 
 
 # ----------------------------------------------------------------- remove
 
 
+def check_removal(layout: Layout, manifest: Manifest, plan: dict[str, str]) -> None:
+    """Stop when something is in the way of a backup to restore, or of the folders this run cleans up."""
+    restored = [rel for rel in manifest.entries if layout.backup(rel).exists()]
+    # Files that are still there after the removal; any other installed file is out of the way by then.
+    staying = {*restored, *(rel for rel, action in plan.items() if action == "gone")}
+    for rel in restored:
+        if layout.file(rel).is_dir():
+            raise DeployError(f"a directory is in the way of a file: {layout.show(rel)}")
+        check_folders(layout, rel, staying, manifest)
+    # The names below backups/ and discarded/ only stand for any file in those folders.
+    for path in (layout.backups / "file", layout.discarded / "file"):
+        check_folders(layout, layout.rel(path), staying, manifest)
+
+
+@dataclass
+class RemovePart:
+    """One installed part that will be removed, planned but not yet touched."""
+
+    layout: Layout
+    manifest: Manifest
+    plan: dict[str, str]
+
+    @classmethod
+    def prepare(cls, layout: Layout, manifest: Manifest) -> "RemovePart":
+        plan: dict[str, str] = {}
+        for rel, entry in manifest.entries.items():
+            path = layout.file(rel)
+            if not path.is_file():
+                plan[rel] = "gone"
+            elif manifest.owns(rel, sha256_file(path)):
+                plan[rel] = "delete"
+            elif already_restored(layout, entry, rel):
+                plan[rel] = "gone"
+            else:
+                plan[rel] = "conflict-modified"
+        check_removal(layout, manifest, plan)
+        return cls(layout, manifest, plan)
+
+    def conflicts(self) -> list[tuple[str, str]]:
+        return [
+            (self.layout.show(rel), MODIFIED)
+            for rel, action in sorted(self.plan.items())
+            if action.startswith("conflict-")
+        ]
+
+
 def remove(layout: Layout, replace: bool) -> int:
-    manifest = Manifest.load(layout.manifest)
-    if not manifest.exists:
+    # Only the install records decide what is removed: agy itself may already be uninstalled.
+    parts = []
+    for candidate in (layout, agy_layout(layout.target)):
+        manifest = Manifest.load(candidate.manifest)
+        if manifest.exists:
+            parts.append(RemovePart.prepare(candidate, manifest))
+    if not parts:
         print("Nothing to remove.")
         return EXIT_OK
 
-    plan: dict[str, str] = {}
-    for rel, entry in manifest.entries.items():
-        path = layout.file(rel)
-        if not path.is_file():
-            plan[rel] = "gone"
-        elif manifest.owns(rel, sha256_file(path)):
-            plan[rel] = "delete"
-        elif already_restored(layout, entry, rel):
-            plan[rel] = "gone"
-        else:
-            plan[rel] = "conflict-modified"
-
-    conflicts = [(rel, MODIFIED) for rel, action in sorted(plan.items()) if action.startswith("conflict-")]
+    conflicts = [conflict for part in parts for conflict in part.conflicts()]
     if conflicts and not replace:
         return report_conflicts(conflicts)
 
+    results = [(part.layout, *apply_remove(part)) for part in parts]
+    removed = sum(count for _, count, _ in results)
+    print(f"Removed {removed} {'file' if removed == 1 else 'files'}.")
+    for part_layout, _, kept_discarded in results:
+        if kept_discarded:
+            print(f"Modified files were kept in {part_layout.show(part_layout.discarded)}.")
+    return EXIT_OK
+
+
+def apply_remove(part: RemovePart) -> tuple[int, bool]:
+    """Remove one part. Returns the number of files and whether modified files were kept."""
+    layout, manifest, plan = part.layout, part.manifest, part.plan
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     removed = 0
     for rel in sorted(plan):
@@ -498,7 +650,7 @@ def remove(layout: Layout, replace: bool) -> int:
         elif action == "delete":
             layout.file(rel).unlink()
         if action != "gone":
-            emit("deleted", rel)
+            emit("deleted", layout.show(rel))
             removed += 1
         restore_backup(layout, rel)
 
@@ -513,11 +665,7 @@ def remove(layout: Layout, replace: bool) -> int:
         layout.state.rmdir()
     if "." in manifest.created_dirs and layout.target.is_dir() and not any(layout.target.iterdir()):
         layout.target.rmdir()
-
-    print(f"Removed {removed} {'file' if removed == 1 else 'files'}.")
-    if kept_discarded:
-        print(f"Modified files were kept in {layout.rel(layout.discarded)}.")
-    return EXIT_OK
+    return removed, kept_discarded
 
 
 # ------------------------------------------------------------------- main

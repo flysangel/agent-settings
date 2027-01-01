@@ -108,3 +108,5 @@ agy 被派去執行一個工作步驟。即使它嘗試 push，也會被擋下�
 - 依賴 `specs/016-rename-agent-settings`。
 - 維護者自行安裝並登入 agy，本功能不代為安裝。
 - SDD skill 在 agy 的使用由後續功能處理，不在本功能範圍內。
+- FR-004 的攔截以指令文字判斷，涵蓋範圍是 `contracts/push-guard.md`「判斷 push」列出的寫法，以及已有自動測試的引號寫法。
+  其他寫法由 `sdd-drive` 在驗收時發現並判為失敗，不視為 FR-004 的缺漏。

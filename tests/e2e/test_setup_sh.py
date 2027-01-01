@@ -14,6 +14,7 @@ pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="se
 
 SETUP = REPO_ROOT / "tools" / "setup.sh"
 BASH = shutil.which("bash") or "/bin/bash"
+SKIPPED = "skipped   agy (no agy command on PATH; install agy, then run this again)"
 
 
 def run(env, *args):
@@ -37,7 +38,7 @@ def test_install_update_and_remove(tmp_path):
 
     result = run(env)
     assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "Already up to date."
+    assert result.stdout.splitlines() == [SKIPPED, "Already up to date."]
 
     commit_change(repo, "CLAUDE.md", "# Changed\n")
     result = run(env)
@@ -48,6 +49,74 @@ def test_install_update_and_remove(tmp_path):
     result = run(env, "remove")
     assert result.returncode == 0, result.stderr
     assert not (home / ".claude").exists()
+
+
+def test_agy_is_installed_and_updated_with_claude(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    repo = make_source_repo(tmp_path)
+    env = base_env(home, repo, agy=True)
+    plugins = home / ".gemini" / "config" / "plugins"
+    preferences = plugins / "agent-settings" / "rules" / "AGENTS.md"
+
+    result = run(env)
+    assert result.returncode == 0, result.stderr
+    assert "skipped" not in result.stdout
+    for rel in HOME_FILES:
+        assert (home / ".claude" / rel).read_bytes() == (repo / "claude" / rel).read_bytes()
+    sources = [path for path in (repo / "agy" / "plugins").rglob("*") if path.is_file()]
+    assert sources
+    for source in sources:
+        assert (plugins / source.relative_to(repo / "agy" / "plugins")).read_bytes() == source.read_bytes()
+    assert preferences.read_bytes() == (repo / "claude" / "CLAUDE.md").read_bytes()
+
+    result = run(env)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == ["Already up to date."]
+
+    commit_change(repo, "CLAUDE.md", "# Changed\n")
+    result = run(env)
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.splitlines()
+    assert "updated   CLAUDE.md" in lines
+    assert "updated   ~/.gemini/config/plugins/agent-settings/rules/AGENTS.md" in lines
+    assert lines[-1] == "Installed: 2 updated."
+    assert (home / ".claude" / "CLAUDE.md").read_bytes() == b"# Changed\n"
+    assert preferences.read_bytes() == b"# Changed\n"
+
+
+def test_agy_conflict_stops_both_parts_and_remove_restores_the_original(tmp_path):
+    home = tmp_path / "home"
+    config = home / ".gemini" / "config"
+    plugin = config / "plugins" / "agent-settings" / "plugin.json"
+    plugin.parent.mkdir(parents=True)
+    plugin.write_bytes(b"mine\n")
+    (config / "hooks.json").write_bytes(b"{}\n")
+    repo = make_source_repo(tmp_path)
+    env = base_env(home, repo, agy=True)
+
+    result = run(env)
+    assert result.returncode == 2, result.stderr
+    assert "conflict  ~/.gemini/config/plugins/agent-settings/plugin.json (not installed by this tool)" in result.stdout.splitlines()
+    assert plugin.read_bytes() == b"mine\n"
+    assert not (home / ".claude").exists()
+    assert not (config / ".agent-settings").exists()
+
+    result = run(env, "--replace")
+    assert result.returncode == 0, result.stderr
+    backup = config / ".agent-settings" / "backups" / "plugins" / "agent-settings" / "plugin.json"
+    assert backup.read_bytes() == b"mine\n"
+    assert plugin.read_bytes() == (repo / "agy" / "plugins" / "agent-settings" / "plugin.json").read_bytes()
+    assert (home / ".claude" / "CLAUDE.md").exists()
+
+    result = run(env, "remove")
+    assert result.returncode == 0, result.stderr
+    assert "restored  ~/.gemini/config/plugins/agent-settings/plugin.json" in result.stdout.splitlines()
+    assert not (home / ".claude").exists()
+    left = sorted(path.relative_to(config).as_posix() for path in config.rglob("*") if path.is_file())
+    assert left == ["hooks.json", "plugins/agent-settings/plugin.json"]
+    assert (config / "hooks.json").read_bytes() == b"{}\n"
+    assert plugin.read_bytes() == b"mine\n"
 
 
 def test_conflict_exit_code_and_replace_are_passed_through(tmp_path):
@@ -91,7 +160,7 @@ def test_old_install_is_updated_and_migrated(tmp_path):
 
     result = run(env)
     assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "Already up to date."
+    assert result.stdout.splitlines() == [SKIPPED, "Already up to date."]
 
     result = run(env, "remove")
     assert result.returncode == 0, result.stderr
