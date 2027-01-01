@@ -419,6 +419,127 @@ def test_a_conflict_while_removing_has_no_difference(env, bot):
     assert stopped(env, "remove") == [conflict("SOUL.md", MODIFIED), summary(1)]
 
 
+# ------------------------------------------------------- US2: interrupted while replacing
+
+ORIGINAL = "# 維護者的內容\r\n".encode("utf-8")
+
+
+@pytest.fixture(params=["bot", "claude"])
+def replaced(request, env, bot):
+    """One file this tool replaces, in two parts that share the code: its folder, its path, its content here."""
+    if request.param == "bot":
+        return bot, "SOUL.md", BOT_FILES["SOUL.md"]
+    return env.target, "CLAUDE.md", DEFAULT_SOURCE["CLAUDE.md"].encode("utf-8")
+
+
+def interrupt_replace(env, monkeypatch, folder, rel, moment: str) -> None:
+    """Run with --replace and stop at the given moment of replacing one file, after the journal was written."""
+    deploy = env.deploy
+    copy, write = shutil.copy2, deploy.write_atomic
+
+    def stop(*_args):
+        raise OSError("interrupted")
+
+    def copy_half(source, dest):
+        copy(source, dest)
+        dest.write_bytes(dest.read_bytes()[:5])
+        stop()
+
+    def write_others(path, data):
+        if path == folder / rel:
+            stop()
+        write(path, data)
+
+    with monkeypatch.context() as patch:
+        if moment == "before":
+            patch.setattr(deploy.shutil, "copy2", stop)
+            patch.setattr(deploy, "set_aside", stop)
+        elif moment == "halfway":
+            patch.setattr(deploy.shutil, "copy2", copy_half)
+        else:
+            patch.setattr(deploy, "write_atomic", write_others)
+        assert env.run("--replace")[0] == 1
+    assert record(folder)["status"] == "applying"
+
+
+@pytest.mark.parametrize("moment", ["before", "halfway"])
+def test_existing_rules_survive_an_interruption_before_their_backup(env, monkeypatch, replaced, moment):
+    folder, rel, wanted = replaced
+    write_tree(folder, {rel: ORIGINAL})
+    interrupt_replace(env, monkeypatch, folder, rel, moment)
+
+    assert any(line.endswith(f"{rel} ({FOREIGN})") for line in stopped(env))
+    install(env, "--replace")
+
+    assert (folder / rel).read_bytes() == wanted
+    assert (folder / ".agent-settings" / "backups" / rel).read_bytes() == ORIGINAL
+    assert discarded(folder) == {}
+    install(env, "remove")
+    assert (folder / rel).read_bytes() == ORIGINAL
+
+
+def test_existing_rules_survive_an_interruption_after_their_backup(env, monkeypatch, replaced):
+    folder, rel, wanted = replaced
+    write_tree(folder, {rel: ORIGINAL})
+    interrupt_replace(env, monkeypatch, folder, rel, "after")
+
+    install(env)  # the backup holds the same content, so nothing is left to decide
+
+    assert (folder / rel).read_bytes() == wanted
+    assert record(folder)["status"] == "complete"
+    install(env, "remove")
+    assert (folder / rel).read_bytes() == ORIGINAL
+
+
+def test_a_change_survives_an_interruption_before_it_is_set_aside(env, monkeypatch, replaced):
+    folder, rel, wanted = replaced
+    write_tree(folder, {rel: ORIGINAL})
+    install(env, "--replace")
+    write_tree(folder, {rel: "# changed\n"})
+    interrupt_replace(env, monkeypatch, folder, rel, "before")
+
+    assert any(line.endswith(f"{rel} ({MODIFIED})") for line in stopped(env))
+    stopped(env, "remove")
+    install(env, "--replace")
+
+    assert (folder / rel).read_bytes() == wanted
+    assert discarded(folder) == {rel: b"# changed\n"}
+    install(env, "remove")
+    assert (folder / rel).read_bytes() == ORIGINAL
+
+
+def test_a_change_survives_an_interruption_after_it_was_set_aside(env, monkeypatch, replaced):
+    folder, rel, wanted = replaced
+    install(env)
+    write_tree(folder, {rel: "# changed\n"})
+    interrupt_replace(env, monkeypatch, folder, rel, "after")
+
+    install(env)
+
+    assert (folder / rel).read_bytes() == wanted
+    assert discarded(folder) == {rel: b"# changed\n"}
+
+
+@pytest.mark.parametrize("moment", ["before", "halfway", "after"])
+def test_removing_after_an_interruption_leaves_the_existing_rules(env, monkeypatch, replaced, moment):
+    folder, rel, _ = replaced
+    write_tree(folder, {rel: ORIGINAL})
+    interrupt_replace(env, monkeypatch, folder, rel, moment)
+
+    install(env, "remove")
+
+    assert (folder / rel).read_bytes() == ORIGINAL
+    assert not (folder / ".agent-settings").exists()
+
+
+def test_the_original_put_back_by_hand_is_still_a_conflict(env, bot):
+    """Content equal to the backup only means an interrupted run while the record says so."""
+    write_tree(bot, {"SOUL.md": ORIGINAL})
+    install(env, "--replace")
+    write_tree(bot, {"SOUL.md": ORIGINAL})
+    assert conflict("SOUL.md", MODIFIED) in stopped(env)
+
+
 # ------------------------------------------------------- US2: what the difference shows
 
 # None of these is a real credential.

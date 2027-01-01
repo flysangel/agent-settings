@@ -103,4 +103,4 @@
 
 ## Phase 7: Convergence
 
-- [ ] T023 CRITICAL：修正 `tools/deploy.py` 的 `apply_install` 與 `plan_install`，讓 `--replace` 在寫入 `applying` 紀錄之後、備份或移到 `discarded/` 之前中斷時，再次執行不會遺失內容。目前 `conflict-foreign` 與 `conflict-modified` 的檔案也把現有內容的 hash 記為 `previous`，再次執行時 `Manifest.owns` 因此成立並分類為 `update`，不加 `--replace` 也會直接覆寫，`backups/` 與 `discarded/` 都沒有副本。修正後，再次執行 MUST 先保留原檔或修改才寫入，或仍視為衝突；已備份後才中斷的情況仍能接續完成，移除時仍能還原原檔。在 `tests/unit/test_deploy_orca.py` 加上既有規則與部署後修改兩種情況的中斷測試，並確認共用此程式的 Claude 部分也不遺失內容 per Constitution III, FR-007, FR-008, SC-002 (partial)
+- [X] T023 CRITICAL：修正 `tools/deploy.py` 的 `apply_install` 與 `plan_install`，讓 `--replace` 在寫入 `applying` 紀錄之後、備份或移到 `discarded/` 之前中斷時，再次執行不會遺失內容。目前 `conflict-foreign` 與 `conflict-modified` 的檔案也把現有內容的 hash 記為 `previous`，再次執行時 `Manifest.owns` 因此成立並分類為 `update`，不加 `--replace` 也會直接覆寫，`backups/` 與 `discarded/` 都沒有副本。修正後，再次執行 MUST 先保留原檔或修改才寫入，或仍視為衝突；已備份後才中斷的情況仍能接續完成，移除時仍能還原原檔。在 `tests/unit/test_deploy_orca.py` 加上既有規則與部署後修改兩種情況的中斷測試，並確認共用此程式的 Claude 部分也不遺失內容 per Constitution III, FR-007, FR-008, SC-002 (partial)

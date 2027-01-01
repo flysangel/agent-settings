@@ -378,8 +378,32 @@ def prune_dirs(layout: Layout, created_dirs: list[str]) -> list[str]:
 
 
 def already_restored(layout: Layout, entry: dict, rel: str) -> bool:
-    """A backed-up original was put back by an interrupted earlier run."""
+    """The original is on disk: an interrupted run put it back, or stopped before backing it up."""
     return bool(entry.get("backup")) and not layout.backup(rel).exists()
+
+
+def replaceable(layout: Layout, manifest: Manifest, rel: str, current: str) -> bool:
+    """True when the file on disk can be overwritten or deleted without losing anything.
+
+    Either this tool put it there, or an interrupted run stopped after backing it up and before replacing it.
+    """
+    if manifest.owns(rel, current):
+        return True
+    backup = layout.backup(rel)
+    return (
+        manifest.status == "applying"
+        and bool(manifest.entries.get(rel, {}).get("backup"))
+        and backup.is_file()
+        and sha256_file(backup) == current
+    )
+
+
+def back_up(path: Path, backup: Path) -> None:
+    """Copy an original. An interrupted copy never looks like a finished backup."""
+    backup.parent.mkdir(parents=True, exist_ok=True)
+    tmp = backup.with_name(backup.name + TMP_SUFFIX)
+    shutil.copy2(path, tmp)
+    os.replace(tmp, backup)
 
 
 def set_aside(layout: Layout, rel: str, stamp: str) -> None:
@@ -597,9 +621,9 @@ def plan_install(layout: Layout, source: dict[str, bytes], manifest: Manifest) -
         wanted = sha256_bytes(data)
         if current == wanted:
             plan[rel] = "keep" if rel in manifest.entries else "adopt"
-        elif manifest.owns(rel, current):
+        elif replaceable(layout, manifest, rel, current):
             plan[rel] = "update"
-        elif rel in manifest.entries:
+        elif rel in manifest.entries and not already_restored(layout, manifest.entries[rel], rel):
             plan[rel] = "conflict-modified"
         else:
             plan[rel] = "conflict-foreign"
@@ -609,7 +633,7 @@ def plan_install(layout: Layout, source: dict[str, bytes], manifest: Manifest) -
         path = layout.file(rel)
         if not path.is_file():
             plan[rel] = "forget"
-        elif manifest.owns(rel, sha256_file(path)):
+        elif replaceable(layout, manifest, rel, sha256_file(path)):
             plan[rel] = "delete"
         elif already_restored(layout, entry, rel):
             plan[rel] = "forget"
@@ -719,7 +743,8 @@ def apply_install(part: InstallPart, commit: str) -> dict[str, int] | None:
     if unchanged or (not manifest.exists and not source):
         return None
 
-    # Journal first: an interrupted run can be finished by running again.
+    # Journal first: an interrupted run can be finished by running again. The content of a conflict is not
+    # recorded as ours: until it is backed up or set aside, the next run must still see a conflict.
     journal = Manifest()
     journal.exists = True
     journal.status = "applying"
@@ -727,7 +752,8 @@ def apply_install(part: InstallPart, commit: str) -> dict[str, int] | None:
     journal.created_dirs = final.created_dirs
     for rel, entry in final.entries.items():
         path = layout.file(rel)
-        previous = sha256_file(path) if path.is_file() else None
+        ours = path.is_file() and not plan[rel].startswith("conflict-")
+        previous = sha256_file(path) if ours else None
         journal.entries[rel] = {**entry, "previous": previous}
     for rel, action in plan.items():
         if action in ("delete", "conflict-modified") and rel not in source:
@@ -754,8 +780,7 @@ def apply_install(part: InstallPart, commit: str) -> dict[str, int] | None:
                     set_aside(layout, rel, stamp)
                 else:
                     if not backup.exists():
-                        backup.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copy2(path, backup)
+                        back_up(path, backup)
                     emit("backup", f"{layout.show(rel)} -> {layout.show(backup)}")
             elif action == "conflict-modified":
                 set_aside(layout, rel, stamp)
@@ -817,7 +842,7 @@ class RemovePart:
             path = layout.file(rel)
             if not path.is_file():
                 plan[rel] = "gone"
-            elif manifest.owns(rel, sha256_file(path)):
+            elif replaceable(layout, manifest, rel, sha256_file(path)):
                 plan[rel] = "delete"
             elif already_restored(layout, entry, rel):
                 plan[rel] = "gone"
