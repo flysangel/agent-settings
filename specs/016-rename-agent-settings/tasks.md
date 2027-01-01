@@ -54,9 +54,9 @@ description: "Task list for 016-rename-agent-settings"
 
 ### Implementation for User Story 1
 
-- [ ] T011 [US1] 在 `tools/deploy.py` 改用新名稱：`STATE_DIR = ".agent-settings"`、暫存檔後綴 `.agent-settings-tmp`、docstring；保留舊名稱常數（舊紀錄目錄、舊 clone 目錄、舊後綴、新舊預設 `origin` URL）供偵測舊安裝使用（research R3）
-- [ ] T012 [US1] 在 `tools/deploy.py` 加入舊安裝偵測與新舊並存檢查（data-model.md「遷移狀態」、research R6）：安裝與移除都先檢查，並存時依 contracts/cli.md 輸出 `conflict` 行（路徑以 `~` 與 `/` 表示）並回傳 2，不提示 `--replace`；clone 位置由 `target.parent` 推得；`remove` 直接使用找到的那一份安裝紀錄，不遷移（research R9）
-- [ ] T013 [US1] 在 `tools/deploy.py` 的 `install` 加入遷移（research R4、R5、R7、R8、R10）：在檔案衝突檢查之後、任何寫入與 `Already up to date.` 判斷之前執行；先取得 `repo_commit`；舊 clone 的 `origin`（以 `git config --get remote.origin.url` 讀原始值）為舊預設值才改寫，再以 `os.rename` 改名，失敗時依 contracts/cli.md 輸出錯誤、回傳 1；接著刪除紀錄中各檔案與 manifest 旁的舊後綴暫存檔，再改名安裝紀錄目錄，之後的流程使用新位置；每項輸出 `migrated` 行，沒有其他異動時摘要為 `Migrated. Files are already up to date.`
+- [X] T011 [US1] 在 `tools/deploy.py` 改用新名稱：`STATE_DIR = ".agent-settings"`、暫存檔後綴 `.agent-settings-tmp`、docstring；保留舊名稱常數（舊紀錄目錄、舊 clone 目錄、舊後綴、新舊預設 `origin` URL）供偵測舊安裝使用（research R3）
+- [X] T012 [US1] 在 `tools/deploy.py` 加入舊安裝偵測與新舊並存檢查（data-model.md「遷移狀態」、research R6）：安裝與移除都先檢查，並存時依 contracts/cli.md 輸出 `conflict` 行（路徑以 `~` 與 `/` 表示）並回傳 2，不提示 `--replace`；clone 位置由 `target.parent` 推得；`remove` 直接使用找到的那一份安裝紀錄，不遷移（research R9）
+- [X] T013 [US1] 在 `tools/deploy.py` 的 `install` 加入遷移（research R4、R5、R7、R8、R10）：在檔案衝突檢查之後、任何寫入與 `Already up to date.` 判斷之前執行；先取得 `repo_commit`；舊 clone 的 `origin`（以 `git config --get remote.origin.url` 讀原始值）為舊預設值才改寫，再以 `os.rename` 改名，失敗時依 contracts/cli.md 輸出錯誤、回傳 1；接著刪除紀錄中各檔案與 manifest 旁的舊後綴暫存檔，再改名安裝紀錄目錄，之後的流程使用新位置；每項輸出 `migrated` 行，沒有其他異動時摘要為 `Migrated. Files are already up to date.`
 - [ ] T014 [P] [US1] 修改 `tools/setup.sh`（contracts/cli.md「一行指令」）：檢查指令後、任何 git 指令前檢查兩組新舊路徑並存（結束碼 2）；依表格選擇舊或新 clone 並執行其中的 `deploy.py`；改用新的預設 URL、`AGENT_SETTINGS_REPO`、`~/.agent-settings` 與註解中的新指令
 - [ ] T015 [P] [US1] 修改 `tools/setup.ps1`，行為與訊息和 T014 相同；函式改名為 `Invoke-AgentSettingsSetup`
 

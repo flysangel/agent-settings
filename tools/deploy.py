@@ -30,7 +30,17 @@ EXIT_CONFLICT = 2
 EXIT_MISSING = 3
 
 SCHEMA = 1
-STATE_DIR = ".claude-settings"
+STATE_DIR = ".agent-settings"  # the install record, in the target
+CLONE_DIR = ".agent-settings"  # the local clone, next to the target
+TMP_SUFFIX = ".agent-settings-tmp"
+DEFAULT_ORIGIN = "https://github.com/flysangel/agent-settings.git"
+
+# The names used before the project was renamed; only needed to find and migrate old installs.
+OLD_STATE_DIR = ".claude-settings"
+OLD_CLONE_DIR = ".claude-settings"
+OLD_TMP_SUFFIX = ".claude-settings-tmp"
+OLD_DEFAULT_ORIGIN = "https://github.com/flysangel/claude-settings.git"
+
 IGNORED_NAMES = {".gitkeep", "__pycache__"}  # files or folders, at any depth
 
 USAGE = "usage: deploy.py [--replace] | remove [--replace]"
@@ -68,15 +78,16 @@ def scan_source(source: Path) -> dict[str, bytes]:
 
 
 def write_atomic(path: Path, data: bytes) -> None:
-    tmp = path.with_name(path.name + ".claude-settings-tmp")
+    tmp = path.with_name(path.name + TMP_SUFFIX)
     tmp.write_bytes(data)
     os.replace(tmp, path)
 
 
-def repo_commit(source: Path) -> str:
+def git_output(cwd: Path, *args: str) -> str:
+    """The output of a git command, or an empty string when it fails."""
     try:
         result = subprocess.run(
-            ["git", "-C", str(source), "rev-parse", "HEAD"],
+            ["git", "-C", str(cwd), *args],
             capture_output=True,
             text=True,
             check=False,
@@ -155,9 +166,9 @@ class Manifest:
 
 
 class Layout:
-    def __init__(self, target: Path) -> None:
+    def __init__(self, target: Path, state_dir: str = STATE_DIR) -> None:
         self.target = target
-        self.state = target / STATE_DIR
+        self.state = target / state_dir
         self.manifest = self.state / "manifest.json"
         self.backups = self.state / "backups"
         self.discarded = self.state / "discarded"
@@ -240,6 +251,74 @@ FOREIGN = "not installed by this tool"
 MODIFIED = "modified since install"
 
 
+# -------------------------------------------------------------- migration
+
+
+class Move:
+    """A folder that had another name before the project was renamed."""
+
+    def __init__(self, parent: Path, shown_parent: str, old: str, new: str, marker: str = "") -> None:
+        self.old = parent / old
+        self.new = parent / new
+        self.shown_old = f"{shown_parent}/{old}"
+        self.shown_new = f"{shown_parent}/{new}"
+        # Without the marker the folder was not made by this tool and is left alone.
+        self.pending = self.old.is_dir() and (self.old / marker).exists()
+
+    @property
+    def conflict(self) -> bool:
+        return self.pending and os.path.lexists(self.new)
+
+    def run(self) -> None:
+        try:
+            os.rename(self.old, self.new)
+        except OSError as error:
+            reason = error.strerror or type(error).__name__
+            raise DeployError(
+                f"could not move {self.shown_old} to {self.shown_new}: {reason}. "
+                "Leave that folder, close programs using it, then run this again."
+            ) from error
+        emit("migrated", f"{self.shown_old} -> {self.shown_new}")
+
+
+def find_moves(target: Path) -> tuple[Move, Move]:
+    """The clone and the install record, in the order they are migrated."""
+    return (
+        Move(target.parent, "~", OLD_CLONE_DIR, CLONE_DIR, marker=".git"),
+        Move(target, "~/.claude", OLD_STATE_DIR, STATE_DIR),
+    )
+
+
+def report_both_names(moves: list[Move]) -> int:
+    for move in moves:
+        emit("conflict", f"{move.shown_old} and {move.shown_new} both exist")
+    print("Nothing was written. Keep only one of each pair, then run this again.")
+    return EXIT_CONFLICT
+
+
+def migrate(layout: Layout, manifest: Manifest, clone: Move, record: Move) -> bool:
+    """Give an old install the new names. Each step is one rename, so an interrupted run can continue.
+
+    The clone goes first: it is the one that can fail (Windows refuses while a program is in that
+    folder), and nothing in the target has changed yet at that point.
+    """
+    if clone.pending:
+        read_origin = ("config", "--get", "remote.origin.url")
+        if git_output(clone.old, *read_origin) == OLD_DEFAULT_ORIGIN:
+            git_output(clone.old, "remote", "set-url", "origin", DEFAULT_ORIGIN)
+            if git_output(clone.old, *read_origin) != DEFAULT_ORIGIN:
+                raise DeployError(f"could not change the origin of {clone.shown_old}")
+        clone.run()
+    if record.pending:
+        # An interrupted write left these behind; no later run would recognise the old suffix.
+        for path in (layout.manifest, *map(layout.file, manifest.entries)):
+            leftover = path.with_name(path.name + OLD_TMP_SUFFIX)
+            if leftover.is_file():
+                leftover.unlink()
+        record.run()
+    return clone.pending or record.pending
+
+
 # ---------------------------------------------------------------- install
 
 
@@ -278,7 +357,7 @@ def plan_install(layout: Layout, source: dict[str, bytes], manifest: Manifest) -
     return plan
 
 
-def install(layout: Layout, source_dir: Path, replace: bool) -> int:
+def install(layout: Layout, source_dir: Path, replace: bool, clone: Move, record: Move) -> int:
     source = scan_source(source_dir)
     manifest = Manifest.load(layout.manifest)
     plan = plan_install(layout, source, manifest)
@@ -290,6 +369,10 @@ def install(layout: Layout, source_dir: Path, replace: bool) -> int:
     ]
     if conflicts and not replace:
         return report_conflicts(conflicts)
+
+    commit = git_output(source_dir, "rev-parse", "HEAD")  # the source may be in the clone that moves
+    migrated = migrate(layout, manifest, clone, record)
+    layout = Layout(layout.target)
 
     # The state we are aiming for.
     final = Manifest()
@@ -314,7 +397,7 @@ def install(layout: Layout, source_dir: Path, replace: bool) -> int:
         == {r: e["sha256"] for r, e in final.entries.items()}
     )
     if unchanged or (not manifest.exists and not source):
-        print("Already up to date.")
+        print("Migrated. Files are already up to date." if migrated else "Already up to date.")
         return EXIT_OK
 
     # Journal first: an interrupted run can be finished by running again.
@@ -373,7 +456,7 @@ def install(layout: Layout, source_dir: Path, replace: bool) -> int:
             restore_backup(layout, rel)
 
     final.created_dirs = prune_dirs(layout, final.created_dirs)
-    final.repo_commit = repo_commit(source_dir)
+    final.repo_commit = commit
     final.save(layout.manifest)
 
     summary = ", ".join(f"{count} {name}" for name, count in counts.items() if count)
@@ -449,11 +532,16 @@ def main(argv: list[str] | None = None, source: Path | None = None, target: Path
         return EXIT_FAILURE
 
     source = source or Path(__file__).resolve().parent.parent / "claude"
-    layout = Layout(target or Path.home() / ".claude")
+    target = target or Path.home() / ".claude"
     try:
+        clone, record = find_moves(target)
+        both = [move for move in (clone, record) if move.conflict]
+        if both:
+            return report_both_names(both)
+        layout = Layout(target, OLD_STATE_DIR if record.pending else STATE_DIR)
         if rest == ["remove"]:
             return remove(layout, replace)
-        return install(layout, source, replace)
+        return install(layout, source, replace, clone, record)
     except (DeployError, OSError) as error:
         print(f"error: {error}", file=sys.stderr)
         return EXIT_FAILURE
