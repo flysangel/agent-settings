@@ -544,8 +544,8 @@ def test_a_project_without_its_own_record_is_watched_as_before(supervised):
 
 
 def ask(supervised, kind: str) -> int:
-    supervised.event("question", kind=kind, spec=SPEC, background="b", options=["one", "two"], recommended=1,
-                     scope="technical")
+    supervised.event("question", kind=kind, spec=SPEC, stage=None, background="b", options=["one", "two"],
+                     recommended=1, scope="technical")
     return supervised.events[-1]["id"]
 
 
@@ -770,7 +770,8 @@ def test_the_scripts_declare_no_dependencies(name):
 
 
 def question(supervised, kind: str = "decision", minutes_ago: float = 0) -> None:
-    supervised.event("question", kind=kind, spec=SPEC, background="?", options=["a", "b"], recommended=1, scope="technical")
+    supervised.event("question", kind=kind, spec=SPEC, stage=None, background="?", options=["a", "b"],
+                     recommended=1, scope="technical")
     supervised.events[-1]["at"] = ago(minutes_ago)
     supervised.write()
 

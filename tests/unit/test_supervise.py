@@ -821,7 +821,8 @@ def test_ask_validates_its_arguments_and_writes_the_text_for_the_maintainer(bot)
         out = bot.ok(*ask_args(kind, spec, background, scope=scope))
         event, text = out["event"], out["text"]
         assert fields_of(event) == {"type": "question", "kind": kind, "spec": spec, "background": background,
-                                    "options": ["保留快取", "每次重讀"], "recommended": 2, "scope": scope}
+                                    "options": ["保留快取", "每次重讀"], "recommended": 2, "scope": scope,
+                                    "stage": None}
         assert bot.events("question")[-1] == event
         assert background in text
         (other,) = [line for line in text.splitlines() if "保留快取" in line]
@@ -964,14 +965,43 @@ def test_the_third_intervention_is_refused_until_the_maintainer_answers(bot):
     assert read_status(bot, "start")["interventions"] == [
         {"spec": "001-alpha", "stage": "test", "count": 2}, {"spec": "001-alpha", "stage": "ci", "count": 1}]
 
-    about_nothing = bot.ask("usage-or-repeated-failure", spec=None)
-    bot.ok("answer", "--question", about_nothing, "--text", "知道了")
-    intervene(bot, run="limit")  # the answer was not about this spec
-    about_it = bot.ask("usage-or-repeated-failure")
+    intervene(bot, "ci")
+    written = record_bytes(bot)
+    bot.refused("usage", *ask_args("usage-or-repeated-failure", spec=None), "--stage", "test")
+    assert record_bytes(bot) == written
+    about_it = bot.ask("usage-or-repeated-failure", stage="test")
     bot.time += 86400
     intervene(bot, run="limit")  # neither time nor the question alone helps
     bot.ok("answer", "--question", about_it, "--text", "再試")
     assert intervene(bot)["count"] == 1
+    intervene(bot, "ci", run="limit")  # the other stage was not asked about
+
+
+@pytest.mark.parametrize("kind, stage", [
+    ("decision", None), ("checklist", None), ("merge-confirmation", None), ("usage-or-repeated-failure", None),
+    ("usage-or-repeated-failure", "ci"),
+])
+def test_an_answer_about_something_else_allows_no_more_interventions(bot, kind, stage):
+    bot.ok("handover")
+    intervene(bot)
+    intervene(bot)
+    bot.ok("answer", "--question", bot.ask(kind, stage=stage), "--text", "知道了")
+    intervene(bot, run="limit")
+
+
+def test_only_a_question_about_a_repeated_failure_names_a_stage(bot):
+    bot.ok("handover")
+    written = record_bytes(bot)
+    for kind in ("decision", *RED_LINE_KINDS):
+        if kind != "usage-or-repeated-failure":
+            bot.refused("usage", *ask_args(kind), "--stage", "test")
+    failure = ask_args("usage-or-repeated-failure")
+    bot.refused("usage", *failure, "--stage", "deploy")
+    assert record_bytes(bot) == written
+    quota, test, ci = (bot.ok(*failure, *more)["event"] for more in ((), ("--stage", "test"), ("--stage", "ci")))
+    assert [e["stage"] for e in (quota, test, ci)] == [None, "test", "ci"]
+    assert len({e["id"] for e in (quota, test, ci)}) == 3  # one question for each
+    assert bot.ok(*failure, "--stage", "test")["event"] == test
 
 
 def test_an_intervention_has_a_known_stage_scope_and_spec(bot):

@@ -1155,9 +1155,9 @@ class Bot:
         return [e for e in map(json.loads, lines) if kind in (None, e["type"])]
 
     def ask(self, kind: str = "decision", spec: str | None = "001-alpha", background: str = "要用哪一種做法？",
-            scope: str = "technical") -> int:
+            scope: str = "technical", stage: str | None = None) -> int:
         """Register a question with the options 甲 and 乙, recommending 乙; its event ID."""
-        about = ["--spec", spec] if spec else []
+        about = [*(["--spec", spec] if spec else []), *(["--stage", stage] if stage else [])]
         return self.ok("ask", "--kind", kind, *about, "--background", background, "--option", "甲", "--option", "乙",
                        "--recommended", "2", "--scope", scope)["event"]["id"]
 

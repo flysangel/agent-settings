@@ -49,7 +49,7 @@ SOURCE_REF = "refs/agent-settings/source"  # the commit the maintainer handed ov
 RED_LINES = ("maintainer-changes", "protected-or-diverged", "spec-change", "checklist", "plan-input",
              "usage-or-repeated-failure", "merge-confirmation")
 KINDS = ("decision", *RED_LINES)
-ABOUT_A_SPEC = ("decision",)  # questions that always belong to one spec
+ABOUT_A_SPEC = ("decision", "usage-or-repeated-failure")  # questions that always belong to one spec
 SCOPES = ("technical", "requirement")
 STAGES = ("plan", "tasks", "implement", "test", "check", "ci", "merge")
 
@@ -212,7 +212,7 @@ EVENT_FIELDS = {
     "handover": ("source", "workspace", "commit", "specs"),
     "dispatch": ("spec", "phase", "step", "started_at", "agent", "model", "session", "reason"),
     "delivery": ("branch", "spec", "pr", "head", "files"),
-    "question": ("kind", "spec", "background", "options", "recommended", "scope"),
+    "question": ("kind", "spec", "stage", "background", "options", "recommended", "scope"),
     "answer": ("question", "text"),
     "adoption": ("question", "option", "why"),
     "intervention": ("spec", "stage", "problem", "options", "action", "why", "scope", "repair_task"),
@@ -587,9 +587,11 @@ def question_text(event: dict) -> str:
 def command_ask(work: Work, options) -> dict:
     if options.kind in ABOUT_A_SPEC and options.spec not in work.handover["specs"]:
         raise Failure("usage", "this kind of question needs --spec with a spec that was handed over")
+    if options.stage and options.kind != "usage-or-repeated-failure":
+        raise Failure("usage", "--stage belongs to a question about a repeated failure")
     work.handover
     work.check(options.background, *options.option)
-    about = {"kind": options.kind, "spec": options.spec, "background": options.background}
+    about = {"kind": options.kind, "spec": options.spec, "stage": options.stage, "background": options.background}
     event = last_with(pending_questions(work.events), "question", **about)
     if event is None:
         event = work.add("question", **about, options=options.option, recommended=options.recommended,
@@ -1381,7 +1383,7 @@ def clean_up(clone: Path, branch: str, head: str) -> None:
 
 
 def intervention_counts(events: list[dict]) -> dict[tuple[str, str], int]:
-    """How often the bot intervened for a spec and stage since the maintainer last answered about the spec."""
+    """How often the bot intervened for a spec and stage since the maintainer last answered a question about just that."""
     questions = {e["id"]: e for e in of_type(events, "question")}
     counts: dict[tuple[str, str], int] = {}
     for event in of_type(events, "intervention", "answer"):
@@ -1389,8 +1391,8 @@ def intervention_counts(events: list[dict]) -> dict[tuple[str, str], int]:
             key = (event["spec"], event["stage"])
             counts[key] = counts.get(key, 0) + 1
         else:
-            spec = questions.get(event["question"], {}).get("spec")
-            counts = {key: count for key, count in counts.items() if key[0] != spec}
+            question = questions[event["question"]]  # only one about a repeated failure has a stage
+            counts.pop((question["spec"], question["stage"]), None)
     return counts
 
 
@@ -1704,6 +1706,7 @@ def make_parser() -> Parser:
     sub = command("ask")
     sub.add_argument("--kind", required=True, choices=KINDS)
     sub.add_argument("--spec", type=spec_name)
+    sub.add_argument("--stage", choices=STAGES)
     text(sub, "--background")
     sub.add_argument("--option", required=True, action="append", type=filled)
     sub.add_argument("--recommended", required=True, type=positive)
