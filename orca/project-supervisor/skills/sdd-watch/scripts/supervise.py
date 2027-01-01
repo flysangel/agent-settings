@@ -1256,7 +1256,10 @@ def bullets(title: str, lines: list[str]) -> str:
 
 def describe_spec(work: Work, spec: str, tip: str) -> tuple[str, str]:
     """(title, description) of the pull request of a spec."""
-    heading = drive().first_heading(drive().read_text(work.workspace / "specs" / spec / "spec.md") or "") or spec
+    # From the commit, not the folder: after an interrupted merge another branch may be checked out.
+    path = f"specs/{spec}/spec.md"
+    text = grill().normalize_newlines(blobs(work.workspace, tip, [path]).get(path, b"")).decode("utf-8", "replace")
+    heading = drive().first_heading(text) or spec
     test, events = last_test(work.workspace, spec), work.events
     result = ["沒有紀錄"] if test is None else [
         f"指令：`{test['command']}`",
@@ -1271,6 +1274,17 @@ def describe_spec(work: Work, spec: str, tip: str) -> tuple[str, str]:
         bullets("維護者確認的項目", [f"{name}：{flat(e['text'])}" for name in CONFIRMABLE
                              if (e := confirmation_of(work, spec, name, tip))]),
     ])
+
+
+def update_pull(clone: Path, pull: dict, title: str, body: str) -> None:
+    """Give a pull request this title and description, when it has others."""
+    if (pull["title"], pull["body"].replace("\r\n", "\n").strip()) == (title, body.strip()):
+        return
+    request = json.dumps({"title": title, "body": body}).encode("utf-8")
+    done = call(["gh", "api", "--method", "PATCH", f"repos/{{owner}}/{{repo}}/pulls/{pull['number']}", "--input", "-"],
+                clone, stdin=request)
+    if done.returncode != 0:
+        raise Failure("command-failed", "gh could not update the pull request")
 
 
 def find_pull(clone: Path, branch: str, tip: str, known: dict | None) -> dict | None:
@@ -1333,12 +1347,8 @@ def command_deliver(work: Work, options) -> dict:
         pull = find_pull(clone, branch, tip, known)  # what counts is that it exists
         if pull is None:
             raise Failure("command-failed", "gh could not create the pull request")
-    elif pull["state"] == "OPEN" and (pull["title"], pull["body"].replace("\r\n", "\n").strip()) != (title, body.strip()):
-        request = json.dumps({"title": title, "body": body}).encode("utf-8")
-        done = call(["gh", "api", "--method", "PATCH", f"repos/{{owner}}/{{repo}}/pulls/{pull['number']}",
-                     "--input", "-"], clone, stdin=request)
-        if done.returncode != 0:
-            raise Failure("command-failed", "gh could not update the pull request")
+    elif pull["state"] == "OPEN":
+        update_pull(clone, pull, title, body)
     work.add_once("delivery", ("branch",), branch=branch, spec=spec, pr=pull["number"], head=tip, files=brought)
     return {"pr": pull["number"], "url": pull["url"], "branch": branch, "head": tip, "created": created}
 
@@ -1375,6 +1385,14 @@ def command_merge(work: Work, options) -> dict:
     fetch(clone)
     number, branch, head = delivery["pr"], delivery["branch"], delivery["head"]
     pull = pull_request(clone, number)
+
+    def update_description() -> None:
+        """What happened since the delivery belongs in it too."""
+        if options.spec:
+            title, body = describe_spec(work, options.spec, head)
+            work.check(title, body)
+            update_pull(clone, pull, title, body)
+
     if pull is None or pull["state"] != "MERGED":
         gate = evaluate_gate(work, delivery, pull, sdd)
         if not gate["passed"]:
@@ -1382,11 +1400,14 @@ def command_merge(work: Work, options) -> dict:
         method = (gh_json(clone, "repo", "view", "--json", "viewerDefaultMergeMethod") or {}).get("viewerDefaultMergeMethod")
         if method not in MERGE_OPTIONS:
             raise Failure("command-failed", "the merge method of the project is unknown")
+        update_description()
         call(["gh", "pr", "merge", str(number), MERGE_OPTIONS[method], "--match-head-commit", head], clone)
         pull = pull_request(clone, number)
         if pull is None or pull["state"] != "MERGED":
             raise Failure("command-failed", "GitHub did not merge the pull request")
         fetch(clone)
+    elif pull["headRefOid"] == head:
+        update_description()
     if pull["headRefOid"] != head:
         raise Failure("remote-changed", "the pull request was merged with other commits than the delivered ones")
     merged = (pull.get("mergeCommit") or {}).get("oid")

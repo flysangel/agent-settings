@@ -1122,3 +1122,61 @@ def test_the_actions_lead_from_the_handover_to_the_final_report(make_bot):
     assert snapshot(bot.source, with_mtime=True) == before
     bot.ok("report", "--final")
     bot.ok("report", "--final", "--sent")
+
+
+# ------------------------------------------------------------ the description of a merged pull request
+
+
+def after_the_delivery(bot) -> None:
+    """What the bot did and the maintainer confirmed without a new delivery."""
+    bot.ok("intervene", "--spec", "001-alpha", "--stage", "ci", "--problem", "CI 的機器沒有回應", "--option", "重跑",
+           "--option", "停止", "--action", "重跑 CI", "--why", "與專案無關", "--scope", "technical")
+    question = bot.ask(background="要支援空白嗎？", scope="requirement")
+    bot.time += 180
+    bot.ok("adopt", "--question", question, "--why", "沒有回覆")
+    bot.confirm("decisions", text="同意這項決定")
+
+
+def assert_described(bot, number: int) -> None:
+    pull = bot.github.prs[number]
+    assert pull["title"] == "001-alpha 功能"
+    for words in ("CI 的機器沒有回應", "要支援空白嗎？", "decisions：同意這項決定", f"`{TEST_COMMAND}`", "結果：通過"):
+        assert pull["body"].count(words) == 1, words
+
+
+def test_the_merge_brings_the_description_up_to_date(bot):
+    number = bot.deliver_ready()
+    after_the_delivery(bot)
+    assert "CI 的機器" not in bot.github.prs[number]["body"]
+    bot.github.refuse_updates = True
+    bot.refused("command-failed", "merge", "--spec", "001-alpha")
+    assert bot.github.merges == 0 and not bot.events("merge")
+
+    bot.github.refuse_updates = False
+    bot.ok("merge", "--spec", "001-alpha")
+    assert_described(bot, number)
+    assert bot.github.updates == 1
+
+
+def test_the_merge_leaves_a_description_that_is_up_to_date(bot):
+    bot.deliver_ready()
+    bot.ok("merge", "--spec", "001-alpha")
+    assert bot.github.updates == 0
+
+
+@pytest.mark.parametrize("point", [None, "--force-with-lease", "switch", "update-ref"], ids=["a", "b", "c", "d"])
+def test_the_description_is_right_after_a_merge_by_hand_and_an_interruption(bot, point):
+    number = bot.deliver_ready()
+    after_the_delivery(bot)
+    bot.github.merge(number, "squash")
+    bot.github.refuse_updates = True
+    bot.refused("command-failed", "merge", "--spec", "001-alpha")
+    assert bot.github.tip("001-alpha") and not bot.events("merge")
+    bot.github.refuse_updates = False
+    if point:
+        bot.interrupt(point, after=True)
+        with pytest.raises(Interrupted):
+            bot.run("merge", "--spec", "001-alpha")
+    bot.ok("merge", "--spec", "001-alpha")
+    assert_described(bot, number)
+    assert_cleaned_up(bot, "001-alpha")

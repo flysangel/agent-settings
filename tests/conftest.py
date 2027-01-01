@@ -948,6 +948,8 @@ class FakeGitHub:
         self.method = "MERGE"  # viewerDefaultMergeMethod: MERGE, SQUASH or REBASE
         self.offline = False  # every gh command fails
         self.merges = 0
+        self.refuse_updates = False  # a pull request cannot be changed
+        self.updates = 0
 
     def tip(self, branch: str) -> str | None:
         import subprocess
@@ -1015,6 +1017,9 @@ class FakeGitHub:
             pr = self.open_pr(option["--head"], option["--base"], option["--title"], stdin.decode("utf-8"))
             return 0, pr["url"] + "\n"
         if args[0] == "api" and option.get("--method") == "PATCH":
+            if self.refuse_updates:
+                return 1, ""
+            self.updates += 1
             path = next(a for a in args if a.startswith("repos/"))
             self.prs[int(path.rsplit("/", 1)[1])].update(json.loads(stdin.decode("utf-8")))
             return 0, "{}"
