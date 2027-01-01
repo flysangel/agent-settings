@@ -51,6 +51,21 @@ AGY_RULES = "plugins/agent-settings/rules/AGENTS.md"  # in agy's target; the con
 AGY_PLUGIN = "plugins/agent-settings"  # in agy's target
 AGY_SKIPPED = "agy (no agy command on PATH; install agy, then run this again)"
 
+ORCA_BOT = "Project Supervisor"  # the name of the bot in Orca; its folder name is chosen by Orca
+ORCA_SOURCE = "project-supervisor"  # in orca/
+# What the bot or Orca writes in the bot's folder, in lower case. A trailing slash is a whole folder.
+ORCA_UNMANAGED = (
+    "memory.md",
+    "memory/",
+    "agents.md",
+    "claude.md",
+    "bot.json",
+    ".agents/",
+    ".claude/",
+    f"{STATE_DIR}/",
+    "skills/sdd-watch/state.json",
+)
+
 IGNORED_NAMES = {".gitkeep", "__pycache__"}  # files or folders, at any depth
 
 USAGE = "usage: deploy.py [--replace] | remove [--replace]"
@@ -134,6 +149,16 @@ def agy_source(source: Path, shared: dict[str, bytes], target: Path) -> dict[str
             folder = target.absolute().joinpath(*dest.split("/")[:-1]).as_posix()
             data = agy_skill(rel, data, folder)
         files[dest] = data
+    return files
+
+
+def orca_source(source: Path) -> dict[str, bytes]:
+    """The files of the bot part, keyed by their path in the bot's folder. source is the claude/ folder."""
+    files = scan_source(source.parent / "orca" / ORCA_SOURCE)
+    for rel in files:
+        # A folder also matches as a file: either would take the place of what the bot or Orca keeps there.
+        if f"{rel.lower()}/".startswith(tuple(f"{path.rstrip('/')}/" for path in ORCA_UNMANAGED)):
+            raise DeployError(f"this file belongs to the bot or to Orca: orca/{ORCA_SOURCE}/{rel}")
     return files
 
 
@@ -257,6 +282,28 @@ def agy_layout(claude_target: Path) -> Layout:
     return Layout(claude_target.parent / ".gemini" / "config", prefix=f"{name}/", name=name)
 
 
+def bots_dir(claude_target: Path) -> Path:
+    return claude_target.parent / ".orca" / "bots"
+
+
+def bot_layout(folder: Path) -> Layout:
+    name = f"~/.orca/bots/{folder.name}"
+    return Layout(folder, prefix=f"{name}/", name=name)
+
+
+def find_bots(claude_target: Path) -> list[Layout]:
+    """The folders of the bots named ORCA_BOT. A folder without a usable bot.json does not count."""
+    found = []
+    for path in sorted(bots_dir(claude_target).glob("*/bot.json")):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and data.get("name") == ORCA_BOT:
+            found.append(bot_layout(path.parent))
+    return found
+
+
 def missing_dirs(layout: Layout, rels: list[str]) -> list[str]:
     """Directories (relative, '.' for the target itself) that must be created."""
     needed: set[str] = set()
@@ -318,6 +365,14 @@ def report_conflicts(conflicts: list[tuple[str, str]]) -> int:
         f"{count} {noun}. Nothing was written. "
         "Re-run with --replace to overwrite (originals are backed up)."
     )
+    return EXIT_CONFLICT
+
+
+def report_same_name(bots: list[Layout]) -> int:
+    names = [bot.name for bot in bots]
+    both = "both" if len(names) == 2 else "all"
+    emit("conflict", f'{", ".join(names[:-1])} and {names[-1]} are {both} named "{ORCA_BOT}"')
+    print("Nothing was written. Keep only one bot with this name, then run this again.")
     return EXIT_CONFLICT
 
 
@@ -487,6 +542,10 @@ class InstallPart:
 
 
 def install(layout: Layout, source_dir: Path, replace: bool, clone: Move, record: Move) -> int:
+    bots = find_bots(layout.target)
+    if len(bots) > 1:  # no guessing, with --replace either
+        return report_same_name(bots)
+
     shared = scan_source(source_dir)
     claude = InstallPart.prepare(layout, shared)
     parts = [claude]

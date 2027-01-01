@@ -19,8 +19,8 @@
 
 **Purpose**: 找到目標 bot 與測試用的假 bot，三個 user story 都依賴。
 
-- [ ] T001 [P] 在 `tools/deploy.py` 加上 bot 部分的基礎（data-model.md「bot 部分」「尋找目標」、research R2）：由 Claude 目標資料夾的上一層推得 `.orca`；讀 `.orca/bots/*/bot.json` 找 `name` 完全等於 `Project Supervisor` 的資料夾，不存在、無法解析或沒有 `name` 者不符合；兩個以上時依 contracts/cli.md「衝突」輸出並以結束碼 2 停止（`--replace` 也一樣，任何部分都不寫入）；掃描 `orca/project-supervisor/`（`source.parent / "orca" / "project-supervisor"`）時，含 data-model.md「bot 資料夾內的檔案」中不由專案管理的路徑就以 `DeployError` 停止
-- [ ] T002 [P] 在 `tests/conftest.py` 的 `Env` 加上暫存的 bot 來源（`tmp/repo/orca/project-supervisor/` 的小型 `SOUL.md` 與 `skills/sdd-watch/`）、建立假 bot 的輔助函式（`home/.orca/bots/<資料夾>/`，含 `bot.json`，名稱與資料夾可指定）；預設沒有 `.orca`
+- [X] T001 [P] 在 `tools/deploy.py` 加上 bot 部分的基礎（data-model.md「bot 部分」「尋找目標」、research R2）：由 Claude 目標資料夾的上一層推得 `.orca`；讀 `.orca/bots/*/bot.json` 找 `name` 完全等於 `Project Supervisor` 的資料夾，不存在、無法解析或沒有 `name` 者不符合；兩個以上時依 contracts/cli.md「衝突」輸出並以結束碼 2 停止（`--replace` 也一樣，任何部分都不寫入）；掃描 `orca/project-supervisor/`（`source.parent / "orca" / "project-supervisor"`）時，含 data-model.md「bot 資料夾內的檔案」中不由專案管理的路徑就以 `DeployError` 停止
+- [X] T002 [P] 在 `tests/conftest.py` 的 `Env` 加上暫存的 bot 來源（`tmp/repo/orca/project-supervisor/` 的小型 `SOUL.md` 與 `skills/sdd-watch/`）、建立假 bot 的輔助函式（`home/.orca/bots/<資料夾>/`，含 `bot.json`，名稱與資料夾可指定）；預設沒有 `.orca`
 
 **Checkpoint**: `uv run --with pytest pytest` 通過。
 

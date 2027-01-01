@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import shutil
 import sys
@@ -95,6 +96,15 @@ DEFAULT_AGY_SOURCE = {
 }
 
 
+# What the repo keeps under orca/project-supervisor/, in a small version.
+DEFAULT_ORCA_SOURCE = {
+    "SOUL.md": "# 專案監督\n\n你負責監督各專案的進度。\n有需要決定的事情時，回報給維護者。\n",
+    "skills/sdd-watch/SKILL.md": "---\nname: sdd-watch\n---\nwatch\n",
+    "skills/sdd-watch/README.md": "sdd-watch 簡述\n",
+    "skills/sdd-watch/scripts/check.py": "print('ok')\n",
+}
+
+
 def path_without_agy(shims: Path) -> str:
     """The current PATH without any folder that has an agy command.
 
@@ -130,6 +140,13 @@ def make_fake_agy(folder: Path) -> Path:
     return folder
 
 
+def make_fake_bot(home: Path, folder: str = "project-supervisor", name: str = "Project Supervisor") -> Path:
+    """Create a bot folder the way Orca keeps it, holding only its bot.json, and return it."""
+    bot = home / ".orca" / "bots" / folder
+    write_tree(bot, {"bot.json": json.dumps({"id": folder, "name": name}, indent=2) + "\n"})
+    return bot
+
+
 OLD_ORIGIN = "https://github.com/flysangel/claude-settings.git"
 NEW_ORIGIN = "https://github.com/flysangel/agent-settings.git"
 
@@ -150,9 +167,13 @@ class Env:
         self.agy_source = tmp_path / "repo" / "agy" / "plugins"
         self.agy_target = self.home / ".gemini" / "config"
         self.agy_state = self.agy_target / ".agent-settings"
+        self.orca_source = tmp_path / "repo" / "orca" / "project-supervisor"
+        # Not created: there is no .orca until a test makes a bot.
+        self.bots = self.home / ".orca" / "bots"
         self.capsys = capsys
         write_tree(self.source, DEFAULT_SOURCE)
         write_tree(self.agy_source, DEFAULT_AGY_SOURCE)
+        write_tree(self.orca_source, DEFAULT_ORCA_SOURCE)
         # Whether agy is installed never depends on the machine: it is not, until a test says so.
         self._path = path_without_agy(tmp_path / "shims")
         self._agy_bin = make_fake_agy(tmp_path / "agy-bin")
@@ -163,6 +184,9 @@ class Env:
 
     def uninstall_agy(self) -> None:
         self.monkeypatch.setenv("PATH", self._path)
+
+    def make_bot(self, folder: str = "project-supervisor", name: str = "Project Supervisor") -> Path:
+        return make_fake_bot(self.home, folder, name)
 
     def run(self, *args: str) -> tuple[int, str]:
         self.capsys.readouterr()
