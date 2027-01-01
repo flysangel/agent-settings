@@ -888,6 +888,32 @@ def test_documents_are_merged_although_main_moved(bot, files):
     assert bot.ok("docs")["needed"] is False
 
 
+def test_a_change_of_main_that_the_maintainer_gave_up_is_not_merged_back(bot):
+    """GitHub would merge both changes of the file, although the maintainer left the one of main out."""
+    bot.commit_source({ALPHA: "".join(LINES)}, push=True)
+    hand_over_documents(bot, {ALPHA: "".join(["first\n", *LINES])})
+    number = deliver_docs(bot)
+    push_other(bot, {ALPHA: "".join([*LINES, "last\n"])})
+    git_run(bot.source, "fetch", "--quiet", "origin")
+    git_run(bot.source, "merge", "--quiet", "--no-commit", "--no-ff", "origin/main")
+    commit = hand_over_documents(bot, {ALPHA: "".join(["first\n", *LINES])})
+    assert bot.ok("status")["action"] == "docs"
+
+    assert bot.conditions("docs")["content"] == "fail"
+    refused = bot.refused("gate", "merge", "--docs")
+    (content,) = [c for c in refused["conditions"] if c["name"] == "content"]
+    assert content["result"] == "fail" and ALPHA in content["detail"]
+    assert bot.github.merges == 0
+
+    assert bot.ok("status")["action"] == "docs"
+    bot.ok("docs")
+    assert bot.ok("deliver", "--docs")["pr"] == number
+    bot.github.check(number)
+    bot.judge_all("docs")
+    bot.ok("merge", "--docs")
+    assert tree_of(bot, "origin/main", [ALPHA]) == tree_of(bot, commit, [ALPHA])
+
+
 # --------------------------------------------------------- sync
 
 def test_sync_follows_origin_only_when_nothing_would_be_lost(bot):

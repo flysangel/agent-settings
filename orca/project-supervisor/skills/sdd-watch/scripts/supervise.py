@@ -1044,11 +1044,17 @@ def docs_branch(work: Work) -> str:
     return f"{DOCS_BRANCH}{work.handover['commit'][:8]}"
 
 
+def moved_on_main(start: dict[str, tuple[str, str]], now_main: dict[str, tuple[str, str]], paths) -> set[str]:
+    """The paths that main has changed since a branch began at start. GitHub would merge both changes of such a file, or
+    find a conflict, so main would not get the version of the branch."""
+    return {path for path in paths if start.get(path) != now_main.get(path)}
+
+
 def holds_documents(clone: Path, tip: str, files: dict[str, tuple[str, str]]) -> bool:
     """Whether the branch is main with exactly these files, and main has not changed them since it began."""
     main = f"origin/{MAIN}"
     start, now_main = tree_entries(clone, git(clone, "merge-base", main, tip)), tree_entries(clone, main)
-    return tree_entries(clone, tip) == {**start, **files} and all(start.get(path) == now_main.get(path) for path in files)
+    return tree_entries(clone, tip) == {**start, **files} and not moved_on_main(start, now_main, files)
 
 
 def leave_branch(work: Work, branch: str | None) -> None:
@@ -1267,8 +1273,8 @@ def secrets_condition(clone: Path, tip: str) -> tuple[str, str]:
 
 
 def content_condition(work: Work, base: str, tip: str) -> tuple[str, str]:
-    """The pull request of the documents changes nothing but what has to come into main now; what main already holds
-    does no harm."""
+    """The pull request of the documents changes nothing but what has to come into main now, and main gets exactly that;
+    what main already holds does no harm."""
     clone = work.workspace
     try:
         files = documents(work)
@@ -1276,9 +1282,10 @@ def content_condition(work: Work, base: str, tip: str) -> tuple[str, str]:
         if error.reason != "docs-conflict":
             raise
         return "fail", "in conflict with main: " + (", ".join(error.fields["paths"]) or "nothing in common")
-    main = tree_entries(clone, f"origin/{MAIN}")
-    wrong = [path for path, (_, new) in changes(clone, base, tip).items()
-             if new != main.get(path) and (new is None or new != files.get(path))]
+    main, touched = tree_entries(clone, f"origin/{MAIN}"), changes(clone, base, tip)
+    moved = moved_on_main(tree_entries(clone, base), main, touched)
+    wrong = [path for path, (_, new) in touched.items()
+             if new != main.get(path) and (new is None or new != files.get(path) or path in moved)]
     return ("fail", ", ".join(map(drive().clean_path, sorted(wrong)))) if wrong else ("pass", "")
 
 
