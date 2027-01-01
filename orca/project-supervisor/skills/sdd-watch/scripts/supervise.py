@@ -256,7 +256,7 @@ def append_events(path: Path, events: list[dict], new: list[dict]) -> list[dict]
         assert set(event) == {"type", *EVENT_FIELDS[event["type"]]}, event
         number += 1
         written.append({"v": VERSION, "id": number, "at": format_time(now()), **event})
-    lines = "".join(json.dumps(event, ensure_ascii=False) + "\n" for event in written).encode("utf-8")
+    lines = "".join(json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n" for event in written).encode("utf-8")
     with open(path, "a+b") as handle:
         handle.seek(0)
         data = handle.read()
@@ -379,12 +379,10 @@ class Work:
     def add(self, kind: str, **fields) -> dict:
         return append_events(self.path, self.events, [{"type": kind, **fields}])[0]
 
-    def add_once(self, kind: str, **fields) -> dict:
-        """add, unless the latest event of this kind already says the same."""
-        last = (of_type(self.events, kind) or [None])[-1]
-        if last is not None and last["id"] > self.handover["id"] and all(last[k] == v for k, v in fields.items()):
-            return last
-        return self.add(kind, **fields)
+    def add_once(self, kind: str, about: tuple[str, ...], **fields) -> dict:
+        """add, unless the latest event of this kind with the same values in about already says the same."""
+        last = last_with(self.events, kind, **{key: fields[key] for key in about})
+        return last if last is not None and last_with([last], kind, **fields) else self.add(kind, **fields)
 
     def is_ours(self) -> bool:
         """Whether the folder of the clone is the clone of this project."""
@@ -526,10 +524,6 @@ def make_workspace(work: Work, url: str) -> bool:
     return created
 
 
-def fetch(clone: Path) -> None:
-    git(clone, "fetch", "--quiet", "--prune", "origin", timeout=NETWORK_SECONDS)
-
-
 def command_stop(work: Work, options) -> dict:
     work.handover
     work.check(options.reason)
@@ -543,7 +537,756 @@ def command_stop(work: Work, options) -> dict:
 def command_wait(work: Work, options) -> dict:
     work.handover
     work.check(options.reason)
-    return {"event": work.add_once("wait", until=options.until, reason=options.reason)}
+    return {"event": work.add_once("wait", (), until=options.until, reason=options.reason)}
+
+
+# ------------------------------------------------------------------ git and GitHub
+
+
+def branch_tip(clone: Path, branch: str) -> str | None:
+    return git_try(clone, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}")
+
+
+def current_branch(clone: Path) -> str | None:
+    return git_try(clone, "symbolic-ref", "--quiet", "--short", "HEAD")
+
+
+def is_ancestor(clone: Path, old: str, new: str) -> bool:
+    return git_try(clone, "merge-base", "--is-ancestor", old, new) is not None
+
+
+def fetch(clone: Path) -> None:
+    git(clone, "fetch", "--quiet", "--prune", "origin", timeout=NETWORK_SECONDS)
+
+
+def remote_tips(clone: Path, *branches: str) -> dict[str, str]:
+    """The commits of these branches on origin right now; refs/remotes stays as it is."""
+    out = git(clone, "ls-remote", "origin", *(f"refs/heads/{branch}" for branch in branches), timeout=NETWORK_SECONDS)
+    return {name.removeprefix("refs/heads/"): commit
+            for commit, name in (line.split("\t", 1) for line in out.splitlines() if "\t" in line)}
+
+
+def push(clone: Path, *args: str) -> bool:
+    """The only push. It names the address of origin, because the push address of the clone does not work."""
+    return git_try(clone, "push", "--quiet", *args[:-1], git(clone, "config", "--get", "remote.origin.url"), args[-1],
+                   timeout=NETWORK_SECONDS) is not None
+
+
+def to_main(clone: Path) -> str:
+    """Check out main at the commit of origin's main; that commit. Only ever moves main forward."""
+    if branch_tip(clone, MAIN) is None:
+        git(clone, "switch", "--quiet", "--create", MAIN, "--track", f"origin/{MAIN}")
+    if not is_ancestor(clone, MAIN, f"origin/{MAIN}"):
+        raise Failure("diverged", "main of the clone has commits that origin does not have")
+    if current_branch(clone) != MAIN:
+        git(clone, "switch", "--quiet", MAIN)
+    if branch_tip(clone, MAIN) != git(clone, "rev-parse", f"origin/{MAIN}"):
+        git(clone, "merge", "--quiet", "--ff-only", f"origin/{MAIN}")
+    return git(clone, "rev-parse", "HEAD")
+
+
+def tree_entries(clone: Path, revision: str) -> dict[str, tuple[str, str]]:
+    """(mode, object) of every file at a commit."""
+    result = {}
+    for item in git(clone, "ls-tree", "-r", "-z", revision).split("\0"):
+        if item:
+            about, path = item.split("\t", 1)
+            mode, _, name = about.split(" ")
+            result[path] = (mode, name)
+    return result
+
+
+def changes(clone: Path, old: str, new: str) -> dict[str, tuple[tuple | None, tuple | None]]:
+    """(entry before, entry after) of every file that differs; None where it does not exist."""
+    parts = iter(git(clone, "diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-commit-id", old, new).split("\0"))
+    result = {}
+    for about in parts:
+        if about.startswith(":"):
+            old_mode, new_mode, old_name, new_name, _ = about[1:].split(" ")
+            result[next(parts)] = (None if old_mode == "000000" else (old_mode, old_name),
+                                   None if new_mode == "000000" else (new_mode, new_name))
+    return result
+
+
+def added_secrets(clone: Path, old: str, new: str) -> list[dict]:
+    """Where the added lines look like they hold a secret: file and line, never the line itself."""
+    done = call(["git", "-c", "core.quotepath=false", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv",
+                 "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", old, new], clone)
+    if done.returncode != 0:
+        raise Failure("command-failed", "git diff failed")
+    found, path, number, removed, added = [], "", 0, 0, 0
+    for line in done.stdout.decode("utf-8", "replace").split("\n"):
+        if removed or added:  # inside a hunk, where a line may look like a header
+            if line.startswith("+"):
+                if grill().looks_like_secret(line[1:]):
+                    found.append({"path": drive().clean_path(path), "line": number})
+                number += 1
+                added -= 1
+            elif line.startswith("-"):
+                removed -= 1
+        elif line.startswith("+++ "):
+            path = line[4:].rstrip("\t").strip('"').removeprefix("b/")
+        elif match := re.match(r"@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", line):
+            removed, number, added = int(match[1] or 1), int(match[2]), int(match[3] or 1)
+    return found
+
+
+PR_FIELDS = ("number,state,url,title,body,isDraft,isCrossRepository,baseRefName,headRefName,headRefOid,mergeable,"
+             "reviewDecision,mergeCommit,statusCheckRollup")
+
+
+def gh_json(clone: Path, *args: str):
+    """The JSON gh prints, or None when it failed."""
+    done = call(["gh", *args], clone, timeout=COMMAND_SECONDS)
+    try:
+        return json.loads(done.stdout.decode("utf-8")) if done.returncode == 0 else None
+    except ValueError:
+        return None
+
+
+def pull_request(clone: Path, number: int) -> dict | None:
+    found = gh_json(clone, "pr", "view", str(number), "--json", PR_FIELDS)
+    return found if isinstance(found, dict) else None
+
+
+def pulls_of(clone: Path, branch: str) -> list[dict]:
+    """All pull requests of a branch of this repository, the newest first."""
+    found = gh_json(clone, "pr", "list", "--head", branch, "--state", "all", "--limit", "100", "--json", PR_FIELDS)
+    if not isinstance(found, list):
+        raise Failure("command-failed", "gh could not list the pull requests")
+    return sorted((pull for pull in found if not pull["isCrossRepository"]), key=lambda pull: -pull["number"])
+
+
+# ------------------------------------------------------------------ sdd-drive and the executors
+
+
+def drive_status(clone: Path) -> dict:
+    """What `sdd_drive.py status` prints in the clone, also when it refuses."""
+    done = call(["uv", "run", "--quiet", str(drive_path()), "status"], clone)
+    try:
+        found = json.loads(done.stdout.decode("utf-8"))
+        if isinstance(found, dict):
+            return found
+    except ValueError:
+        pass
+    raise Failure("command-failed", "sdd-drive gave no usable status")
+
+
+def last_test(clone: Path, spec: str) -> dict | None:
+    """The latest test sdd-drive recorded for a spec."""
+    try:
+        state = json.loads((clone / drive().OWN_DIR / drive().STATE_NAME).read_text(encoding="utf-8"))
+        return [test for test in state["tests"] if test["spec"] == spec][-1]
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        return None
+
+
+def refuse_unsettled(clone: Path) -> dict:
+    """Refuse while a step or a test is going on or changes are not committed; the status of sdd-drive."""
+    sdd = drive_status(clone)
+    if sdd.get("locked") or sdd.get("open_step"):
+        raise Failure("busy", "a step or a test is going on")
+    if sdd.get("reason") in ("conflict", "state-unreadable"):  # an open step could not be seen
+        raise Failure("not-ready", f"sdd-drive refuses: {sdd['reason']}")
+    dirty = changed_files(clone)
+    if dirty:
+        raise Failure("busy", "the clone has uncommitted changes", paths=[drive().clean_path(path) for path in dirty])
+    return sdd
+
+
+def agent_states(folder: Path) -> dict[str, str] | None:
+    """The state of every agent Orca lists, by session; None when Orca cannot tell."""
+    try:
+        done = run(["orca", "agent", "list", "--json"], folder, timeout=30)
+        agents = json.loads(done.stdout.decode("utf-8"))["result"]["agents"]
+        return {session_id(str(a["orcaSessionId"])): a["state"] for a in agents if a.get("orcaSessionId")}
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def session_id(text: str) -> str:
+    return text.strip().removeprefix("orca_session_id:")
+
+
+def worker_state(events: list[dict], step: dict, folder: Path) -> tuple[str, dict | None]:
+    """(running, ended or unknown; the session and its state) of the executor of an open step."""
+    mine = [e for e in of_type(events, "dispatch")
+            if (e["step"], e["spec"], e["phase"]) == (step.get("id"), step.get("spec"), step.get("phase"))]
+    if not mine:
+        return "unknown", None
+    session, states = mine[-1]["session"], agent_states(folder)
+    state = states.get(session) if states is not None else None
+    worker = {"session": session, "state": state}
+    if states is None:
+        return "unknown", worker
+    if state == "working":
+        return "running", worker
+    # A closed conversation is no longer listed.
+    return "ended" if state in ("blocked", "waiting", "done", None) else "unknown", worker
+
+
+def command_dispatch(work: Work, options) -> dict:
+    work.handover
+    step = drive_status(work.need_workspace()).get("open_step")
+    if not step or step["id"] != options.step:
+        raise Failure("not-ready", "this is not the open step of sdd-drive")
+    session = session_id(options.session)
+    work.check(session)
+    return {"event": work.add_once("dispatch", ("step", "spec", "phase"), spec=step["spec"], phase=step["phase"],
+                                   step=step["id"], agent=step["agent"], model=step["model"], session=session,
+                                   reason=step["reason"])}
+
+
+# ------------------------------------------------------------------ the documents of a handover
+
+
+def documents(work: Work) -> dict[str, tuple[str, str]]:
+    """The files that have to be brought into main before the specs are done, as (mode, object)."""
+    clone, handover = work.workspace, work.handover
+    later = [e for e in work.events if e["id"] > handover["id"]]
+    if of_type(later, "dispatch") or any(e["spec"] is None for e in of_type(later, "merge")):
+        return {}  # settled; a later change of main is not in conflict with them
+    commit, main = handover["commit"], f"origin/{MAIN}"
+    base = git_try(clone, "merge-base", main, commit)
+    if base is None:
+        raise Failure("docs-conflict", paths=[])
+    current, files, conflicts = tree_entries(clone, main), {}, []
+    for path, (old, new) in changes(clone, base, commit).items():
+        if not is_document(path, lambda spec: spec in handover["specs"]) or current.get(path) == new:
+            continue
+        if new is None or current.get(path) != old:
+            conflicts.append(drive().clean_path(path))
+        else:
+            files[path] = new
+    if conflicts:
+        raise Failure("docs-conflict", paths=sorted(conflicts))
+    return files
+
+
+def docs_branch(work: Work) -> str:
+    delivery = open_delivery(work.events)
+    if delivery is not None and delivery["spec"] is None:
+        return delivery["branch"]
+    return f"docs/sdd-{work.handover['commit'][:8]}"
+
+
+def docs_base(clone: Path, tip: str | None) -> str:
+    return git(clone, "merge-base", f"origin/{MAIN}", tip) if tip else git(clone, "rev-parse", f"origin/{MAIN}")
+
+
+def holds_documents(clone: Path, tip: str, files: dict[str, tuple[str, str]]) -> bool:
+    """Whether the branch is main with exactly these files."""
+    return tree_entries(clone, tip) == {**tree_entries(clone, docs_base(clone, tip)), **files}
+
+
+def commit_documents(clone: Path, tip: str | None, files: dict[str, tuple[str, str]]) -> str:
+    """A commit with these files on top of the branch, made in an index of its own: an interruption leaves nothing."""
+    base = docs_base(clone, tip)
+    lines = "".join(f"{mode} {name}\t{path}\0" for path, (mode, name) in files.items())
+    with tempfile.TemporaryDirectory() as folder:
+        index = {"GIT_INDEX_FILE": str(Path(folder) / "index")}
+        git(clone, "read-tree", base, env=index)
+        git(clone, "update-index", "-z", "--index-info", env=index, stdin=lines.encode("utf-8", "surrogateescape"))
+        tree = git(clone, "write-tree", env=index)
+    return git(clone, "commit-tree", tree, "-p", tip or base, "-m", DOCS_TITLE)
+
+
+DOCS_TITLE = "docs: 併入 constitution 與 spec"
+
+
+def command_docs(work: Work, options) -> dict:
+    work.handover
+    clone = work.need_workspace()
+    refuse_unsettled(clone)
+    delivery = open_delivery(work.events)
+    if delivery is not None and delivery["spec"] is not None:
+        raise Failure("pr-open", delivery["pr"])
+    fetch(clone)
+    files, branch, current = documents(work), docs_branch(work), current_branch(clone)
+    if not files:
+        return {"needed": False, "branch": None, "files": []}
+    if current not in (MAIN, branch) and git(clone, "rev-list", f"origin/{MAIN}..HEAD"):
+        raise Failure("busy", "the clone is on a branch whose commits are not in main")
+    tip = branch_tip(clone, branch)
+    if tip is None or not holds_documents(clone, tip, files):
+        new = commit_documents(clone, tip, files)
+        if current == branch:
+            git(clone, "merge", "--quiet", "--ff-only", new)
+        else:
+            git(clone, "update-ref", f"refs/heads/{branch}", new, tip or "0" * len(new))
+    if current != branch:
+        git(clone, "switch", "--quiet", branch)
+    return {"needed": True, "branch": branch, "files": sorted(files)}
+
+
+def command_sync(work: Work, options) -> dict:
+    work.handover
+    clone = work.need_workspace()
+    refuse_unsettled(clone)
+    delivery = open_delivery(work.events)
+    if delivery is not None:
+        raise Failure("pr-open", delivery["pr"])
+    fetch(clone)
+    if current_branch(clone) != MAIN and git(clone, "rev-list", f"origin/{MAIN}..HEAD"):
+        raise Failure("busy", "the clone is on a branch whose commits are not in main")
+    return {"branch": MAIN, "head": to_main(clone)}
+
+
+# ------------------------------------------------------------------ the merge gate
+
+CONFIRMABLE = ("protected", "secrets", "leftovers", "acceptance", "risk", "decisions")
+NO_GITHUB = ("pending", "GitHub gave no answer")
+
+
+def is_protected(path: str, spec: str) -> bool:
+    """Files the branch of a spec must not change."""
+    if path in drive().PROTECTED_FILES or path.startswith(tuple(f"{d}/" for d in drive().PROTECTED_DIRS)):
+        return True
+    if SPECKIT_SKILL.match(path):
+        return True
+    parts = path.split("/")
+    if parts[0] != "specs" or len(parts) < 3:
+        return False
+    return parts[1] != spec or parts[2] in ("spec.md", "checklists", grill().PLAN_INPUT_NAME)
+
+
+def check_results(pull: dict) -> list[tuple[str, str]]:
+    """(name, result) of every check; PENDING while it runs."""
+    result = []
+    for check in pull.get("statusCheckRollup") or []:
+        if not isinstance(check, dict):
+            result.append(("?", "UNKNOWN"))
+            continue
+        state = check.get("conclusion") or check.get("state") or "PENDING"
+        if check.get("status") not in (None, "COMPLETED") or state == "EXPECTED":
+            state = "PENDING"
+        result.append((str(check.get("name") or check.get("context") or "?"), state))
+    return result
+
+
+def ci_condition(pull: dict | None, delivery: dict) -> tuple[str, str]:
+    if pull is None:
+        return NO_GITHUB
+    results = check_results(pull)
+    detail = "; ".join(f"{name}: {state}" for name, state in results)
+    states = {state for _, state in results}
+    if states - {"SUCCESS", "NEUTRAL", "SKIPPED", "PENDING"}:
+        return "fail", detail
+    if "PENDING" in states:
+        return "pending", detail
+    if "SUCCESS" in states:
+        return "pass", detail
+    if not states and now() - parse_time(delivery["at"]) < CI_START_SECONDS:
+        return "pending", "no check has appeared yet"
+    return "fail", detail or "no check has appeared"
+
+
+def pull_condition(clone: Path, pull: dict | None, delivery: dict, tip: str | None) -> tuple[str, str]:
+    if pull is None:
+        return NO_GITHUB
+    wrong = []
+    if pull.get("state") != "OPEN":
+        wrong.append(f"its state is {pull.get('state')}")
+    if pull.get("baseRefName") != MAIN:
+        wrong.append("its base is not main")
+    if pull.get("isDraft") is not False:
+        wrong.append("it is a draft")
+    if pull.get("mergeable") == "CONFLICTING":
+        wrong.append("it has conflicts")
+    if pull.get("reviewDecision") not in ("", None, "APPROVED"):
+        wrong.append(f"its review is {pull['reviewDecision']}")
+    try:
+        remote = remote_tips(clone, delivery["branch"]).get(delivery["branch"])
+    except Failure:
+        return "pending", "origin gave no answer"
+    if not tip or not tip == remote == delivery["head"]:
+        wrong.append("the local, the delivered and the remote commit differ")
+    if wrong:
+        return "fail", "; ".join(wrong)
+    if pull.get("headRefOid") != tip or pull.get("mergeable") != "MERGEABLE":
+        return "pending", "GitHub has not finished looking at this commit"
+    return "pass", ""
+
+
+def secrets_condition(clone: Path, base: str, tip: str) -> tuple[str, str]:
+    found = added_secrets(clone, base, tip)
+    return ("fail", ", ".join(f"{item['path']}:{item['line']}" for item in found)) if found else ("pass", "")
+
+
+def content_condition(work: Work, base: str, tip: str) -> tuple[str, str]:
+    """The pull request of the documents holds nothing but them, as the maintainer committed them."""
+    clone, handover = work.workspace, work.handover
+    theirs = tree_entries(clone, handover["commit"])
+    wrong = [path for path, (_, new) in changes(clone, base, tip).items()
+             if new is None or theirs.get(path) != new or not is_document(path, lambda s: s in handover["specs"])]
+    return ("fail", ", ".join(map(drive().clean_path, sorted(wrong)))) if wrong else ("pass", "")
+
+
+def own_decisions(events: list[dict], spec: str) -> list[dict]:
+    """What the bot decided about requirements itself. A question about no spec counts for the spec in work."""
+    questions = {e["id"]: e for e in of_type(events, "question")}
+    merges = of_type(events, "merge")
+    since = merges[-1]["id"] if merges else 0
+    return [e for e in of_type(events, "adoption", "intervention")
+            if (about := questions.get(e["question"], {}) if e["type"] == "adoption" else e).get("scope") == "requirement"
+            and (about["spec"] == spec or about["spec"] is None and e["id"] > since)]
+
+
+def last_with(events: list[dict], kind: str, **fields) -> dict | None:
+    found = [e for e in of_type(events, kind) if all(e[key] == value for key, value in fields.items())]
+    return found[-1] if found else None
+
+
+def evaluate_gate(work: Work, delivery: dict, pull: dict | None, sdd: dict) -> dict:
+    """Every condition of contracts/merge-gate.md. What cannot be found out does not pass."""
+    clone, spec = work.workspace, delivery["spec"]
+    tip = branch_tip(clone, delivery["branch"])
+    base = git_try(clone, "merge-base", f"origin/{MAIN}", tip) if tip else None
+    unknown = ("fail", "the branch is missing in the clone")
+    results: dict[str, tuple[str, str]] = {}
+
+    def judged(item: str) -> tuple[str, str]:
+        event = last_with(work.events, "judgement", spec=spec, item=item, head=tip)
+        if event is None:
+            return "needed", "not judged for this commit"
+        return "pass" if event["value"] in ("pass", "low") else "fail", event["why"]
+
+    if spec is not None:
+        rows = {row["spec"]: row for row in sdd.get("specs") or []}
+        done = sdd.get("branch") == spec and rows.get(spec, {}).get("state") == "done"
+        results["complete"] = ("pass", "") if done else ("fail", "sdd-drive does not call this spec done")
+        test = last_test(clone, spec)
+        passed = test is not None and test.get("exit_code") == 0 and test.get("head") == tip is not None
+        results["tests"] = ("pass", "") if passed else ("fail", "no passed test of this commit")
+    results["ci"] = ci_condition(pull, delivery)
+    results["platforms"] = judged("platforms")
+    results["pull-request"] = pull_condition(clone, pull, delivery, tip)
+    results["secrets"] = secrets_condition(clone, base, tip) if base else unknown
+    if spec is None:
+        results["content"] = content_condition(work, base, tip) if base else unknown
+    else:
+        touched = sorted(p for p in changes(clone, base, tip) if is_protected(p, spec)) if base else []
+        results["protected"] = unknown if not base else \
+            ("fail", ", ".join(map(drive().clean_path, touched))) if touched else ("pass", "")
+        for item in ("leftovers", "acceptance", "risk"):
+            results[item] = judged(item)
+        own = own_decisions(work.events, spec)
+        results["decisions"] = ("fail", "events " + ", ".join(str(e["id"]) for e in own)) if own else ("pass", "")
+    conditions = []
+    for name, (result, detail) in results.items():
+        if result != "pass" and name in CONFIRMABLE and tip \
+                and last_with(work.events, "confirmation", spec=spec, condition=name, head=tip):
+            result, detail = "pass", f"confirmed by the maintainer; before: {detail}"
+        conditions.append({"name": name, "result": result, "detail": detail, "confirmable": name in CONFIRMABLE})
+    return {"passed": all(c["result"] == "pass" for c in conditions), "pr": delivery["pr"], "head": tip,
+            "conditions": conditions}
+
+
+def delivery_of(work: Work, spec: str | None) -> dict:
+    """The open delivery of a spec, or of the documents (None)."""
+    delivery = open_delivery(work.events)
+    if delivery is None or delivery["spec"] != spec:
+        raise Failure("not-ready", "this has no open pull request of the supervisor")
+    return delivery
+
+
+def command_gate(work: Work, options) -> dict:
+    work.handover
+    clone = work.need_workspace()
+    delivery = delivery_of(work, options.spec)
+    return evaluate_gate(work, delivery, pull_request(clone, delivery["pr"]), drive_status(clone))
+
+
+def command_judge(work: Work, options) -> dict:
+    work.handover
+    work.check(options.why)
+    clone = work.need_workspace()
+    head = branch_tip(clone, delivery_of(work, options.spec)["branch"])
+    return {"event": work.add_once("judgement", ("spec", "item"), spec=options.spec, item=options.item,
+                                   value=options.value, why=options.why, head=head)}
+
+
+def command_confirm(work: Work, options) -> dict:
+    work.handover
+    work.check(options.text)
+    clone = work.need_workspace()
+    if options.docs and options.condition != "secrets":
+        raise Failure("usage", "this condition does not belong to the pull request of the documents")
+    branch = options.spec or docs_branch(work)
+    if options.condition != "secrets":  # deliver looks for secrets before there is a pull request
+        delivery_of(work, options.spec)
+    head = branch_tip(clone, branch)
+    if head is None:
+        raise Failure("not-ready", "there is no such branch in the clone")
+    return {"event": work.add_once("confirmation", ("spec", "condition"), spec=options.spec,
+                                   condition=options.condition, text=options.text, head=head)}
+
+
+# ------------------------------------------------------------------ deliver
+
+
+def flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+def describe_intervention(event: dict) -> str:
+    return (f"[{event['stage']}] 問題：{flat(event['problem'])}；作法：{flat(event['action'])}；理由：{flat(event['why'])}；"
+            f"考慮過的選項：{'、'.join(map(flat, event['options']))}")
+
+
+def describe_adoption(event: dict, questions: dict[int, dict]) -> str:
+    question = questions[event["question"]]
+    others = [flat(o) for number, o in enumerate(question["options"], 1) if number != event["option"]]
+    return (f"{flat(question['background'])} 採用：{flat(question['options'][event['option'] - 1])}；"
+            f"理由：{flat(event['why'])}；其他選項：{'、'.join(others)}")
+
+
+def bullets(title: str, lines: list[str]) -> str:
+    return f"## {title}\n\n" + "\n".join(f"- {line}" for line in lines or ["無"]) + "\n"
+
+
+def describe_spec(work: Work, spec: str, tip: str) -> tuple[str, str]:
+    """(title, description) of the pull request of a spec."""
+    heading = drive().first_heading(drive().read_text(work.workspace / "specs" / spec / "spec.md") or "") or spec
+    test, events = last_test(work.workspace, spec), work.events
+    result = ["沒有紀錄"] if test is None else [
+        f"指令：`{test['command']}`",
+        f"結果：{'通過' if test['exit_code'] == 0 else '未通過'}（commit `{str(test['head'])[:8]}`，{test['at']}）"]
+    questions = {e["id"]: e for e in of_type(events, "question")}
+    return heading.removeprefix("# ").removeprefix("Feature Specification: ").strip(), "\n".join([
+        bullets("規格", [f"`specs/{spec}/spec.md`"]),
+        bullets("測試", result),
+        bullets("介入", [describe_intervention(e) for e in of_type(events, "intervention") if e["spec"] == spec]),
+        bullets("採用的推薦答案", [describe_adoption(e, questions) for e in of_type(events, "adoption")
+                            if questions[e["question"]]["spec"] == spec]),
+        bullets("維護者確認的項目", [f"{e['condition']}：{flat(e['text'])}" for e in of_type(events, "confirmation")
+                             if (e["spec"], e["head"]) == (spec, tip)]),
+    ])
+
+
+def find_pull(clone: Path, branch: str, tip: str, known: dict | None) -> dict | None:
+    """The pull request to use for the branch. Refuses when it was closed without being merged."""
+    pulls = pulls_of(clone, branch)
+    for pull in pulls:
+        if pull["state"] == "OPEN" or pull["state"] == "MERGED" and pull["headRefOid"] == tip:
+            return pull
+    for pull in pulls:
+        if pull["state"] == "CLOSED" or known is not None and pull["number"] == known["pr"]:
+            raise Failure("pr-closed" if pull["state"] == "CLOSED" else "remote-changed",
+                          pull["number"] if pull["state"] == "CLOSED" else "the pull request was merged without this commit")
+    return None
+
+
+def command_deliver(work: Work, options) -> dict:
+    handover, spec = work.handover, options.spec
+    clone = work.need_workspace()
+    sdd = refuse_unsettled(clone)
+    branch = spec or docs_branch(work)
+    known = open_delivery(work.events)
+    if known is not None and known["branch"] != branch:
+        raise Failure("pr-open", known["pr"])
+    tip = branch_tip(clone, branch)
+    if current_branch(clone) != branch or tip is None:
+        raise Failure("not-ready", "the clone is not on the branch to deliver")
+    fetch(clone)
+    if spec is not None:
+        rows = {row["spec"]: row for row in sdd.get("specs") or []}
+        if spec not in handover["specs"] or rows.get(spec, {}).get("state") != "done":
+            raise Failure("not-ready", "this spec was not handed over or sdd-drive does not call it done")
+        title, body = describe_spec(work, spec, tip)
+    else:
+        files = documents(work)
+        if not files or not holds_documents(clone, tip, files):
+            raise Failure("not-ready", "the branch does not hold the documents; run docs again")
+        title, body = DOCS_TITLE, bullets("帶入的檔案", [f"`{path}`" for path in sorted(files)])
+    work.check(title, body)
+
+    remote = remote_tips(clone, branch).get(branch)
+    pull = find_pull(clone, branch, tip, known)
+    if pull is None or pull["state"] == "OPEN":
+        if remote not in (None, tip, known and known["head"]) or known and remote is None:
+            raise Failure("remote-changed", "the branch on origin is not as the supervisor left it")
+        if known and not is_ancestor(clone, known["head"], tip):
+            raise Failure("diverged", "the branch does not contain the commit delivered before")
+        found = added_secrets(clone, git(clone, "merge-base", f"origin/{MAIN}", tip), tip)
+        if found and not last_with(work.events, "confirmation", spec=spec, condition="secrets", head=tip):
+            raise Failure("secret", findings=found)
+        if remote != tip:
+            if not push(clone, f"{tip}:refs/heads/{branch}"):
+                raise Failure("command-failed", "the push failed")
+            fetch(clone)
+    created = pull is None
+    if created:
+        call(["gh", "pr", "create", "--base", MAIN, "--head", branch, "--title", title, "--body-file", "-"], clone,
+             stdin=body.encode("utf-8"))
+        pull = find_pull(clone, branch, tip, known)  # what counts is that it exists
+        if pull is None:
+            raise Failure("command-failed", "gh could not create the pull request")
+    elif pull["state"] == "OPEN" and (pull["title"], pull["body"].replace("\r\n", "\n").strip()) != (title, body.strip()):
+        request = json.dumps({"title": title, "body": body}).encode("utf-8")
+        done = call(["gh", "api", "--method", "PATCH", f"repos/{{owner}}/{{repo}}/pulls/{pull['number']}",
+                     "--input", "-"], clone, stdin=request)
+        if done.returncode != 0:
+            raise Failure("command-failed", "gh could not update the pull request")
+    work.add_once("delivery", ("branch",), branch=branch, spec=spec, pr=pull["number"], head=tip)
+    return {"pr": pull["number"], "url": pull["url"], "branch": branch, "head": tip, "created": created}
+
+
+# ------------------------------------------------------------------ merge
+
+MERGE_OPTIONS = {"MERGE": "--merge", "SQUASH": "--squash", "REBASE": "--rebase"}
+
+
+def command_merge(work: Work, options) -> dict:
+    """Everything is judged from the real state, so a run that was interrupted can simply be repeated."""
+    work.handover
+    clone = work.need_workspace()
+    earlier = last_with(work.events, "merge", spec=options.spec)
+    if open_delivery(work.events) is None and earlier is not None:
+        return {"merged": True, "pr": earlier["pr"], "head": earlier["head"], "main": branch_tip(clone, MAIN)}
+    delivery = delivery_of(work, options.spec)
+    sdd = refuse_unsettled(clone)
+    fetch(clone)
+    number, branch, head = delivery["pr"], delivery["branch"], delivery["head"]
+    pull = pull_request(clone, number)
+    if pull is None or pull["state"] != "MERGED":
+        gate = evaluate_gate(work, delivery, pull, sdd)
+        if not gate["passed"]:
+            raise Failure("gate", conditions=gate["conditions"])
+        method = (gh_json(clone, "repo", "view", "--json", "viewerDefaultMergeMethod") or {}).get("viewerDefaultMergeMethod")
+        if method not in MERGE_OPTIONS:
+            raise Failure("command-failed", "the merge method of the project is unknown")
+        call(["gh", "pr", "merge", str(number), MERGE_OPTIONS[method], "--match-head-commit", head], clone)
+        pull = pull_request(clone, number)
+        if pull is None or pull["state"] != "MERGED":
+            raise Failure("command-failed", "GitHub did not merge the pull request")
+        fetch(clone)
+    if pull["headRefOid"] != head:
+        raise Failure("remote-changed", "the pull request was merged with other commits than the delivered ones")
+    merged = (pull.get("mergeCommit") or {}).get("oid")
+    if not merged or not is_ancestor(clone, merged, f"origin/{MAIN}"):
+        raise Failure("command-failed", "main on origin does not hold the merge yet")
+    if branch_tip(clone, branch) not in (None, head):
+        raise Failure("diverged", "the branch in the clone has commits that were not delivered")
+    clean_up(clone, branch, head)
+    main = to_main(clone)
+    if branch_tip(clone, branch):
+        git(clone, "update-ref", "-d", f"refs/heads/{branch}", head)
+    work.add("merge", pr=number, spec=options.spec, head=head)
+    return {"merged": True, "pr": number, "head": head, "main": main}
+
+
+def clean_up(clone: Path, branch: str, head: str) -> None:
+    """Delete the merged branch on origin, only as long as it is at the merged commit."""
+    remote = remote_tips(clone, branch).get(branch)
+    if remote is None:
+        return
+    if remote != head:
+        raise Failure("remote-changed", "the branch on origin has new commits; it was kept")
+    if not push(clone, f"--force-with-lease=refs/heads/{branch}:{head}", f":refs/heads/{branch}") \
+            and remote_tips(clone, branch).get(branch) is not None:
+        raise Failure("command-failed", "the branch on origin could not be deleted")
+
+
+# ------------------------------------------------------------------ status
+
+
+def intervention_counts(events: list[dict]) -> dict[tuple[str, str], int]:
+    """How often the bot intervened for a spec and stage since the maintainer last answered about the spec."""
+    questions = {e["id"]: e for e in of_type(events, "question")}
+    counts: dict[tuple[str, str], int] = {}
+    for event in of_type(events, "intervention", "answer"):
+        if event["type"] == "intervention":
+            key = (event["spec"], event["stage"])
+            counts[key] = counts.get(key, 0) + 1
+        else:
+            spec = questions.get(event["question"], {}).get("spec")
+            counts = {key: count for key, count in counts.items() if key[0] != spec}
+    return counts
+
+
+def needs_documents(work: Work, branch: str | None) -> bool:
+    """Whether documents have to be brought into main now; not in the middle of a spec."""
+    if branch != MAIN and not (branch or "").startswith("docs/"):
+        return False
+    if any(branch_tip(work.workspace, spec) for spec in work.handover["specs"]):
+        return False
+    try:
+        return bool(documents(work))
+    except Failure as error:
+        if error.reason != "docs-conflict":
+            raise
+        return True  # the command docs tells about it
+
+
+def is_settled(work: Work, delivery: dict, pull: dict | None, nxt: dict, dirty: list) -> bool:
+    """Whether an open pull request holds all there is, so that only the gate matters."""
+    if pull is not None and pull["state"] != "OPEN":
+        return True
+    tip = branch_tip(work.workspace, delivery["branch"])
+    if dirty or tip != delivery["head"]:
+        return False
+    if delivery["spec"] is not None:
+        return nxt.get("spec") != delivery["spec"]
+    try:
+        return holds_documents(work.workspace, tip, documents(work))
+    except Failure:
+        return True  # the condition content tells about it
+
+
+def decide(work: Work, sdd: dict, delivery: dict | None, pull: dict | None) -> tuple[str, dict | None]:
+    """(the action of contracts/cli.md, the executor of the open step)."""
+    clone, nxt, refused = work.workspace, sdd.get("next") or {}, "error" in sdd
+    branch, spec = current_branch(clone), nxt.get("spec")
+    rows = {row["spec"]: row for row in sdd.get("specs") or []}
+    if sdd.get("open_step"):
+        state, worker = worker_state(work.events, sdd["open_step"], clone)
+        return f"worker-{state}", worker
+    if sdd.get("locked"):
+        return "testing", None
+    dirty = [] if sdd.get("leftovers") else changed_files(clone)
+    if delivery is not None and is_settled(work, delivery, pull, nxt, dirty):
+        return "pr", None
+    if needs_documents(work, branch):
+        return "docs", None
+    if dirty:
+        return "dirty", None
+    if branch in work.handover["specs"] and rows.get(branch, {}).get("state") == "done":
+        return "deliver", None
+    if branch == MAIN if refused else spec is None or branch_tip(clone, spec) is None:
+        if branch != MAIN or git(clone, "rev-parse", "HEAD") != remote_tips(clone, MAIN).get(MAIN):
+            return "sync", None
+    if refused:
+        return "blocked", None
+    if spec and spec not in work.handover["specs"] and not rows.get(spec, {}).get("baseline"):
+        return "not-handed-over-spec", None
+    if delivery is not None and spec != delivery["spec"]:
+        return "pr", None  # never the next spec before the merge
+    return nxt["action"] if nxt.get("action") in ("start", "test") else "blocked", None
+
+
+def command_status(work: Work, options) -> dict:
+    handover, clone = work.handover, work.need_workspace()
+    sdd = drive_status(clone)
+    delivery = open_delivery(work.events)
+    pull = pull_request(clone, delivery["pr"]) if delivery else None
+    action, worker = decide(work, sdd, delivery, pull)
+    merged = {e["spec"] for e in of_type(work.events, "merge")}
+    return {
+        "action": action,
+        "specs": [{**row, "handed_over": row["spec"] in handover["specs"], "merged": row["spec"] in merged}
+                  for row in sdd.get("specs") or []],
+        "pr": delivery and {"number": delivery["pr"], "branch": delivery["branch"], "spec": delivery["spec"],
+                            "head": delivery["head"], "state": pull and pull["state"], "url": pull and pull["url"]},
+        "gate": evaluate_gate(work, delivery, pull, sdd) if action == "pr" and delivery else None,
+        "questions": [],
+        "interventions": [{"spec": spec, "stage": stage, "count": count}
+                          for (spec, stage), count in intervention_counts(work.events).items()],
+        "workspace": str(clone),
+        "sdd_drive": {key: sdd.get(key) for key in ("next", "open_step", "dirty", "reason", "error")},
+        "worker": worker,
+        "answer": None,
+    }
 
 
 # ------------------------------------------------------------------ the command line

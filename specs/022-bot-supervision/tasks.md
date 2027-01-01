@@ -70,11 +70,11 @@ description: "022-bot-supervision 的任務清單"
 
 ### Implementation for User Story 1
 
-- [ ] T013 [US1] 在 `supervise.py` 實作 `sync` 與 `docs`（research R3；contracts/cli.md「指令」與「共通規定」）
-- [ ] T014 [US1] 在 `supervise.py` 實作 `status` 與 `dispatch`：由上而下的 `action` 表（contracts/cli.md；提問、`wait`、`plan-input`、`checklists` 與 `final-report` 的列由 T024、T031、T036 加入）、`sdd_drive.py status` 的原樣輸出、`orca agent list` 不可用時為 `worker-unknown`、`dispatch` 事件（data-model.md §3、§5）
-- [ ] T015 [US1] 在 `supervise.py` 實作 `gate`、`judge` 與 `confirm`（contracts/merge-gate.md；受保護的檔案清單見該文件）：`judge --item` 為 `platforms`、`leftovers`、`acceptance`（`--value pass|fail`）或 `risk`（`--value low|high`）；`confirm --condition` 只接受該文件標為可確認的條件；兩者都綁定 PR 目前的 commit（data-model.md §5 的 `judgement.head`、`confirmation.head`）
-- [ ] T016 [US1] 在 `supervise.py` 實作 `deliver`（`--spec` 與 `--docs`）：檢查 `done` 與分支名稱、以 `ls-remote` 比對、以 URL push 後 `fetch`、建立或更新以 `main` 為 base 的 PR、由紀錄產生標題與說明（contracts/cli.md「PR」）、`delivery` 事件（data-model.md §3，文件 PR 的 `delivery.spec` 為 `null`）
-- [ ] T017 [US1] 在 `supervise.py` 實作 `merge`：重新檢查門檻、依 `viewerDefaultMergeMethod` 與 `--match-head-commit` 合併、確認 `MERGED`、以 `--force-with-lease` 刪除遠端分支、刪除本地分支、fast-forward `main`、`merge` 事件；中斷後從實際狀態接續（research R12）
+- [X] T013 [US1] 在 `supervise.py` 實作 `sync` 與 `docs`（research R3；contracts/cli.md「指令」與「共通規定」）
+- [X] T014 [US1] 在 `supervise.py` 實作 `status` 與 `dispatch`：由上而下的 `action` 表（contracts/cli.md；提問、`wait`、`plan-input`、`checklists` 與 `final-report` 的列由 T024、T031、T036 加入）、`sdd_drive.py status` 的原樣輸出、`orca agent list` 不可用時為 `worker-unknown`、`dispatch` 事件（data-model.md §3、§5）
+- [X] T015 [US1] 在 `supervise.py` 實作 `gate`、`judge` 與 `confirm`（contracts/merge-gate.md；受保護的檔案清單見該文件）：`judge --item` 為 `platforms`、`leftovers`、`acceptance`（`--value pass|fail`）或 `risk`（`--value low|high`）；`confirm --condition` 只接受該文件標為可確認的條件；兩者都綁定 PR 目前的 commit（data-model.md §5 的 `judgement.head`、`confirmation.head`）
+- [X] T016 [US1] 在 `supervise.py` 實作 `deliver`（`--spec` 與 `--docs`）：檢查 `done` 與分支名稱、以 `ls-remote` 比對、以 URL push 後 `fetch`、建立或更新以 `main` 為 base 的 PR、由紀錄產生標題與說明（contracts/cli.md「PR」）、`delivery` 事件（data-model.md §3，文件 PR 的 `delivery.spec` 為 `null`）
+- [X] T017 [US1] 在 `supervise.py` 實作 `merge`：重新檢查門檻、依 `viewerDefaultMergeMethod` 與 `--match-head-commit` 合併、確認 `MERGED`、以 `--force-with-lease` 刪除遠端分支、刪除本地分支、fast-forward `main`、`merge` 事件；中斷後從實際狀態接續（research R12）
 - [ ] T018 [P] [US1] 在 `check.py` 讀取同一份紀錄（依檔案路徑載入同資料夾的 `supervise.py`），加入執行者結束或等待輸入、30 分鐘沒有進展（HEAD、未提交檔案與任務數都沒變）、紀錄無法讀取與停止追蹤的判斷；沒有交付紀錄時行為、輸出與 `state.json` 格式不變（research R8、contracts/cli.md）
 - [ ] T019 [P] [US1] 依 contracts/bot-content.md 的表調整 `SOUL.md` 中流程與合併的部分：直接使用 `sdd_drive.py`、文件先併入、一次一份、專用工作目錄、只有 bot push 與合併、合併門檻第 4 與第 5 項、切回主分支更新；表外文字逐字保留
 - [ ] T020 [P] [US1] 以英文改寫 `SKILL.md`：依 `supervise.py status` 的 `action` 說明每一步，涵蓋 contracts/bot-content.md「skills/sdd-watch」的第 1、2、3、6、7、9 項與 contracts/merge-gate.md「結果的處理」；保留「30 minutes」與對 `SOUL.md` 的引用（既有測試要求）
