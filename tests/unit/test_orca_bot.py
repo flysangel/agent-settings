@@ -306,6 +306,8 @@ def test_the_state_file_is_ignored_by_git():
 SPEC = "001-登入"
 SESSION = "session-1"
 TASKS = "- [x] T001 a\n- [ ] T002 b\n"
+RED_LINES = ("maintainer-changes", "protected-or-diverged", "spec-change", "checklist", "plan-input",
+             "usage-or-repeated-failure", "merge-confirmation")
 
 
 class Supervised(Watch):
@@ -356,7 +358,7 @@ class Supervised(Watch):
         self.git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false",
                  "commit", "--quiet", "--allow-empty", "-m", message)
 
-    def event(self, kind: str, **fields) -> None:
+    def event(self, kind: str, /, **fields) -> None:  # a question and a report have a field "kind"
         self.events.append({"v": 1, "id": len(self.events) + 1, "at": ago(0), "type": kind, **fields})
         self.records.mkdir(exist_ok=True)
         lines = "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in self.events)
@@ -518,6 +520,56 @@ def test_a_project_without_its_own_record_is_watched_as_before(supervised):
     assert all(Path(kwargs["cwd"]).resolve() == supervised.other.resolve() for _, kwargs in supervised.calls)
 
 
+def ask(supervised, kind: str) -> int:
+    supervised.event("question", kind=kind, spec=SPEC, background="b", options=["one", "two"], recommended=1,
+                     scope="technical")
+    return supervised.events[-1]["id"]
+
+
+def running_ci(**changes) -> dict:
+    return pr(headRefName=SPEC, statusCheckRollup=[{"conclusion": "", "status": "IN_PROGRESS"}], **changes)
+
+
+def another_status(supervised):
+    supervised.status = idle(next={"action": "start", "spec": SPEC, "phase": "implement"})
+
+
+def ended_ci(supervised):
+    supervised.prs = [pr(headRefName=SPEC)]
+
+
+@pytest.mark.parametrize("change", [another_status, new_commit, ended_ci])
+def test_only_waiting_for_a_red_line_does_not_wake(supervised, change):
+    supervised.deliver()
+    supervised.prs = [running_ci()]
+    assert [supervised.check(), supervised.check()] == [QUIET, WAKE]
+    question = ask(supervised, "merge-confirmation")
+    change(supervised)
+    assert [supervised.check() for _ in range(3)] == [QUIET, QUIET, QUIET]
+
+    supervised.event("answer", question=question, text="go on")
+    assert [supervised.check() for _ in range(3)] == [QUIET, WAKE, QUIET]
+
+
+@pytest.mark.parametrize("kind", RED_LINES)
+def test_a_red_line_is_not_repeated_however_long_it_waits(supervised, kind):
+    assert [supervised.check(), supervised.check()] == [QUIET, WAKE]
+    ask(supervised, kind)
+    assert [supervised.check(), supervised.check()] == [QUIET, QUIET]
+    # A report as of then, so that no report is due either.
+    supervised.event("report", kind="hourly", at=ago(-100 * 60))
+    another_status(supervised)
+    assert [supervised.at(100 * 60) for _ in range(3)] == [QUIET, QUIET, QUIET]
+
+
+def test_an_open_step_whose_executor_ended_wakes_despite_a_red_line(supervised):
+    ask(supervised, "spec-change")
+    supervised.dispatch()
+    supervised.status = step(ago(0))
+    supervised.agent("done")
+    assert [supervised.check(), supervised.check()] == [WAKE, QUIET]
+
+
 READING_GIT = {"cat-file", "config", "diff", "for-each-ref", "log", "ls-files", "ls-tree", "rev-list", "rev-parse",
                "show", "status", "symbolic-ref", "worktree"}
 
@@ -606,12 +658,14 @@ def test_the_rules_are_the_baseline_with_the_agreed_changes():
     assert "skills/sdd-watch/SKILL.md" in soul
     # Everything else is word for word the baseline: title, purpose, heading, take-over line and first item.
     changed = {line for line in baseline.splitlines() if line.strip()} - set(soul.splitlines())
-    # 6 lines differ since 021 (the separator and the second title count as two); 022 rewrites these 6 as well.
+    # A baseline line counts when SOUL.md no longer has it word for word; added lines do not count. 6 lines differ
+    # since 021 (the separator and the second title count as two); 022 rewrites these 7 as well.
     rewritten = ("- **照 `sdd-drive` skill", "- **一個 Spec 一個 PR**", "- **保持工作區乾淨**", "4. 任務清單",
-                 "5. 若過程中", "確認無問題後")
+                 "5. 若過程中", "確認無問題後",
+                 "  - 工作區有管理者未提交的改動")
     for start in rewritten:
         assert any(line.startswith(start) for line in changed), start
-    assert len(changed) == 12
+    assert len(changed) == 13
     for phrase in ("sdd_drive.py", "專用工作目錄", "依編號", "最新的 `main`", "不得 push", "高風險", "另一家",
                    "需求取捨"):
         assert phrase in soul, phrase
@@ -619,6 +673,15 @@ def test_the_rules_are_the_baseline_with_the_agreed_changes():
     assert [line for line in headings if line.startswith("# ")] == ["# Project Supervisor"]
     assert not any("never" in line.lower() for line in headings)
     assert "未經允許" not in soul
+
+
+def test_the_rules_have_the_red_lines_of_the_supervision():
+    soul = (BOT / "SOUL.md").read_text(encoding="utf-8")
+    red_lines = soul.split("不可越界的紅線", 1)[1].split("記錄灰色地帶", 1)[0]
+    assert "checklist 有未勾選的項目" in red_lines
+    assert "`plan-input.md` 有尚未套用或無法判讀的項目" in red_lines
+    uncommitted = [line for line in red_lines.splitlines() if "未提交的改動" in line]
+    assert len(uncommitted) == 1 and "會受影響的" in uncommitted[0]
 
 
 def test_the_skill_is_english_and_has_a_chinese_readme():
@@ -646,10 +709,27 @@ def test_the_skill_covers_the_steps_of_the_supervisor(needed):
 
 @pytest.mark.parametrize("action", [
     "worker-running", "worker-ended", "worker-unknown", "testing", "pr", "docs", "dirty", "deliver", "sync",
-    "not-handed-over-spec", "start", "test", "blocked",
+    "not-handed-over-spec", "start", "test", "blocked", "question-due", "waiting", "plan-input", "checklists",
 ])
 def test_the_skill_says_what_to_do_for_each_action(action):
     assert f"`{action}`" in (SKILL / "SKILL.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("command", ["supervise ask", "supervise answer", "supervise adopt"])
+def test_the_skill_says_how_to_ask_and_to_settle_a_question(command):
+    assert command in (SKILL / "SKILL.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("kind", RED_LINES)
+def test_the_skill_names_every_red_line(kind):
+    assert f"`{kind}`" in (SKILL / "SKILL.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("option", ["--ignore-checklists", "keep-plan"])
+def test_the_skill_leaves_these_to_the_maintainer(option):
+    blocks = re.split(r"\n\s*\n", (SKILL / "SKILL.md").read_text(encoding="utf-8"))
+    assert any(option in block and re.search(r"\bonly\b", block, re.IGNORECASE) and "maintainer" in block
+               for block in blocks)
 
 
 @pytest.mark.parametrize("command", ["gh pr merge", "git push"])

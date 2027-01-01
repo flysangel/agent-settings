@@ -761,3 +761,161 @@ def test_the_gate_of_the_documents(bot):
         bot.git("reset", "--quiet", "--hard", delivered)
         push_branch(bot, branch)
         assert condition(bot, "content", "docs")["result"] == "pass"
+
+
+# ---------------------------------- ask, answer, adopt (cli.md, data-model.md §3 and §4, research.md R9)
+
+RED_LINE_KINDS = ["maintainer-changes", "protected-or-diverged", "spec-change", "checklist", "plan-input",
+                  "usage-or-repeated-failure", "merge-confirmation"]
+
+
+def ask_args(kind: str = "decision", spec: str | None = "001-alpha", background: str = "快取要怎麼處理？",
+             options: tuple = ("保留快取", "每次重讀"), recommended: str = "2", scope: str = "technical") -> list[str]:
+    args = ["ask", "--kind", kind, "--background", background, "--recommended", recommended, "--scope", scope]
+    for option in options:
+        args += ["--option", option]
+    return args + (["--spec", spec] if spec else [])
+
+
+def listed(status: dict) -> list[tuple[int, bool]]:
+    """(event ID, due) of the pending questions status lists."""
+    return [(q["id"], q["due"]) for q in status["questions"]]
+
+
+def test_a_red_line_is_never_adopted(bot):
+    bot.ok("handover")
+    ids = [bot.ask(kind, background=f"紅線 {kind}") for kind in RED_LINE_KINDS]
+    bot.time += 86400
+    before = record_bytes(bot)
+    for kind, number in zip(RED_LINE_KINDS, ids):
+        result = bot.run("adopt", "--question", number, "--why", "沒有回覆")
+        assert (result.code, result.out.get("reason")) == (1, "red-line"), kind
+    assert record_bytes(bot) == before and not bot.events("adoption")
+
+    status = read_status(bot, "waiting")
+    assert status["questions"] == [{**event, "due": False} for event in bot.events("question")]
+    assert listed(status) == [(number, False) for number in ids]
+
+
+def test_ask_validates_its_arguments_and_writes_the_text_for_the_maintainer(bot):
+    bot.ok("handover")
+    before = record_bytes(bot)
+    wrong = {
+        "one option": ask_args(options=("保留快取",), recommended="1"),
+        "recommended past the end": ask_args(recommended="3"),
+        "recommended 0": ask_args(recommended="0"),
+        "unknown scope": ask_args(scope="other"),
+        "unknown kind": ask_args(kind="other"),
+    }
+    for name, args in wrong.items():
+        result = bot.run(*args)
+        assert (result.code, result.out.get("reason")) == (1, "usage"), name
+        assert record_bytes(bot) == before, name
+
+    cases = [
+        ("decision", "001-alpha", "快取要怎麼處理？", "technical"),
+        ("spec-change", None, "規格要不要調整？", "requirement"),
+    ]
+    for kind, spec, background, scope in cases:
+        out = bot.ok(*ask_args(kind, spec, background, scope=scope))
+        event, text = out["event"], out["text"]
+        assert fields_of(event) == {"type": "question", "kind": kind, "spec": spec, "background": background,
+                                    "options": ["保留快取", "每次重讀"], "recommended": 2, "scope": scope}
+        assert bot.events("question")[-1] == event
+        assert background in text
+        (other,) = [line for line in text.splitlines() if "保留快取" in line]
+        (recommended,) = [line for line in text.splitlines() if "每次重讀" in line]
+        assert "建議" in recommended and "建議" not in other, text
+        assert ("3 分鐘" in text) is (kind == "decision"), text
+
+
+def test_asking_again_while_pending_returns_the_same_question(bot):
+    bot.ok("handover")
+    first = bot.ok(*ask_args())
+    written = record_bytes(bot)
+    bot.time += 60
+    assert bot.ok(*ask_args())["event"] == first["event"]
+    assert record_bytes(bot) == written
+
+    others = [ask_args(background="另一個問題？"), ask_args(kind="spec-change"), ask_args(spec=None)]
+    ids = [bot.ok(*args)["event"]["id"] for args in others]
+    assert len({first["event"]["id"], *ids}) == 4
+
+    bot.ok("answer", "--question", first["event"]["id"], "--text", "保留快取")
+    again = bot.ok(*ask_args())["event"]
+    assert again["id"] > max(ids)
+    assert len(bot.events("question")) == 5
+
+
+def test_answer_records_the_reply_of_the_maintainer(bot):
+    bot.ok("handover")
+    question = bot.ask()
+    before = record_bytes(bot)
+    for number in (question + 100, 1):  # 1 is the handover, not a question
+        bot.refused("usage", "answer", "--question", number, "--text", "甲")
+        bot.refused("usage", "adopt", "--question", number, "--why", "沒有回覆")
+    assert record_bytes(bot) == before
+
+    event = bot.ok("answer", "--question", question, "--text", "甲")["event"]
+    assert fields_of(event) == {"type": "answer", "question": question, "text": "甲"}
+    assert bot.events("answer") == [event]
+    written = record_bytes(bot)
+    assert bot.ok("answer", "--question", question, "--text", "甲")["event"] == event
+    assert record_bytes(bot) == written
+
+    bot.time += 200
+    assert read_status(bot, "start")["questions"] == []
+    bot.refused("usage", "adopt", "--question", question, "--why", "沒有回覆")
+    assert record_bytes(bot) == written
+
+    # The maintainer disagrees after the recommendation was adopted.
+    adopted = bot.ask(background="另一個問題？")
+    bot.time += 200
+    bot.ok("adopt", "--question", adopted, "--why", "沒有回覆")
+    late = bot.ok("answer", "--question", adopted, "--text", "改用甲")["event"]
+    assert fields_of(late) == {"type": "answer", "question": adopted, "text": "改用甲"}
+    assert bot.events("answer")[-1] == late
+
+
+def test_status_question_due_waiting_and_an_open_step(bot):
+    bot.ok("handover")
+    red = bot.ask("spec-change", background="規格要不要調整？")
+    assert listed(read_status(bot, "waiting")) == [(red, False)]
+    decision = bot.ask()
+    bot.time += 179
+    assert listed(read_status(bot, "waiting")) == [(red, False), (decision, False)]
+    bot.time += 1
+    assert listed(read_status(bot, "question-due")) == [(red, False), (decision, True)]
+
+    # A due question comes before an open step, any other pending question after it.
+    bot.start("001-alpha")
+    read_status(bot, "question-due")
+    bot.ok("answer", "--question", decision, "--text", "甲")
+    assert listed(read_status(bot, "worker-unknown")) == [(red, False)]
+
+
+def answer_of_a_stop(bot, kind: str) -> None:
+    """The maintainer is asked about what stopped sdd-drive; the answer shows in status, the action stays."""
+    question = bot.ask(kind, background="要怎麼處理？")
+    assert read_status(bot, "waiting")["answer"] is None
+    event = bot.ok("answer", "--question", question, "--text", "我來處理")["event"]
+    assert read_status(bot, kind if kind == "plan-input" else "checklists")["answer"] == event
+
+
+def test_status_plan_input(bot):
+    bot.commit_source({"specs/001-alpha/plan-input.md": "# Plan input\n\n- [constraint] 只使用標準函式庫\n"}, push=True)
+    bot.ok("handover")
+    status = read_status(bot, "plan-input")
+    assert status["sdd_drive"]["next"]["action"] == "plan-input"
+    assert status["sdd_drive"]["open_step"] is None and status["answer"] is None
+    answer_of_a_stop(bot, "plan-input")
+
+
+def test_status_checklists(bot):
+    path = "specs/001-alpha/checklists/requirements.md"
+    bot.commit_source({path: "# Requirements\n\n- [ ] CHK001 Is it clear?\n"}, push=True)
+    bot.ok("handover")
+    status = read_status(bot, "checklists")
+    assert [item["path"] for item in status["sdd_drive"]["next"]["checklists"]] == [path]
+    assert status["sdd_drive"]["open_step"] is None and status["answer"] is None
+    answer_of_a_stop(bot, "checklist")
