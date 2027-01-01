@@ -97,7 +97,8 @@ def pull_requests(project: Path, number: int | None = None) -> list | None:
                 bucket = "failed"
             result.append([pr["number"], bucket, pr["mergeable"] == "CONFLICTING", pr["reviewDecision"]])
             if number is not None:
-                result[-1].append(pr.get("state"))  # the list holds only open ones
+                # The list holds only open ones. While GitHub has not worked out mergeable, the gate is pending.
+                result[-1] += [pr.get("state"), pr["mergeable"] == "UNKNOWN"]
         return result
     except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, AttributeError):
         return None

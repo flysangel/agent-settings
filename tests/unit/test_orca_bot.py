@@ -504,6 +504,17 @@ def test_a_change_of_the_status_or_of_the_delivered_pr_wakes_on_the_second_look(
     assert supervised.ran("uv") and supervised.ran("gh")
 
 
+def test_the_answer_of_github_about_conflicts_wakes_only_for_a_delivered_pr(supervised):
+    supervised.deliver()
+    supervised.prs = [pr(headRefName=SPEC, mergeable="UNKNOWN")]
+    for project in (supervised.project, supervised.other):  # the other one was not handed over
+        assert [supervised.check(project) for _ in range(3)] == [QUIET, WAKE, QUIET]
+
+    supervised.prs = [pr(headRefName=SPEC)]
+    assert [supervised.check() for _ in range(3)] == [QUIET, WAKE, QUIET]
+    assert [supervised.check(supervised.other) for _ in range(3)] == [QUIET, QUIET, QUIET]
+
+
 def test_a_damaged_record_wakes_once_on_the_second_look(supervised):
     supervised.path.write_bytes(b"not a record\n")
     assert [supervised.check() for _ in range(3)] == [QUIET, WAKE, QUIET]
