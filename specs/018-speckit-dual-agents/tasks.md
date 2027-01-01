@@ -62,7 +62,7 @@ description: "Spec Kit 同時導入 Claude 與 agy 的任務清單"
 
 ### Implementation for User Story 1
 
-- [ ] T015 [US1] 在 `claude/skills/sdd-init/scripts/sdd_init.py` 把同位置檢查與還原接到 `_apply_init` 與 `_stage_only`（寫入失敗與 `KeyboardInterrupt`，訊息見 contracts/cli.md「寫入失敗」）；加入範圍只有 Claude 時的 `Agy:` 一行、依範圍決定結束碼 5 的 `git add` 指令，並更新模組 docstring
+- [X] T015 [US1] 在 `claude/skills/sdd-init/scripts/sdd_init.py` 把同位置檢查與還原接到 `_apply_init` 與 `_stage_only`（寫入失敗與 `KeyboardInterrupt`，訊息見 contracts/cli.md「寫入失敗」）；加入範圍只有 Claude 時的 `Agy:` 一行、依範圍決定結束碼 5 的 `git add` 指令，並更新模組 docstring
 - [ ] T016 [P] [US1] 依 contracts/skill.md 更新 `claude/skills/sdd-init/SKILL.md`（英文）
 - [ ] T017 [P] [US1] 依 contracts/skill.md 更新 `claude/skills/sdd-init/README.md`（繁體中文，含移除兩家的說明）
 
