@@ -488,3 +488,78 @@ def test_the_secret_patterns_are_those_of_sdd_grill(deploy, sdd_grill):
         return [(pattern.pattern, pattern.flags) for pattern in patterns]
 
     assert plain(deploy.SECRET_PATTERNS) == plain(sdd_grill.SECRET_PATTERNS)
+
+
+# ------------------------------------------------------- US3: without Orca or the bot
+
+AGY_SKIPPED = "skipped   agy (no agy command on PATH; install agy, then run this again)"
+NO_ORCA = (
+    'skipped   orca (Orca not found; install Orca and create the bot "Project Supervisor", then run this again)'
+)
+NO_BOT = 'skipped   orca (no bot named "Project Supervisor"; create it in Orca, then run this again)'
+
+
+def no_bots_folder(env) -> None:
+    write_tree(env.home / ".orca", {"settings.json": "{}\n"})
+
+
+def empty_bots_folder(env) -> None:
+    env.bots.mkdir(parents=True)
+
+
+def only_another_bot(env) -> None:
+    write_tree(env.make_bot("another", "Another bot"), OWN_FILES)
+
+
+WITHOUT_THE_BOT = pytest.mark.parametrize(
+    "prepare", [no_bots_folder, empty_bots_folder, only_another_bot], ids=["no-bots", "empty-bots", "other-bot"]
+)
+
+
+def test_without_orca_the_bot_part_is_skipped(env):
+    out = install(env)
+
+    assert out.splitlines()[-3:] == [AGY_SKIPPED, NO_ORCA, f"Installed: {len(DEFAULT_SOURCE)} created."]
+    assert env.lines(out, "skipped") == [AGY_SKIPPED, NO_ORCA]
+    assert (env.target / "CLAUDE.md").read_bytes() == DEFAULT_SOURCE["CLAUDE.md"].encode("utf-8")
+    assert not (env.home / ".orca").exists()
+
+    again = install(env)
+
+    assert again.splitlines() == [AGY_SKIPPED, NO_ORCA, UP_TO_DATE]
+    assert env.lines(install(env, "remove"), "skipped") == []
+    assert not (env.home / ".orca").exists()
+
+
+@WITHOUT_THE_BOT
+def test_without_the_bot_orca_is_left_alone(env, prepare):
+    prepare(env)
+    before = snapshot(env.home / ".orca", with_mtime=True)
+
+    out = install(env)
+
+    assert out.splitlines()[-3:] == [AGY_SKIPPED, NO_BOT, f"Installed: {len(DEFAULT_SOURCE)} created."]
+    assert env.lines(out, "skipped") == [AGY_SKIPPED, NO_BOT]
+    assert (env.target / "CLAUDE.md").read_bytes() == DEFAULT_SOURCE["CLAUDE.md"].encode("utf-8")
+    assert install(env).splitlines() == [AGY_SKIPPED, NO_BOT, UP_TO_DATE]
+    assert env.lines(install(env, "remove"), "skipped") == []
+    assert snapshot(env.home / ".orca", with_mtime=True) == before
+
+
+@pytest.mark.parametrize("prepare", [None, no_bots_folder, empty_bots_folder, only_another_bot],
+                         ids=["no-orca", "no-bots", "empty-bots", "other-bot"])
+def test_a_bot_made_later_is_filled_by_the_next_run(env, prepare):
+    if prepare:
+        prepare(env)
+    install(env)
+    claude = snapshot(env.target, with_mtime=True)
+    later = env.make_bot()
+
+    out = install(env)
+
+    assert deployed(later) == BOT_FILES
+    assert env.lines(out, "skipped") == [AGY_SKIPPED]
+    assert out.splitlines()[-1] == f"Installed: {len(BOT_FILES)} created."
+    assert snapshot(env.target, with_mtime=True) == claude
+    assert install(env).splitlines() == [AGY_SKIPPED, UP_TO_DATE]
+    assert env.lines(install(env, "remove"), "skipped") == []

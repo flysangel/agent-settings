@@ -61,9 +61,9 @@
 
 **Independent Test**: 在沒有 `.orca` 的暫存家目錄安裝，結束碼 0 並有 `skipped orca` 一行。
 
-- [ ] T016 [US3] 在 `tools/deploy.py` 依 contracts/cli.md「輸出」在安裝與更新時輸出兩種 `skipped   orca (...)` 行（在摘要之前，結束碼不變，不建立任何資料夾）
-- [ ] T017 [P] [US3] 在 `tests/unit/test_deploy_orca.py` 加上（依賴 T016）：沒有 `.orca`、有 `.orca` 但沒有 bot 各自的說明與結束碼；沒有建立資料夾；之後建立 bot 再更新就補上
-- [ ] T018 [P] [US3] 依新增的 `skipped` 行更新 `tests/unit/test_deploy.py`、`tests/unit/test_deploy_agy.py`、`tests/e2e/test_setup_sh.py`、`tests/e2e/test_setup_ps1.py` 中對 `skipped` 的斷言（依賴 T016）
+- [X] T016 [US3] 在 `tools/deploy.py` 依 contracts/cli.md「輸出」在安裝與更新時輸出兩種 `skipped   orca (...)` 行（在摘要之前，結束碼不變，不建立任何資料夾）
+- [X] T017 [P] [US3] 在 `tests/unit/test_deploy_orca.py` 加上（依賴 T016）：沒有 `.orca`、有 `.orca` 但沒有 bot 各自的說明與結束碼；沒有建立資料夾；之後建立 bot 再更新就補上
+- [X] T018 [P] [US3] 依新增的 `skipped` 行更新 `tests/unit/test_deploy.py`、`tests/unit/test_deploy_agy.py`、`tests/e2e/test_setup_sh.py`、`tests/e2e/test_setup_ps1.py` 中對 `skipped` 的斷言（依賴 T016）
 
 **Checkpoint**: 三個 user story 的測試全部通過。
 

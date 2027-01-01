@@ -61,6 +61,8 @@ AGY_SKIPPED = "agy (no agy command on PATH; install agy, then run this again)"
 
 ORCA_BOT = "Project Supervisor"  # the name of the bot in Orca; its folder name is chosen by Orca
 ORCA_SOURCE = "project-supervisor"  # in orca/
+ORCA_MISSING = f'orca (Orca not found; install Orca and create the bot "{ORCA_BOT}", then run this again)'
+ORCA_NO_BOT = f'orca (no bot named "{ORCA_BOT}"; create it in Orca, then run this again)'
 # What the bot or Orca writes in the bot's folder, in lower case. A trailing slash is a whole folder.
 ORCA_UNMANAGED = (
     "memory.md",
@@ -676,6 +678,8 @@ def install(layout: Layout, source_dir: Path, replace: bool, clone: Move, record
     results = [apply_install(part, commit) for part in parts]
     if not has_agy:
         emit("skipped", AGY_SKIPPED)
+    if not bots:
+        emit("skipped", ORCA_NO_BOT if bots_dir(layout.target).parent.is_dir() else ORCA_MISSING)
     changed = [counts for counts in results if counts is not None]
     if not changed:
         print("Migrated. Files are already up to date." if migrated else "Already up to date.")

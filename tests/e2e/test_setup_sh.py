@@ -25,6 +25,7 @@ pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="se
 SETUP = REPO_ROOT / "tools" / "setup.sh"
 BASH = shutil.which("bash") or "/bin/bash"
 SKIPPED = "skipped   agy (no agy command on PATH; install agy, then run this again)"
+SKIPPED_ORCA = 'skipped   orca (Orca not found; install Orca and create the bot "Project Supervisor", then run this again)'
 
 
 def run(env, *args):
@@ -48,7 +49,7 @@ def test_install_update_and_remove(tmp_path):
 
     result = run(env)
     assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines() == [SKIPPED, "Already up to date."]
+    assert result.stdout.splitlines() == [SKIPPED, SKIPPED_ORCA, "Already up to date."]
 
     commit_change(repo, "CLAUDE.md", "# Changed\n")
     result = run(env)
@@ -71,7 +72,7 @@ def test_agy_is_installed_and_updated_with_claude(tmp_path):
 
     result = run(env)
     assert result.returncode == 0, result.stderr
-    assert "skipped" not in result.stdout
+    assert SKIPPED not in result.stdout.splitlines()
     for rel in HOME_FILES:
         assert (home / ".claude" / rel).read_bytes() == (repo / "claude" / rel).read_bytes()
     sources = [path for path in (repo / "agy" / "plugins").rglob("*") if path.is_file()]
@@ -82,7 +83,7 @@ def test_agy_is_installed_and_updated_with_claude(tmp_path):
 
     result = run(env)
     assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines() == ["Already up to date."]
+    assert result.stdout.splitlines() == [SKIPPED_ORCA, "Already up to date."]
 
     commit_change(repo, "CLAUDE.md", "# Changed\n")
     result = run(env)
@@ -210,7 +211,7 @@ def test_old_install_is_updated_and_migrated(tmp_path):
 
     result = run(env)
     assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines() == [SKIPPED, "Already up to date."]
+    assert result.stdout.splitlines() == [SKIPPED, SKIPPED_ORCA, "Already up to date."]
 
     result = run(env, "remove")
     assert result.returncode == 0, result.stderr
