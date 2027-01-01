@@ -46,7 +46,7 @@ contracts/skills.md 列出的工具名稱、skill 資料夾與模型名稱只出
 - [X] T007 [P] [US1] 依上述共同要求修改 `claude/skills/sdd-grill/SKILL.md`：所有 `check` 加 `--agent`；儲存依表格分為 heredoc 與寫出 `draft.json` 後 `save --draft`；使用 `speckit-*` 與引用其檔案依 research R6；`agent-missing` 時列出缺少項目、請維護者執行 `/sdd-update` 後停止，不自行執行、不複製或改讀另一家的檔案。更新 `tests/unit/test_sdd_grill_skill.py`
 - [X] T008 [P] [US1] 依上述共同要求修改 `claude/skills/sdd-rebuild/SKILL.md`：`check --agent`、兩種儲存方式、`speckit-*` 用法與 `agent-missing` 的處理同 contracts/skills.md；更新 `tests/unit/test_sdd_rebuild_skill.py`
 - [X] T009 [P] [US1] 依上述共同要求修改 `claude/skills/sdd-drive/SKILL.md`：`--agent` 是執行本 skill 的那一家、只派自己的 subagent；subagent、模型、補問與執行測試依 research R10（agy 用 `Workspace: inherit`）；`agents.<自己>.missing` 不為空時請維護者執行 `/sdd-update` 後停止。更新 `tests/unit/test_sdd_drive_skill.py`
-- [ ] T010 [US1] 新增 `tests/unit/test_sdd_skills_agents.py`（依賴 T005 至 T009）：五份 `SKILL.md` 都有 `## Agent differences`；工具名稱、skill 資料夾與模型名稱只在該節（契約的例外除外）；空白答案改用文字提問的規則都在；原始檔除 `${CLAUDE_SKILL_DIR}` 外沒有其他 `${CLAUDE_`
+- [X] T010 [US1] 新增 `tests/unit/test_sdd_skills_agents.py`（依賴 T005 至 T009）：五份 `SKILL.md` 都有 `## Agent differences`；工具名稱、skill 資料夾與模型名稱只在該節（契約的例外除外）；空白答案改用文字提問的規則都在；原始檔除 `${CLAUDE_SKILL_DIR}` 外沒有其他 `${CLAUDE_`
 
 **Checkpoint**: 部署後兩家都有五個 skill，SKILL.md 不再寫死 Claude 的工具。
 
