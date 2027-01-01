@@ -85,8 +85,8 @@ contracts/skills.md 列出的工具名稱、skill 資料夾與模型名稱只出
 
 **Independent Test**: 兩份 SKILL.md 的結案段落列出兩種下一步與限制。
 
-- [ ] T018 [P] [US4] 依 contracts/skills.md「完成後的下一步」與 research R12 修改 `claude/skills/sdd-grill/SKILL.md` 的 Finishing：至少產生一份 spec 時列出自己輸入 `/sdd-drive` 或交給 Orca 的「Project Supervisor」（需要 Orca 與該 bot，沒有時選前者），由維護者決定，skill 不開始任何一種、不啟動或聯絡 bot；保留手動 `/speckit-plan` 要提供 `plan-input.md` 的附註；沒有產生 spec 時不列。更新 `tests/unit/test_sdd_grill_skill.py`
-- [ ] T019 [P] [US4] 依同一契約修改 `claude/skills/sdd-rebuild/SKILL.md` 的 Stage 9，並更新 `tests/unit/test_sdd_rebuild_skill.py`
+- [X] T018 [P] [US4] 依 contracts/skills.md「完成後的下一步」與 research R12 修改 `claude/skills/sdd-grill/SKILL.md` 的 Finishing：至少產生一份 spec 時列出自己輸入 `/sdd-drive` 或交給 Orca 的「Project Supervisor」（需要 Orca 與該 bot，沒有時選前者），由維護者決定，skill 不開始任何一種、不啟動或聯絡 bot；保留手動 `/speckit-plan` 要提供 `plan-input.md` 的附註；沒有產生 spec 時不列。更新 `tests/unit/test_sdd_grill_skill.py`
+- [X] T019 [P] [US4] 依同一契約修改 `claude/skills/sdd-rebuild/SKILL.md` 的 Stage 9，並更新 `tests/unit/test_sdd_rebuild_skill.py`
 
 **Checkpoint**: 四個 user story 的自動測試都通過。
 

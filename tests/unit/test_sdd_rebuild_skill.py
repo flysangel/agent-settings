@@ -360,6 +360,17 @@ def test_stage_9_mentions_folders_that_belong_to_no_feature():
         assert words in nine, words
 
 
+def test_stage_9_offers_two_next_steps_only_when_a_spec_was_generated():
+    nine = section(text(SKILL_MD), "## Stage 9")
+    steps = nine[nine.index("When at least one spec was generated"):]
+    for words in ("two next steps", "1. The maintainer types `/sdd-drive` themselves",
+                  '2. The maintainer hands the project to Orca\'s "Project Supervisor"', "needs Orca and that bot",
+                  "choose the first", "The maintainer decides", "do not start either one",
+                  "do not start or contact the bot", "`/speckit-plan` by hand", "`plan-input.md` as input",
+                  "When no spec was generated, list neither"):
+        assert words in steps, words
+
+
 # ------------------------- technical content (specs/014-tech-placement/contracts/skill.md)
 
 

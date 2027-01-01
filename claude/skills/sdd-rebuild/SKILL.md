@@ -369,6 +369,15 @@ constitution, the suggestion to create one with `/sdd-grill`. From `specs[].plan
 spec hands to its plan: every item, and whether it is a constraint. From `specs[].quality`, list the `open` items of
 each generated spec and say that `/sdd-drive` will stop before implementing that spec because of them; when it is
 `null` for a generated spec, say that the spec has no readable quality checklist. Leave out features matched to an
-existing spec, where it is always `null`. Tell the maintainer the next step is `/sdd-drive`, which uses each
-`plan-input.md` automatically; with `/speckit-plan`, the maintainer has to give the spec's `plan-input.md` as input.
+existing spec, where it is always `null`.
+
+When at least one spec was generated, end the report with the two next steps:
+
+1. The maintainer types `/sdd-drive` themselves, which uses each `plan-input.md` automatically.
+2. The maintainer hands the project to Orca's "Project Supervisor" to supervise. This needs Orca and that bot; without
+   them, choose the first.
+
+The maintainer decides: do not start either one, and do not start or contact the bot. Note that when running
+`/speckit-plan` by hand, the maintainer has to give the spec's `plan-input.md` as input. When no spec was generated,
+list neither next step.
 Then stop; do not start implementing.

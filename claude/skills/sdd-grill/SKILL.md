@@ -572,10 +572,15 @@ When `feature_directory` is a folder, report, using `verify`'s `specs` list:
 - whether the constitution was created, amended, or kept, and the main points of the sync report if there was one
   (version change, principles and sections changed, open TODOs);
 - that `.specify/feature.json` now points at the `feature_directory` from `focus`;
-- the next step: the maintainer types `/sdd-drive` to have the specs planned and implemented, or uses Spec Kit's own
-  `/speckit-plan` one spec at a time in the suggested order, starting with the one `.specify/feature.json` points at.
-  `/sdd-drive` uses each `plan-input.md` automatically; with `/speckit-plan`, the maintainer has to give the spec's
-  `plan-input.md` as input.
+- the two next steps, saying that the maintainer decides which one:
+  1. the maintainer types `/sdd-drive` themselves to have the specs planned and implemented;
+  2. the maintainer hands the project to Orca's "Project Supervisor" to supervise. This needs Orca and that bot;
+     without them, choose the first.
+
+  Start neither: do not run `/sdd-drive`, and do not start or contact the bot.
+- a note on running Spec Kit's own `/speckit-plan` by hand instead, one spec at a time in the suggested order,
+  starting with the one `.specify/feature.json` points at: `/sdd-drive` uses each `plan-input.md` automatically; with
+  `/speckit-plan`, the maintainer has to give the spec's `plan-input.md` as input.
 
 When `feature_directory` is `null`, the batch only created or amended the constitution. Report:
 
@@ -584,7 +589,8 @@ When `feature_directory` is `null`, the batch only created or amended the consti
 - the technical items in `deferred`, if any, which are not saved in any file;
 - the next step: the maintainer checks whether the existing specs (from `check`'s `specs`) still follow the new
   principles and adjusts them if needed, and runs `/sdd-grill` again when there is a new requirement to turn into
-  specs. Do not suggest `/sdd-drive` or `/speckit-plan`: there is no new spec for them to work on.
+  specs. Do not suggest `/sdd-drive`, the "Project Supervisor" or `/speckit-plan`: there is no new spec for them to
+  work on.
 
 Then stop. Do not start a plan, tasks, or any implementation; that is the maintainer's call. Commit the generated
 documents, each `plan-input.md` included, only if the maintainer's own instructions say to, and do not push.

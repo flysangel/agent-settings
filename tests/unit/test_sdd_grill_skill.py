@@ -541,6 +541,17 @@ def test_finishing_lists_what_each_spec_hands_to_its_plan():
     has_all(section(FINISH), "`plan_input`", "uses each `plan-input.md` automatically", "`plan-input.md` as input")
 
 
+def test_finishing_lists_two_next_steps_and_starts_neither():
+    finish = section(FINISH)
+    split = finish.index("when `feature_directory` is `null`")
+    report, without = finish[finish.index("when `feature_directory` is a folder") : split], finish[split:]
+
+    has_all(report, "maintainer decides", "types `/sdd-drive` themselves", 'orca\'s "project supervisor"')
+    has_all(report, "needs orca and that bot", "without them, choose the first")
+    has_all(report, "start neither", "do not run `/sdd-drive`", "do not start or contact the bot")
+    has_all(without, 'do not suggest `/sdd-drive`, the "project supervisor"')
+
+
 def test_progress_fields_are_schema_2():
     saving = section(SAVING)
 
