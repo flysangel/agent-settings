@@ -3,7 +3,7 @@
 **Date**: 2027-01-01 | **Spec**: [spec.md](./spec.md)
 
 依據：constitution 1.4.0、現有的 `SOUL.md`、`sdd-watch`、`sdd_drive.py` 與測試，以及 Linux 上 Orca 1.4.327、gh 2.45、git 2.43 的說明與實測。
-本 spec 沒有 `plan-input.md`。R15 是 2027-01-02 的設計檢討結果，R3、R10 與 R14 已配合更新。
+本 spec 沒有 `plan-input.md`。R15 是 2027-01-02 的設計檢討結果，R3、R10 與 R14 已配合更新；R16 是另一家審查之後的補充。
 
 ## 查證結果
 
@@ -62,7 +62,7 @@
 
 - **Decision**: clone 的 `remote.origin.pushurl` 設為無效位址，`supervise.py` 以 URL push 指定的分支，之後 `fetch`。push 前以 `ls-remote` 比對遠端分支與上次交付的 commit，不同就停止。
   全域 `CLAUDE.md` 改寫同一條 push 規則：加上 bot 監督的例外，並寫明執行步驟的 agent 不得 push。
-- **Rationale**: FR-007、FR-008。工作說明與 `finish` 的 `pushed` 檢查仍在；執行者以 URL push 時不會更新 `refs/remotes`，所以另外比對遠端。
+- **Rationale**: FR-007、FR-008。工作說明與 `finish` 的 `pushed` 檢查仍在；執行者以 URL push 時不會更新 `refs/remotes`，所以另外比對遠端，並在自己 push 之前記錄要 push 的 commit（R16）。
   仍是一條規則，文件結構（Git 段三條、各一個預期）不變。
 - **限制**: 執行者使用相同的帳號，這不是權限隔離；繞過時會在交付前被發現並列為紅線。
 
@@ -257,8 +257,75 @@
 - **交付中的 spec 被撤回**：它離開交付範圍，但 PR 仍在，所以仍算進行中，以 `spec-changed` 詢問；`redo` 因為沒有 `spec.md` 而拒絕。
 
 ### 相容性
-### 相容性
 
 022 尚未合併，也沒有已部署的紀錄，所以直接改 `v: 1` 的欄位，不加轉換。開發期間產生的舊紀錄會以 `records-unreadable` 拒絕，由維護者移走後重新交付。
 
 **沒有選擇的整體方案**：只修 T052 與 T053，改動較少，但其他界線仍會出錯。改用資料庫或另存一份狀態檔：要處理與紀錄不一致的情況，只附加的紀錄加上完整的欄位已足夠。
+
+## R16. 另一家審查後的修正
+
+**起因**：PR 開啟後由另一家模型審查，提出 8 項問題。逐項在暫存副本確認後（A7 的 Windows 部分只由程式推論），再以「交付狀態 × 重新交付的變更」逐格走 `status` 的動作，找出同類的缺口。
+
+| 編號 | 問題 | 需求 |
+|---|---|---|
+| A1 | 文件 PR 的 `content` 只比對交付的 commit，不看 `origin/main`：與 `main` 衝突、spec 已在 `main` 完成、`main` 收到後又還原時仍會合併 | FR-003、FR-009 |
+| A2 | 文件分支還沒有交付時重新交付新的 commit，`docs` 與 `sync` 都是 `busy` | FR-003 |
+| A3 | CI 結束之前就能判斷 `platforms`，之後略過的平台仍通過 | FR-009、FR-018 |
+| A4 | 執行者以 URL push 了同一個 commit 時，`deliver` 視為自己先前 push 的，沒有列為紅線 | FR-007、FR-013 |
+| A5 | 進行中而未交付的 spec 離開交付範圍後，`status` 是 `sync`，`sync` 是 `busy` | FR-013 |
+| A6 | 以舊版合併的確認，在同一份 spec 重新開啟後仍然有效 | FR-013、SC-003 |
+| A7 | `check.py` 在 Windows 啟動子程序的方式與 `supervise.py` 不同；多個專案同時寫入 `state.json` 時會互相覆蓋 | FR-018 |
+| A8 | `check.py` 把沒有檢查、全部略過與全部通過視為相同 | FR-014 |
+| B1 | 文件與 `main` 衝突、維護者合併並重新交付後，文件分支仍從舊的 `main` 分出，PR 在 GitHub 仍有衝突 | FR-003 |
+| B2 | 文件 PR 的內容全部撤回後，`content` 永遠不通過；維護者關閉 PR 後，`docs`、`sync` 與 `deliver` 仍都不能繼續 | FR-003 |
+| B3 | 進行中的 spec 由維護者自行完成，或只做到一半就撤回時，沒有可繼續的動作；停止再交付也無法恢復 | FR-013 |
+| B4 | 唯一的 spec 撤回後，`status` 停在 `blocked`，不能結案 | FR-015 |
+| B5 | 判斷 `platforms` 之後才出現的檢查被略過，仍以先前的判斷通過 | FR-009、FR-018 |
+| B6 | 對舊 commit 的提問得到同意後，可用來確認新的 commit | FR-009、SC-002 |
+| B7 | checklist 或 `plan-input.md` 改變後，或 spec 重新開啟後，`status.answer` 仍是先前的回覆 | FR-013、SC-003 |
+
+### 文件 PR（A1、A2、B1、B2）
+
+- **Decision**:
+  - `content` 使用與 `docs` 相同的 `documents`，不另寫規則。PR 對 `main` 的每一項差異必須是目前要併入的版本，或 `main` 已有相同內容；有 `docs-conflict` 時不通過並列出路徑。
+  - 還沒有交付的文件分支可以離開，`docs` 與 `sync` 不再因它而是 `busy`。分支保留，新的 commit 從最新的 `main` 建立自己的分支。
+  - 文件分支需要新的 commit，而 `origin/main` 已前進時，新的 commit 以原分支與 `origin/main` 為上層，內容是 `origin/main` 加上要併入的文件。不改寫歷史，也不 force push。
+  - 內容全部撤回時 PR 保留（FR-010），請維護者關閉它或重新交付。PR 已關閉，且目前要併入的文件與它交付的不同時，`docs` 記錄 `closed` 並繼續；文件相同表示維護者不接受，仍以 `pr-closed` 告知。
+- **Alternatives considered**: bot 自行關閉文件 PR：與 FR-010 的保留 PR 不符。把撤回的文件分支改成沒有差異再合併：`main` 會多出沒有意義的合併，也依賴 GitHub 對空 PR 的行為。
+
+### 進行中的 spec 不再需要（A5、B3、B4）
+
+- **Decision**: 進行中以 clone 的分支與未合併的 PR 判斷，不限於交付範圍。它離開交付範圍，或已在 `origin/main` 完成時，與被修改相同，以 `spec-changed` 詢問，並有兩種選擇：
+  - **繼續**：`confirm --condition spec-version`，這份 spec 視同在範圍內，直到合併。
+  - **放下**：`drop`。commit 保留在 clone 的 `refs/agent-settings/put-aside/`，不捨棄；刪除自己 push 的遠端分支，回到 `main`。PR 由維護者先關閉，bot 不關閉。
+  - 已在 `origin/main` 完成而分支沒有自己的 commit 時，沒有可放下的內容，不算進行中。
+  - `sdd-drive` 要求對 `main` 上已完成的 spec 測試或對照檢查時照常執行，不以 `not-handed-over-spec` 詢問；是否完成仍只由它判定。
+  - 交付範圍是空的、沒有進行中的工作而 `sdd-drive` 回報 `no-specs` 時，是 `final-report`。
+- **Rationale**: 沒有 `drop` 時，唯一的出路是繼續；若 `main` 已刪除或完成該 spec，PR 會有衝突而無法合併。是否丟下已完成的工作只有維護者能決定。
+- **Alternatives considered**: 自動切回 `main`：分支留下後，之後的文件與結案都被它擋住，也沒有詢問維護者。請維護者刪除 clone 的分支：要求他操作 bot 的目錄。
+- **仍要維護者處理的情況**：維護者在自己的分支完成而未合併的 spec，以 `not-handed-over-spec` 詢問；重新交付不會加入已完成的 spec，要把它合併到 `main` 才能繼續。
+
+### 判斷與確認只對應當時的內容（A3、A6、B5 到 B7）
+
+- **Decision**:
+  - `platforms` 在 `ci` 通過之前是 `pending`，`judge` 也拒絕。判斷時記錄 GitHub 對該 commit 的檢查與結果，兩者改變就必須重新判斷。
+  - `merge-confirmation` 與 `protected-or-diverged` 的提問記錄分支頂端，`confirm` 要求它等於目前的 commit。
+  - `checklist` 與 `plan-input` 的提問記錄 clone 中這些檔案的版本，`status.answer` 只輸出版本相同的回覆。
+  - `spec-change` 的提問與確認只在同一次實作有效：該 spec 合併或放下之後，先前的都不再使用。
+- **Rationale**: 沿用 R15 的做法，在提問或判斷時記下事實。一次實作何時結束本來就是先後問題，所以使用 `merge` 與 `closed` 事件。
+- **Alternatives considered**: 只改 `SKILL.md` 的順序，讓 bot 等 CI 結束再判斷：腳本仍接受過早的判斷。由腳本要求固定的平台名稱：每個專案不同。
+
+### 只有 bot 能 push（A4）
+
+- **Decision**: `deliver` 在 push 之前寫入 `push` 事件。遠端分支只能是上次交付或上次準備 push 的 commit，即使它等於本地的 commit 也一樣。不同時是紅線 `protected-or-diverged`；
+  維護者接受而且遠端等於本地時，以 `confirm --condition pushed` 繼續，否則由維護者處理遠端分支。
+- **Rationale**: 事件在 push 之前寫入，所以中斷後重新執行仍認得自己的 push。內容雖然相同，執行者違反規定仍應讓維護者知道。
+- **Alternatives considered**: push 後才記錄：中斷時會把自己的 push 當成執行者的。
+
+### check.py（A7、A8）
+
+- **Decision**: 使用 `supervise.run` 啟動子程序，逾時維持 45 秒。讀取、修改與寫入 `state.json` 的期間持有 `supervise.Lock`，檢查專案的期間不持有；取得不到時結束碼是 1，下次再檢查。
+  有交付紀錄的 PR 另外區分沒有檢查、全部略過與通過；沒有交付紀錄的專案維持原有的比對值。
+- **Rationale**: 啟動方式只實作一次，兩個平台才會相同。實際影響取決於 Windows 上的指令是否只有 `.cmd`；`uv` 與 `gh` 通常是執行檔，所以沒有實機驗證前不認定會失敗。
+
+事件格式新增欄位，仍是 `v: 1`；相容性與 R15 相同。

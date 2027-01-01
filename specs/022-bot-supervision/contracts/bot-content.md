@@ -34,8 +34,10 @@
   9. 沒有需要處理的事項時回 `NO_REPLY`。
   10. 結案回報送出後移除 automation；clone 保留。
   11. `spec-changed`：以紅線 `spec-change` 提問並說明哪些文件被修改。維護者選擇重做時 `redo`，選擇以舊版合併時 `confirm --condition spec-version`；不自行選擇。
+      spec 已不再需要時改問繼續或放下；選擇放下時先請維護者關閉 PR，再 `drop`。`main` 已刪除或完成該 spec 時，建議放下並說明繼續會有衝突。
   12. 提問的 `--spec` 與 `--stage`：`decision` 一律指明 spec，影響整個專案的記在進行中或下一份；`limit` 之後的提問帶該卡點的 `--stage`，用量的提問不帶。
   13. `confirm` 帶維護者已回覆的提問編號；沒有對應的提問時先提問。
+  14. `platforms` 在 CI 通過後才判斷。文件 PR 的內容全部撤回時，請維護者關閉 PR。`not-handed-over-spec` 若是維護者已完成的 spec，說明要先合併到 `main`。
 - `README.md`：繁體中文簡述，包含 clone 的位置與紀錄的位置。
 - `scripts/supervise.py`、`scripts/check.py`：`dependencies = []`，只用標準函式庫。
 
