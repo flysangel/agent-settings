@@ -1,4 +1,4 @@
-"""Unit tests for home/skills/sdd-update/scripts/sdd_update.py.
+"""Unit tests for claude/skills/sdd-update/scripts/sdd_update.py.
 
 The official tool is replaced by a fake that writes one of two small versions of
 Spec Kit (conftest: OLD_VERSION and NEW_VERSION), and the version lookup by a

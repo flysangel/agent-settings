@@ -25,13 +25,13 @@ def git(cwd: Path, *args: str) -> None:
 
 
 def make_source_repo(root: Path) -> Path:
-    """A git repository holding the real tools/ and a small home/."""
+    """A git repository holding the real tools/ and a small claude/."""
     repo = root / "source"
     shutil.copytree(REPO_ROOT / "tools", repo / "tools", ignore=shutil.ignore_patterns("__pycache__"))
     # Same line-ending rules as the real repository, so a Windows clone keeps LF.
     shutil.copy(REPO_ROOT / ".gitattributes", repo / ".gitattributes")
     for rel, content in HOME_FILES.items():
-        path = repo / "home" / rel
+        path = repo / "claude" / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(content.encode("utf-8"))
     git(repo, "init", "--quiet")
@@ -41,7 +41,7 @@ def make_source_repo(root: Path) -> Path:
 
 
 def commit_change(repo: Path, rel: str, content: str) -> None:
-    (repo / "home" / rel).write_bytes(content.encode("utf-8"))
+    (repo / "claude" / rel).write_bytes(content.encode("utf-8"))
     git(repo, "add", "-A")
     git(repo, "commit", "--quiet", "-m", "change")
 

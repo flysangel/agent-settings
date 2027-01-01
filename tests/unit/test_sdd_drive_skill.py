@@ -1,4 +1,4 @@
-"""Structure and content checks for home/skills/sdd-drive/ (SKILL.md, README.md, the script's text).
+"""Structure and content checks for claude/skills/sdd-drive/ (SKILL.md, README.md, the script's text).
 
 The contract is specs/008-sdd-drive/contracts/skill.md. The checks look for keywords and the order of sections,
 not for the full wording. They prove the instructions exist, not that Claude follows them (research.md D15).
@@ -14,7 +14,7 @@ import pytest
 
 from conftest import REPO_ROOT
 
-SKILL_DIR = REPO_ROOT / "home" / "skills" / "sdd-drive"
+SKILL_DIR = REPO_ROOT / "claude" / "skills" / "sdd-drive"
 SKILL_MD = SKILL_DIR / "SKILL.md"
 README_MD = SKILL_DIR / "README.md"
 SCRIPT = SKILL_DIR / "scripts" / "sdd_drive.py"
@@ -415,10 +415,10 @@ def test_folder_holds_exactly_three_files():
     files = sorted(p.relative_to(SKILL_DIR).as_posix() for p in SKILL_DIR.rglob("*")
                    if p.is_file() and "__pycache__" not in p.parts)
     assert files == ["README.md", "SKILL.md", "scripts/sdd_drive.py"]
-    tracked = subprocess.run(["git", "ls-files", "home/skills/sdd-drive"], cwd=REPO_ROOT, capture_output=True,
+    tracked = subprocess.run(["git", "ls-files", "claude/skills/sdd-drive"], cwd=REPO_ROOT, capture_output=True,
                              text=True).stdout.split()
-    assert set(tracked) <= {"home/skills/sdd-drive/README.md", "home/skills/sdd-drive/SKILL.md",
-                            "home/skills/sdd-drive/scripts/sdd_drive.py"}
+    assert set(tracked) <= {"claude/skills/sdd-drive/README.md", "claude/skills/sdd-drive/SKILL.md",
+                            "claude/skills/sdd-drive/scripts/sdd_drive.py"}
 
 
 def test_readme_is_traditional_chinese_and_covers_the_topics():

@@ -1,4 +1,4 @@
-"""Unit tests for home/skills/sdd-init/scripts/sdd_init.py.
+"""Unit tests for claude/skills/sdd-init/scripts/sdd_init.py.
 
 The official tool is replaced by a fake that writes a small file tree, and the
 version lookup by a function that returns a fixed version, so nothing here

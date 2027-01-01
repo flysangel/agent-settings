@@ -1,4 +1,4 @@
-"""Unit tests for the parallel batches of home/skills/sdd-drive/scripts/sdd_drive.py (spec 009).
+"""Unit tests for the parallel batches of claude/skills/sdd-drive/scripts/sdd_drive.py (spec 009).
 
 The contract is specs/009-sdd-drive-parallel-tasks/contracts/cli.md and data-model.md. The fake projects, the fake
 claude and the isolation of HOME and git come from test_sdd_drive.py. batch-start and batch-end run in this process

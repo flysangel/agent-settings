@@ -1,4 +1,4 @@
-"""Unit tests for home/skills/sdd-drive/scripts/sdd_drive.py.
+"""Unit tests for claude/skills/sdd-drive/scripts/sdd_drive.py.
 
 The contract is specs/008-sdd-drive/contracts/cli.md and data-model.md. Every test builds its own fake project under
 tmp_path; HOME points at a temporary folder, git ignores the global and system settings, and the child session is
@@ -25,7 +25,7 @@ import pytest
 
 from conftest import REPO_ROOT, git_run, tree_snapshot, write_tree
 
-SCRIPT = REPO_ROOT / "home" / "skills" / "sdd-drive" / "scripts" / "sdd_drive.py"
+SCRIPT = REPO_ROOT / "claude" / "skills" / "sdd-drive" / "scripts" / "sdd_drive.py"
 FAKE_CLAUDE = REPO_ROOT / "tests" / "unit" / "fixtures" / "sdd_drive" / "fake_claude.py"
 OWN_GITIGNORE = b"# Created by sdd-drive. Local run records; never committed.\n*\n"
 SECRET_TEXT = "(not shown: looks like a secret)"

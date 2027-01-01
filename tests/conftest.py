@@ -91,7 +91,7 @@ class Env:
         self.deploy = deploy
         self.home = tmp_path / "home"
         self.home.mkdir()
-        self.source = tmp_path / "repo" / "home"
+        self.source = tmp_path / "repo" / "claude"
         self.target = self.home / ".claude"
         self.state = self.target / ".claude-settings"
         self.capsys = capsys
@@ -117,7 +117,7 @@ def env(deploy, tmp_path, capsys, monkeypatch):
 
 # ---------------------------------------------------------------- sdd-init
 
-SDD_INIT_PY = REPO_ROOT / "home" / "skills" / "sdd-init" / "scripts" / "sdd_init.py"
+SDD_INIT_PY = REPO_ROOT / "claude" / "skills" / "sdd-init" / "scripts" / "sdd_init.py"
 
 FAKE_VERSION = "9.8.7"
 
@@ -266,7 +266,7 @@ def run_spec_kit_scripts(project: Path, env: dict[str, str]) -> None:
 
 # -------------------------------------------------------------- sdd-update
 
-SDD_UPDATE_PY = REPO_ROOT / "home" / "skills" / "sdd-update" / "scripts" / "sdd_update.py"
+SDD_UPDATE_PY = REPO_ROOT / "claude" / "skills" / "sdd-update" / "scripts" / "sdd_update.py"
 
 OLD_VERSION = "1.0.0"
 NEW_VERSION = "1.1.0"
@@ -372,7 +372,7 @@ def run_sdd_update(cwd: Path, env: dict[str, str], *args: str):
 
 # --------------------------------------------------------------- sdd-grill
 
-SDD_GRILL_PY = REPO_ROOT / "home" / "skills" / "sdd-grill" / "scripts" / "sdd_grill.py"
+SDD_GRILL_PY = REPO_ROOT / "claude" / "skills" / "sdd-grill" / "scripts" / "sdd_grill.py"
 
 # research.md R4 "Spec Kit 缺少能力": besides the .specify/ folder itself, these files must exist.
 SPECKIT_REQUIRED_FILES = [
@@ -566,7 +566,7 @@ def tree_changes(before: dict[str, tuple], after: dict[str, tuple]) -> dict[str,
 
 # ------------------------------------------------------------- sdd-rebuild
 
-SDD_REBUILD_PY = REPO_ROOT / "home" / "skills" / "sdd-rebuild" / "scripts" / "sdd_rebuild.py"
+SDD_REBUILD_PY = REPO_ROOT / "claude" / "skills" / "sdd-rebuild" / "scripts" / "sdd_rebuild.py"
 # A fixed text that is not a secret; the fake secrets of the tests are put together at run time.
 OLD_CONSTITUTION = "# Old Constitution\n\n## Principle One\n\nAlways keep things simple.\n"
 OLD_SPEC = "# Feature Specification: {name}\n\n## Requirements\n\n- FR-001: The tool MUST do {name}.\n"

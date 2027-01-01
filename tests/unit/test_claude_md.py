@@ -1,4 +1,4 @@
-"""Structure tests for home/CLAUDE.md.
+"""Structure tests for claude/CLAUDE.md.
 
 The contract is specs/002-global-claude-md/contracts/claude-md-structure.md.
 """
@@ -11,8 +11,8 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-CLAUDE_MD = REPO_ROOT / "home" / "CLAUDE.md"
-SKILLS_DIR = REPO_ROOT / "home" / "skills"
+CLAUDE_MD = REPO_ROOT / "claude" / "CLAUDE.md"
+SKILLS_DIR = REPO_ROOT / "claude" / "skills"
 
 SECTIONS = ["溝通", "Git", "規格驅動開發"]
 EXPECTATION_PREFIX = "  預期："
@@ -129,7 +129,7 @@ def test_referenced_skills_exist_in_home_skills():
     referenced = sorted(referenced_sdd_skills())
     missing = [name for name in sorted(SDD_SKILLS) if not (SKILLS_DIR / name).is_dir()]
     if missing:
-        pytest.skip("home/skills 尚未提供：" + "、".join(missing))
+        pytest.skip("claude/skills 尚未提供：" + "、".join(missing))
 
     for name in referenced:
         assert (SKILLS_DIR / name / "SKILL.md").is_file(), name

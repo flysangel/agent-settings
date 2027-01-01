@@ -1,4 +1,4 @@
-"""Structure tests for home/skills/sdd-init/.
+"""Structure tests for claude/skills/sdd-init/.
 
 The contract is specs/003-sdd-init/contracts/skill.md.
 """
@@ -10,7 +10,7 @@ import tomllib
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-SKILL_DIR = REPO_ROOT / "home" / "skills" / "sdd-init"
+SKILL_DIR = REPO_ROOT / "claude" / "skills" / "sdd-init"
 SKILL_MD = SKILL_DIR / "SKILL.md"
 README_MD = SKILL_DIR / "README.md"
 SCRIPT = SKILL_DIR / "scripts" / "sdd_init.py"

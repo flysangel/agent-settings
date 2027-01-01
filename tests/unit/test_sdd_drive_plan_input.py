@@ -1,4 +1,4 @@
-"""Unit tests for how home/skills/sdd-drive/scripts/sdd_drive.py uses specs/<name>/plan-input.md (spec 014).
+"""Unit tests for how claude/skills/sdd-drive/scripts/sdd_drive.py uses specs/<name>/plan-input.md (spec 014).
 
 The contract is specs/014-tech-placement/contracts/ (cli.md, skill.md "work brief") and data-model.md. The fake projects,
 the fake claude and the isolation of HOME and git come from test_sdd_drive.py.

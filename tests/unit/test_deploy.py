@@ -86,7 +86,7 @@ def test_pycache_in_the_target_is_not_a_conflict(env):
 
 
 def test_source_below_a_folder_named_pycache_is_still_deployed(env, tmp_path):
-    env.source = tmp_path / "__pycache__" / "home"
+    env.source = tmp_path / "__pycache__" / "claude"
     write_tree(env.source, DEFAULT_SOURCE)
 
     code, _ = env.run()
