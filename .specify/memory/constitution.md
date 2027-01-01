@@ -72,8 +72,11 @@ agent-settings 是個人化 AI 設定，包含 Claude（CLAUDE.md 與 SDD skill�
 - 把專案交給 bot 監督即視為授權它在該專案 push、開 PR，並在合併門檻全部通過後自動合併；門檻未通過時 MUST NOT 合併。這項授權只適用於 bot 監督的工作，不適用於一般對話。
 - SDD 的每個步驟不論由 Claude 或 agy 執行，MUST 依 Spec Kit 官方的 skill 進行，產出 MUST 符合 Spec Kit 的規範。
 - Claude 與 agy 的設定完全對等：個人偏好與所有 SDD skill 在兩家都 MUST 可用，且行為一致。
+- 由 bot 監督時，高風險的實作（契約、機密、跨平台、資料遷移，以及無法判斷複雜度的）MUST 由另一家對應等級的模型驗證，並 MUST 記錄驗證。
+- 另一家不能使用時（不含用量暫時用完），MUST 改由同一家的全新 session 驗證並記錄原因，且 PR MUST 等維護者確認後才能合併。
 
 理由：Orca 在上層才能使用兩家模型；驗收留在 sdd-drive，結果不依賴執行者的說法，Orca 改版或停用時 SDD 流程仍可運作。
+高風險的實作由另一家驗證，避免同一個模型自己判定自己完成；依任務難易度區隔，不要求所有任務都由另一家驗證。
 
 ## Governance
 
@@ -82,4 +85,4 @@ agent-settings 是個人化 AI 設定，包含 Claude（CLAUDE.md 與 SDD skill�
 - 遵循檢查：每份 plan MUST 對照本 constitution 的原則；實作後的對照檢查 MUST 把違反原則之處列為待修正的工作。
 - 版本規則：移除或改變原則時升主版號；新增原則或規則時升次版號；文字修正時升修訂號。
 
-**Version**: 1.3.0 | **Ratified**: 2026-11-19 | **Last Amended**: 2027-01-01
+**Version**: 1.4.0 | **Ratified**: 2026-11-19 | **Last Amended**: 2027-01-01
