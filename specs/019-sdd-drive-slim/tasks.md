@@ -52,13 +52,13 @@ description: "sdd-drive 瘦身為判定與驗收的任務清單"
 
 **Independent Test**: 以 `--agent claude` 與 `agy` 模擬同樣的執行結果（含謊報），得到相同的判定
 
-- [ ] T009 [US1] 在 `claude/skills/sdd-drive/scripts/sdd_drive.py` 依 contracts/cli.md「status」、data-model.md 第 4 節、research R7 與 R10 改寫 `status` 與下一步判定：`agents`、`open_step`、`next.action`、`next.retry`、`last_attempt`、`speckit-incomplete`、舊版仍持有鎖時的 `locked`
-- [ ] T010 [US1] 在 `claude/skills/sdd-drive/scripts/sdd_drive.py` 依 contracts/cli.md「工作說明」第 1–5、7、8 項與 research R3 改寫工作說明（英文）：依 `--agent` 的 skill 位置、受保護檔案、目前分支且優先於 `CLAUDE.md` 與 `AGENTS.md`、`continues`、`SDD-REPORT` 格式
-- [ ] T011 [US1] 在 `claude/skills/sdd-drive/scripts/sdd_drive.py` 加入 `start`（contracts/cli.md「start」與「結束碼與 `reason`」）：檢查順序、`step-open`、`secret`、切換分支、改寫 `feature.json`、依序寫入 `brief.md`、`open-step.json`、`state.json`，輸出 `prompt`；`--agent`、`--model`、`--reason` 的限制依 `data-model.md` 的 `Attempt.agent`、`Attempt.model`、`Attempt.reason`
-- [ ] T012 [US1] 在 `claude/skills/sdd-drive/scripts/sdd_drive.py` 加入 `finish`（contracts/cli.md「finish」、research R5）：參數組合、`no-open-step`、`snapshot-unreadable`、全部驗收代碼與一次列出的 `problems`（`data-model.md` 的 `Attempt.problems`）、結果判定、plan 成功時記錄已套用項目、刪除 `open-step.json` 與 `brief.md`；回報欄位依 `data-model.md` 第 3 節的 `Report.status`、`Report.convergence`、`Report.kind`、`Report.step`、`Report.reason`、`Report.tasks`、`Report.summary`
-- [ ] T013 [US1] 在 `claude/skills/sdd-drive/scripts/sdd_drive.py` 調整 `test`、`keep-plan`、`clear`（contracts/cli.md「test、keep-plan、clear」）：執行期間持有鎖、`locked` 與 `step-open`、`clear` 另外刪除 `open-step.json`、`brief.md` 與舊版檔案；測試紀錄欄位依 `data-model.md` 的 `State.tests`
-- [ ] T014 [US1] 在 `tests/unit/test_sdd_drive.py` 加入 `status` 與 `start` 的測試：各步驟的下一步、沒通過驗收時重做同一步驟與 R7 的例外、分支與紀錄、每一種拒絕且不寫入
-- [ ] T015 [US1] 在 `tests/unit/test_sdd_drive.py` 加入 `finish` 與 `test` 的測試：每一種謊報與違規分別以 `claude` 與 `agy` 執行並得到相同結果、`--id` 錯誤、參數組合、快照遺失、plan 到 check 到完成的流程、原始碼沒有啟動 `claude` 或 `agy`、移除的指令為 `usage`
+- [X] T009 [US1] 在 `claude/skills/sdd-drive/scripts/sdd_drive.py` 依 contracts/cli.md「status」、data-model.md 第 4 節、research R7 與 R10 改寫 `status` 與下一步判定：`agents`、`open_step`、`next.action`、`next.retry`、`last_attempt`、`speckit-incomplete`、舊版仍持有鎖時的 `locked`
+- [X] T010 [US1] 在 `claude/skills/sdd-drive/scripts/sdd_drive.py` 依 contracts/cli.md「工作說明」第 1–5、7、8 項與 research R3 改寫工作說明（英文）：依 `--agent` 的 skill 位置、受保護檔案、目前分支且優先於 `CLAUDE.md` 與 `AGENTS.md`、`continues`、`SDD-REPORT` 格式
+- [X] T011 [US1] 在 `claude/skills/sdd-drive/scripts/sdd_drive.py` 加入 `start`（contracts/cli.md「start」與「結束碼與 `reason`」）：檢查順序、`step-open`、`secret`、切換分支、改寫 `feature.json`、依序寫入 `brief.md`、`open-step.json`、`state.json`，輸出 `prompt`；`--agent`、`--model`、`--reason` 的限制依 `data-model.md` 的 `Attempt.agent`、`Attempt.model`、`Attempt.reason`
+- [X] T012 [US1] 在 `claude/skills/sdd-drive/scripts/sdd_drive.py` 加入 `finish`（contracts/cli.md「finish」、research R5）：參數組合、`no-open-step`、`snapshot-unreadable`、全部驗收代碼與一次列出的 `problems`（`data-model.md` 的 `Attempt.problems`）、結果判定、plan 成功時記錄已套用項目、刪除 `open-step.json` 與 `brief.md`；回報欄位依 `data-model.md` 第 3 節的 `Report.status`、`Report.convergence`、`Report.kind`、`Report.step`、`Report.reason`、`Report.tasks`、`Report.summary`
+- [X] T013 [US1] 在 `claude/skills/sdd-drive/scripts/sdd_drive.py` 調整 `test`、`keep-plan`、`clear`（contracts/cli.md「test、keep-plan、clear」）：執行期間持有鎖、`locked` 與 `step-open`、`clear` 另外刪除 `open-step.json`、`brief.md` 與舊版檔案；測試紀錄欄位依 `data-model.md` 的 `State.tests`
+- [X] T014 [US1] 在 `tests/unit/test_sdd_drive.py` 加入 `status` 與 `start` 的測試：各步驟的下一步、沒通過驗收時重做同一步驟與 R7 的例外、分支與紀錄、每一種拒絕且不寫入
+- [X] T015 [US1] 在 `tests/unit/test_sdd_drive.py` 加入 `finish` 與 `test` 的測試：每一種謊報與違規分別以 `claude` 與 `agy` 執行並得到相同結果、`--id` 錯誤、參數組合、快照遺失、plan 到 check 到完成的流程、原始碼沒有啟動 `claude` 或 `agy`、移除的指令為 `usage`
 - [ ] T016 [P] [US1] 新增 `tests/unit/test_sdd_drive_brief.py`：contracts/cli.md「工作說明」第 1–5、7、8 項，以及兩家之間只有 skill 路徑等允許的差異
 - [ ] T017 [P] [US1] 改寫 `tests/unit/test_sdd_drive_plan_input.py` 改用 `start`、`finish`，014 的規則不變；移除 `plan-handover.json` 與自動接續的情況
 - [ ] T018 [P] [US1] 改寫 `tests/unit/test_sdd_drive_checklists.py` 改用 `start`、`finish`，移除自動接續的情況
