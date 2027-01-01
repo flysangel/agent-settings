@@ -347,6 +347,21 @@ def open_delivery(events: list[dict]) -> dict | None:
     return last
 
 
+def last_with(events: list[dict], event_type: str, /, **fields) -> dict | None:
+    found = [e for e in of_type(events, event_type) if all(e[key] == value for key, value in fields.items())]
+    return found[-1] if found else None
+
+
+def pending_questions(events: list[dict]) -> list[dict]:
+    settled = {event["question"] for event in of_type(events, "answer", "adoption")}
+    return [event for event in of_type(events, "question") if event["id"] not in settled]
+
+
+def is_due(question: dict) -> bool:
+    """Whether the recommendation may be adopted. Never for a red line, however long it waits."""
+    return question["kind"] == "decision" and now() - parse_time(question["at"]) >= ANSWER_SECONDS
+
+
 # ------------------------------------------------------------------ a project
 
 
@@ -376,13 +391,14 @@ class Work:
         for text in texts:
             check_text(text, [self.source, self.workspace])
 
-    def add(self, kind: str, **fields) -> dict:
-        return append_events(self.path, self.events, [{"type": kind, **fields}])[0]
+    def add(self, event_type: str, /, **fields) -> dict:
+        return append_events(self.path, self.events, [{"type": event_type, **fields}])[0]
 
-    def add_once(self, kind: str, about: tuple[str, ...], **fields) -> dict:
+    def add_once(self, event_type: str, about: tuple[str, ...], /, **fields) -> dict:
         """add, unless the latest event of this kind with the same values in about already says the same."""
-        last = last_with(self.events, kind, **{key: fields[key] for key in about})
-        return last if last is not None and last_with([last], kind, **fields) else self.add(kind, **fields)
+        last = last_with(self.events, event_type, **{key: fields[key] for key in about})
+        return last if last is not None and last_with([last], event_type, **fields) \
+            else self.add(event_type, **fields)
 
     def is_ours(self) -> bool:
         """Whether the folder of the clone is the clone of this project."""
@@ -531,6 +547,61 @@ def command_stop(work: Work, options) -> dict:
     work.check(options.reason)
     delivery = open_delivery(work.events)
     return {"event": work.add("stop", reason=options.reason), "open_pr": delivery["pr"] if delivery else None}
+
+
+# ------------------------------------------------------------------ questions
+
+RED_LINE_NOTE = "這件事只有你能決定，我會等你回覆。"
+DECISION_NOTE = "3 分鐘內沒有回覆時，我會採用建議的選項並記錄。"
+
+
+def question_text(event: dict) -> str:
+    lines = [f"[{event['spec']}] {event['background']}" if event["spec"] else event["background"], ""]
+    lines += [f"{number}. {option}{'（建議）' if number == event['recommended'] else ''}"
+              for number, option in enumerate(event["options"], 1)]
+    return "\n".join([*lines, "", DECISION_NOTE if event["kind"] == "decision" else RED_LINE_NOTE])
+
+
+def command_ask(work: Work, options) -> dict:
+    work.handover
+    work.check(options.background, *options.option)
+    about = {"kind": options.kind, "spec": options.spec, "background": options.background}
+    event = last_with(pending_questions(work.events), "question", **about)
+    if event is None:
+        event = work.add("question", **about, options=options.option, recommended=options.recommended,
+                         scope=options.scope)
+    return {"event": event, "text": question_text(event)}
+
+
+def question_of(work: Work, options) -> dict:
+    question = last_with(work.events, "question", id=options.question)
+    if question is None:
+        raise Failure("usage", "there is no question with this number")
+    return question
+
+
+def command_answer(work: Work, options) -> dict:
+    """Also for a question whose recommendation was adopted: the maintainer may disagree later."""
+    work.handover
+    work.check(options.text)
+    question = question_of(work, options)
+    return {"event": work.add_once("answer", ("question",), question=question["id"], text=options.text)}
+
+
+def command_adopt(work: Work, options) -> dict:
+    work.handover
+    work.check(options.why)
+    question = question_of(work, options)
+    if last_with(work.events, "answer", question=question["id"]):
+        raise Failure("usage", "the maintainer has answered this question")
+    if question["kind"] != "decision":
+        raise Failure("red-line")
+    earlier = last_with(work.events, "adoption", question=question["id"])
+    if earlier is not None:
+        return {"event": earlier}
+    if not is_due(question):
+        raise Failure("too-early")
+    return {"event": work.add("adoption", question=question["id"], option=question["recommended"], why=options.why)}
 
 
 # ------------------------------------------------------------------ waiting
@@ -934,11 +1005,6 @@ def own_decisions(events: list[dict], spec: str) -> list[dict]:
             and (about["spec"] == spec or about["spec"] is None and e["id"] > since)]
 
 
-def last_with(events: list[dict], kind: str, **fields) -> dict | None:
-    found = [e for e in of_type(events, kind) if all(e[key] == value for key, value in fields.items())]
-    return found[-1] if found else None
-
-
 def evaluate_gate(work: Work, delivery: dict, pull: dict | None, sdd: dict) -> dict:
     """Every condition of contracts/merge-gate.md. What cannot be found out does not pass."""
     clone, spec = work.workspace, delivery["spec"]
@@ -1240,12 +1306,17 @@ def decide(work: Work, sdd: dict, delivery: dict | None, pull: dict | None) -> t
     """(the action of contracts/cli.md, the executor of the open step)."""
     clone, nxt, refused = work.workspace, sdd.get("next") or {}, "error" in sdd
     branch, spec = current_branch(clone), nxt.get("spec")
+    pending = pending_questions(work.events)
+    if any(map(is_due, pending)):
+        return "question-due", None
     rows = {row["spec"]: row for row in sdd.get("specs") or []}
     if sdd.get("open_step"):
         state, worker = worker_state(work.events, sdd["open_step"], clone)
         return f"worker-{state}", worker
     if sdd.get("locked"):
         return "testing", None
+    if pending:
+        return "waiting", None
     dirty = [] if sdd.get("leftovers") else changed_files(clone)
     if delivery is not None and is_settled(work, delivery, pull, nxt, dirty):
         return "pr", None
@@ -1260,11 +1331,21 @@ def decide(work: Work, sdd: dict, delivery: dict | None, pull: dict | None) -> t
             return "sync", None
     if refused:
         return "blocked", None
+    if nxt.get("action") == "plan-input":
+        return "plan-input", None
     if spec and spec not in work.handover["specs"] and not rows.get(spec, {}).get("baseline"):
         return "not-handed-over-spec", None
     if delivery is not None and spec != delivery["spec"]:
         return "pr", None  # never the next spec before the merge
+    if nxt.get("checklists"):
+        return "checklists", None
     return nxt["action"] if nxt.get("action") in ("start", "test") else "blocked", None
+
+
+def latest_decision(events: list[dict], spec: str | None) -> dict | None:
+    """What the maintainer last answered about the checklists or the plan input of a spec."""
+    asked = {e["id"] for e in of_type(events, "question") if e["kind"] in ("checklist", "plan-input") and e["spec"] == spec}
+    return ([e for e in of_type(events, "answer") if e["question"] in asked] or [None])[-1]
 
 
 def command_status(work: Work, options) -> dict:
@@ -1281,13 +1362,13 @@ def command_status(work: Work, options) -> dict:
         "pr": delivery and {"number": delivery["pr"], "branch": delivery["branch"], "spec": delivery["spec"],
                             "head": delivery["head"], "state": pull and pull["state"], "url": pull and pull["url"]},
         "gate": evaluate_gate(work, delivery, pull, sdd) if action == "pr" and delivery else None,
-        "questions": [],
+        "questions": [{**event, "due": is_due(event)} for event in pending_questions(work.events)],
         "interventions": [{"spec": spec, "stage": stage, "count": count}
                           for (spec, stage), count in intervention_counts(work.events).items()],
         "workspace": str(clone),
         "sdd_drive": {key: sdd.get(key) for key in ("next", "open_step", "dirty", "reason", "error")},
         "worker": worker,
-        "answer": None,
+        "answer": latest_decision(work.events, (sdd.get("next") or {}).get("spec")),
     }
 
 

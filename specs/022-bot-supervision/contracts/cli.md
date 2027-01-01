@@ -105,7 +105,7 @@ uv run <skill>/scripts/check.py <專案路徑>
 | `deliver` | 目前分支的 spec 已完成而沒有合併 |
 | `sync` | 下一份 spec 還沒有分支，而 clone 不在最新的 `main` |
 | `plan-input`、`checklists` | `sdd-drive` 因此停止；都是紅線 |
-| `not-handed-over-spec` | 下一份 spec 不在交付範圍，先問維護者 |
+| `not-handed-over-spec` | 下一份 spec 不在交付範圍，以紅線 `spec-change` 問維護者；同意後重新執行 `handover` |
 | `start`、`test` | 執行 `sdd_drive.next` |
 | `final-report` | 交付的 spec 全部完成且已合併 |
 

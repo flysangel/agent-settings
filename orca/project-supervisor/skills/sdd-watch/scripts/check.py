@@ -162,6 +162,8 @@ def look_at(folder: Path, events: list[dict] | None = None) -> Look:
         step = status.get("open_step") or status.get("holder") or {}
         started = step.get("started_at")
         return Look(f"stalled:{step.get('spec')}:{started}" if running_seconds(started) > STALL_SECONDS else None)
+    if events is not None and supervise.pending_questions(events):
+        return Look()  # the maintainer has to answer first
     if events is None:
         pulls = pull_requests(folder)
     else:

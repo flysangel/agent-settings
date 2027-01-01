@@ -92,15 +92,15 @@ description: "022-bot-supervision 的任務清單"
 
 ### Tests for User Story 2
 
-- [ ] T022 [P] [US2] 在 `tests/unit/test_supervise.py` 加測試：data-model.md §3 表中每一種紅線經過一天後 `adopt` 拒絕（`red-line`）、`question.options`、`question.recommended`、`question.scope` 與 `question.kind` 的驗證、重複提問傳回同一筆、`answer`、`status` 的 `waiting`、`plan-input` 與 `checklists`
-- [ ] T023 [P] [US2] 在 `tests/unit/test_orca_bot.py` 加測試：只等待紅線回覆時不喚醒；`SOUL.md` 的紅線調整與 `SKILL.md` 的第 5 項（contracts/bot-content.md；同時更新與底稿差異的行數斷言）
+- [X] T022 [P] [US2] 在 `tests/unit/test_supervise.py` 加測試：data-model.md §3 表中每一種紅線經過一天後 `adopt` 拒絕（`red-line`）、`question.options`、`question.recommended`、`question.scope` 與 `question.kind` 的驗證、重複提問傳回同一筆、`answer`、`status` 的 `waiting`、`plan-input` 與 `checklists`
+- [X] T023 [P] [US2] 在 `tests/unit/test_orca_bot.py` 加測試：只等待紅線回覆時不喚醒；`SOUL.md` 的紅線調整與 `SKILL.md` 的第 5 項（contracts/bot-content.md；同時更新與底稿差異的行數斷言）
 
 ### Implementation for User Story 2
 
-- [ ] T024 [US2] 在 `supervise.py` 實作 `ask`、`answer` 與 `adopt`（紅線拒絕；`decision` 滿 180 秒才接受）與 `status` 的 `question-due`、`waiting`、`plan-input`、`checklists`：事件 `question`、`answer`、`adoption`，欄位依 data-model.md §3 的 `question.kind`、`question.options`、`question.recommended`、`question.scope`（research R9）
-- [ ] T025 [US2] 在 `check.py` 加入「只等待紅線的回覆時不喚醒」（contracts/cli.md）
-- [ ] T026 [US2] 依 contracts/bot-content.md 調整 `SOUL.md` 的紅線：加上 checklist 與 `plan-input.md`，管理者未提交的改動限定為會受影響的
-- [ ] T027 [US2] 在 `SKILL.md` 加入紅線與提問的步驟：先 `ask` 再以文字列出選項並結束回合、各 `reason` 對應的紅線（contracts/cli.md）、`--ignore-checklists` 與 `keep-plan` 只在維護者明確決定後使用（contracts/bot-content.md 第 5 項、research R9）
+- [X] T024 [US2] 在 `supervise.py` 實作 `ask`、`answer` 與 `adopt`（紅線拒絕；`decision` 滿 180 秒才接受）與 `status` 的 `question-due`、`waiting`、`plan-input`、`checklists`：事件 `question`、`answer`、`adoption`，欄位依 data-model.md §3 的 `question.kind`、`question.options`、`question.recommended`、`question.scope`（research R9）
+- [X] T025 [US2] 在 `check.py` 加入「只等待紅線的回覆時不喚醒」（contracts/cli.md）
+- [X] T026 [US2] 依 contracts/bot-content.md 調整 `SOUL.md` 的紅線：加上 checklist 與 `plan-input.md`，管理者未提交的改動限定為會受影響的
+- [X] T027 [US2] 在 `SKILL.md` 加入紅線與提問的步驟：先 `ask` 再以文字列出選項並結束回合、各 `reason` 對應的紅線（contracts/cli.md）、`--ignore-checklists` 與 `keep-plan` 只在維護者明確決定後使用（contracts/bot-content.md 第 5 項、research R9）
 
 **Checkpoint**: US1 與 US2 合起來可以安全地交給 bot。
 
