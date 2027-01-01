@@ -1274,21 +1274,53 @@ def test_the_reports_include_a_decision_from_before_the_documents_were_merged_an
     assert bot.ok("report", "--hourly")["text"].count("要先做哪一項？") == 1
 
 
-def test_the_reports_leave_out_specs_that_were_settled_before_a_stop(make_bot):
+def test_the_reports_leave_out_only_what_a_final_report_has_told(make_bot):
     bot = make_bot({"001-alpha": "tasks", "002-beta": "tasks"})
     number = bot.deliver_ready()
     intervene(bot)
     adopt(bot, "要用哪一種格式？")
-    adopt(bot, "要先做哪一項？")
     bot.ok("merge", "--spec", "001-alpha")
     intervene(bot, "plan", spec="002-beta")
     bot.ok("stop", "--reason", "暫停")
     assert bot.ok("handover")["specs"] == ["002-beta"]
 
+    def assert_told(text: str) -> None:
+        for words in ("- `001-alpha`：已合併", f"#{number} ", "要用哪一種格式？", "[test]", "[plan]"):
+            assert text.count(words) == 1, (words, text)
+
+    assert_told(bot.ok("report", "--hourly")["text"])  # merged, but no final report has told about it
+    bot.ok("report", "--hourly", "--sent")  # an hourly one does not settle anything
+    bot.ok("sync")
+    second = bot.deliver_ready("002-beta")
+    bot.ok("merge", "--spec", "002-beta")
+    text = bot.ok("report", "--final")["text"]
+    assert_told(text)
+    assert f"#{second} " in text
+    bot.ok("report", "--final", "--sent")
+
+    change_main(bot, bot.spec_files("003-gamma", "tasks"))
+    assert bot.ok("handover")["specs"] == ["003-gamma"]
+    bot.ok("sync")
+    intervene(bot, "tasks", spec="003-gamma")
     text = bot.ok("report", "--hourly")["text"]
-    for words in ("001-alpha", f"#{number}", "要用哪一種格式？", "要先做哪一項？"):
+    assert "003-gamma" in text and "[tasks]" in text
+    for words in ("001-alpha", "002-beta", f"#{number} ", f"#{second} ", "要用哪一種格式？", "[test]", "[plan]"):
         assert words not in text, words
-    assert text.count("測試失敗") == 1 and "[plan]" in text
+
+
+def test_the_reports_include_what_was_given_up_before_a_stop(make_bot):
+    bot = make_bot({"001-alpha": "tasks", "002-beta": "tasks"})
+    bot.ok("handover")
+    intervene(bot, "plan", spec="002-beta")
+    bot.ok("stop", "--reason", "暫停")
+    bot.git("rm", "-r", "--quiet", "specs/002-beta", cwd=bot.source)
+    bot.commit_source({}, push=True)
+    assert bot.ok("handover")["specs"] == ["001-alpha"]
+    bot.ok("sync")
+    assert "`002-beta` [plan]" in bot.ok("report", "--hourly")["text"]
+    bot.deliver_ready()
+    bot.ok("merge", "--spec", "001-alpha")
+    assert "`002-beta` [plan]" in bot.ok("report", "--final")["text"]
 
 
 @pytest.mark.parametrize("make", [lambda bot: "ghp_" + "a" * 30, lambda bot: "someone" + "@example.invalid",

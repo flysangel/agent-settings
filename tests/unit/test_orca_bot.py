@@ -867,3 +867,37 @@ def test_the_executor_of_a_step_with_the_same_number_does_not_wake(supervised):
     assert [supervised.check(), supervised.check()] == [QUIET, QUIET]
     supervised.dispatch()
     assert [supervised.check(), supervised.check()] == [WAKE, QUIET]  # the new one ended too
+
+
+def hand_over(supervised) -> None:
+    supervised.event("handover", source=str(supervised.project.resolve()), workspace=str(supervised.clone),
+                     commit=supervised.git("rev-parse", "HEAD"), specs=[SPEC])
+
+
+def checks(supervised, *minutes: float) -> list[int]:
+    """The results at these times while the step makes progress, so that only a deadline wakes."""
+    marks = []
+    for minute in minutes:
+        supervised.commit("progress")
+        marks.append(supervised.at(minute))
+    return marks
+
+
+def test_a_new_handover_does_not_put_off_the_hourly_report(supervised):
+    supervised.status = step(ago(0))
+    supervised.dispatch()
+    assert checks(supervised, 0, 25, 50) == [QUIET, QUIET, QUIET]
+    hand_over(supervised)
+    assert checks(supervised, 59, 60.1, 63) == [QUIET, WAKE, QUIET]
+
+
+def test_the_hour_starts_again_after_a_stop(supervised):
+    supervised.status = step(ago(0))
+    supervised.dispatch()
+    assert checks(supervised, 0, 25, 50) == [QUIET, QUIET, QUIET]
+    supervised.event("report", kind="hourly")
+    supervised.event("stop", reason="pause")
+    assert checks(supervised, 70) == [QUIET]
+    supervised.at(75)
+    hand_over(supervised)
+    assert checks(supervised, 76, 100, 111, 134, 135.1, 138) == [QUIET, QUIET, QUIET, QUIET, WAKE, QUIET]

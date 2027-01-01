@@ -336,7 +336,7 @@ def active_handover(events: list[dict]) -> dict | None:
 
 
 def this_period(events: list[dict]) -> list[dict]:
-    """The events since the last stop before the current handover."""
+    """The events of this supervision, which began after the last stop."""
     stops = [index for index, event in enumerate(events) if event["type"] == "stop"]
     return events[stops[-1] + 1:] if stops else events
 
@@ -377,7 +377,8 @@ def deadlines(events: list[dict]) -> list[str]:
     if last is not None and current_wait(events) is None and not any(
             event["type"] != "report" and event["id"] > last["id"] and event["at"] >= last["until"] for event in events):
         found.append(f"wait:{last['id']}")  # nothing was done since it ended
-    since = (of_type(events, "handover", "report") or [None])[-1]
+    period = this_period(events)
+    since = (of_type(period, "report")[-1:] or of_type(period, "handover") or [None])[0]
     if since is not None and now() - parse_time(since["at"]) >= REPORT_SECONDS:
         found.append(f"report:{since['id']}")
     return found
@@ -1633,26 +1634,15 @@ def pull_line(clone: Path, delivery: dict, is_open: bool) -> str:
     return f"{line} {pull['url']}"
 
 
-def reported_events(work: Work) -> list[dict]:
-    """The events of this supervision, and from before its last stop those about a spec that is handed over now or about
-    the pull request that was open then. Without the earlier ones an interrupted supervision would leave them out."""
-    current = this_period(work.events)
-    before = work.events[:len(work.events) - len(current)]
-    left = open_delivery(before)
-    questions = {e["id"]: e for e in of_type(before, "question")}
-    specs = {*work.handover["specs"], *([left["spec"]] if left and left["spec"] else [])}
-
-    def belongs(event: dict) -> bool:
-        if event["type"] == "delivery":
-            return event["spec"] in specs or left is not None and event["pr"] == left["pr"]
-        return (questions[event["question"]] if event["type"] == "adoption" else event)["spec"] in specs
-
-    return [e for e in of_type(before, "delivery", "intervention", "adoption") if belongs(e)] + current
+def reported_events(events: list[dict]) -> list[dict]:
+    """Everything since the last final report. A stop is no limit: it reports nothing."""
+    ends = [index for index, e in enumerate(events) if e["type"] == "report" and e["kind"] == "final"]
+    return events[ends[-1] + 1:] if ends else events
 
 
 def report_text(work: Work, kind: str, sdd: dict) -> str:
     """Everything from the records, so that no intervention can be missing."""
-    events, rows = reported_events(work), {row["spec"]: row for row in sdd.get("specs") or []}
+    events, rows = reported_events(work.events), {row["spec"]: row for row in sdd.get("specs") or []}
     questions = {e["id"]: e for e in of_type(work.events, "question")}
     specs = {*work.handover["specs"], *(e["spec"] for e in of_type(events, "merge") if e["spec"])}
     deliveries = {e["pr"]: e for e in of_type(events, "delivery")}
