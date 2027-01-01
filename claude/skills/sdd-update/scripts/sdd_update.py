@@ -205,6 +205,7 @@ class Plan:
     new_hashes: dict[str, str] = field(default_factory=dict)
     origins: dict[str, str] = field(default_factory=dict)
     blocked: list[str] = field(default_factory=list)
+    same_location: tuple[str, str] | None = None  # two paths that are one place because of a linked directory
 
 
 def current_hash(S, root: Path, path: str) -> str | None:
@@ -216,13 +217,13 @@ def current_hash(S, root: Path, path: str) -> str | None:
 
 
 def make_plan(S, root: Path, record, version: str, sources: dict, origins: dict) -> Plan:
+    """Sort every file into what the update does with it, and find what has to stop the update."""
     plan = Plan(sources=dict(sources), origins=dict(origins))
     recorded = {e.path: e for e in record.entries}
     speckit_recorded = {e.path for e in record.entries if e.origin == "speckit"}
 
-    for path in sorted((set(sources) | speckit_recorded)):
-        if is_protected(path):
-            continue
+    paths = sorted(path for path in set(sources) | speckit_recorded if not is_protected(path))
+    for path in paths:
         exists = os.path.lexists(root / path)
         cur = current_hash(S, root, path) if exists else None
         rec = recorded[path].sha256 if path in recorded else None
@@ -261,6 +262,7 @@ def make_plan(S, root: Path, record, version: str, sources: dict, origins: dict)
         if os.path.lexists(target) and (copy not in old_copies or target.is_symlink() or not target.is_file()):
             blocked.add(copy)
     plan.blocked = sorted(blocked)
+    plan.same_location = S.same_location(root, [*paths, *plan.copies, S.RECORD_PATH])
     return plan
 
 
@@ -341,6 +343,14 @@ def cmd_update(S, resolve_version, run_official) -> int:
             origins[S.GITATTRIBUTES_PATH] = "sdd-init"
 
         plan = make_plan(S, root, record, latest, sources, origins)
+        if plan.same_location:
+            first, second = plan.same_location
+            print(
+                f"Spec Kit was not updated: {first} and {second} are the same location in this project. "
+                "Nothing was changed. Remove the symbolic link and run /sdd-update again."
+            )
+            S.report_same_location(plan.same_location, SKILL)
+            return EXIT_FAILED
         if plan.blocked:
             first = plan.blocked[0]
             print(f"Spec Kit was not updated: {first} is in the way. Nothing was changed. Move it away and run /sdd-update again.")
@@ -381,10 +391,14 @@ def report_pending(S, root: Path, record) -> int:
 def replace_file(source: Path, target: Path) -> None:
     """Write the new content next to target, give it source's mode, then swap it in."""
     temporary = target.with_name(target.name + REPLACE_SUFFIX)
-    with open(temporary, "wb") as handle:
-        handle.write(source.read_bytes())
-    shutil.copymode(source, temporary)
-    os.replace(temporary, target)
+    try:
+        with open(temporary, "wb") as handle:
+            handle.write(source.read_bytes())
+        shutil.copymode(source, temporary)
+        os.replace(temporary, target)
+    except (OSError, KeyboardInterrupt):
+        temporary.unlink(missing_ok=True)
+        raise
 
 
 def remove_file(target: Path) -> None:
@@ -435,42 +449,42 @@ def apply_update(S, root: Path, record, version: str, plan: Plan, new_scripts: l
         record.repository_created, record.agents,
     )  # fmt: skip
     staged, removed_dirs = [], set()
-    try:
-        S.write_record(root, result)
-        for copy in old_copies:
-            target = root / copy
-            if target.is_symlink() or target.is_file():
-                target.unlink()
-        for copy, path in sorted(plan.copies.items()):
-            (root / copy).parent.mkdir(parents=True, exist_ok=True)
-            write_copy(plan.sources[path], root / copy)
-        for path in plan.create:
-            (root / path).parent.mkdir(parents=True, exist_ok=True)
-            S.copy_new_file(plan.sources[path], root / path)
-        for path in plan.update:
-            replace_file(plan.sources[path], root / path)
-        for path in plan.remove:
-            remove_file(root / path)
-        for directory in sorted(new_dirs, key=lambda d: (-d.count("/"), d)):
-            target = root / directory
-            if target.is_dir() and not target.is_symlink() and not any(target.iterdir()):
-                os.rmdir(target)
-                removed_dirs.add(directory)
-        if in_git:
-            unstage_removed(S, root, [recorded[p] for p in plan.remove])
-            to_stage = sorted(set(pending) | {p for p in plan.create if p.endswith(".sh")})
-            staged = S.stage_executable(root, to_stage, final)
-        result = S.Record(
-            "complete", version, list(final.values()), sorted(new_dirs - removed_dirs),
-            record.repository_created, S.BOTH,
-        )  # fmt: skip
-        S.write_record(root, result)
-    except OSError as exc:
-        S.error(f"error: writing into the project failed: {exc}", (
-            "Some files may already have been updated. Fix the cause, then run /sdd-update again; "
-            "it finishes the update and never overwrites a file you changed."
-        ))  # fmt: skip
-        return EXIT_FAILED
+    with S.Undo(root, result) as undo:
+        try:
+            undo.begin_record()
+            S.write_record(root, result)
+            for copy in old_copies:
+                target = root / copy
+                if target.is_symlink() or target.is_file():
+                    undo.save(copy)
+                    target.unlink()
+            for copy, path in sorted(plan.copies.items()):
+                undo.create(copy, lambda target, source=plan.sources[path]: write_copy(source, target))
+            for path in plan.create:
+                undo.create(path, lambda target, source=plan.sources[path]: S.copy_new_file(source, target))
+            for path in plan.update:
+                undo.save(path)
+                replace_file(plan.sources[path], root / path)
+            for path in plan.remove:
+                undo.save(path)
+                remove_file(root / path)
+            for directory in sorted(new_dirs, key=lambda d: (-d.count("/"), d)):
+                target = root / directory
+                if target.is_dir() and not target.is_symlink() and not any(target.iterdir()):
+                    undo.remove_dir(directory)
+                    removed_dirs.add(directory)
+            if in_git:
+                to_stage = sorted(set(pending) | {p for p in plan.create if p.endswith(".sh")})
+                undo.remember_index(to_stage + plan.remove)
+                unstage_removed(S, root, [recorded[p] for p in plan.remove])
+                staged = S.stage_executable(root, to_stage, final)
+            result = S.Record(
+                "complete", version, list(final.values()), sorted(new_dirs - removed_dirs),
+                record.repository_created, S.BOTH,
+            )  # fmt: skip
+            S.write_record(root, result)
+        except (OSError, KeyboardInterrupt) as exc:
+            return S.undo_failed_write(undo, exc, SKILL)
 
     warnings = S.scripts_without_lf_eol(root, new_scripts) if in_git else []
 
