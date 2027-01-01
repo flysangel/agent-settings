@@ -17,7 +17,8 @@ Usage:
                                  [--kind <kind> --step <text> --failure-reason <text>] [--tasks <ids>]
                                                                  verify the open step and record its result
     uv run sdd_drive.py abandon  --id <n>                        give up the open step; every change stays
-    uv run sdd_drive.py test     --spec <dir>                    run the spec's test command and record it
+    uv run sdd_drive.py test     --spec <dir> --agent claude|agy
+                                                                 run the spec's test command and record it
     uv run sdd_drive.py keep-plan --spec <dir>                   record that the plan stays as it is although it did
                                                                  not get every item of plan-input.md
     uv run sdd_drive.py clear                                    reset this skill's records
@@ -105,8 +106,10 @@ LOCK_NAME = "lock"
 PLAN_INPUTS_NAME = "plan-inputs.json"
 OPEN_STEP_NAME = "open-step.json"
 BRIEF_NAME = "brief.md"
+TEST_RUN_NAME = "test-run.json"  # who runs the tests, while they run
 LEGACY_NAMES = ("cancel", "batches.json", "plan-handover.json")  # of schema 1: known, never read, removed
-OWN_FILES = (GITIGNORE_NAME, STATE_NAME, LOCK_NAME, PLAN_INPUTS_NAME, OPEN_STEP_NAME, BRIEF_NAME, *LEGACY_NAMES)
+OWN_FILES = (GITIGNORE_NAME, STATE_NAME, LOCK_NAME, PLAN_INPUTS_NAME, OPEN_STEP_NAME, BRIEF_NAME, TEST_RUN_NAME,
+             *LEGACY_NAMES)
 OWN_GITIGNORE = "# Created by sdd-drive. Local run records; never committed.\n*\n"
 # atomic_write's temporary files
 TEMP_FILE = re.compile(r"^\.(" + "|".join(re.escape(name) for name in OWN_FILES if name != LOCK_NAME) + r")\..+\.tmp$")
@@ -149,12 +152,13 @@ ATTEMPT_KEYS = (
 )
 PROBLEM_KEYS = ("code", "paths")
 TEST_KEYS = ("spec", "tasks_hash", "command", "exit_code", "head", "at")
+TEST_RUN_KEYS = ("agent", "spec", "started_at")  # test-run.json and holder
 OPEN_STEP_KEYS = ("tool", "schema", "attempt", "branch", "head", "refs", "protected", "plan_items", "tasks", "tree")
 PLAN_INPUTS_KEYS = ("tool", "schema", "specs")
 PLAN_INPUTS_SPEC_KEYS = ("applied", "kept")
 
 STATUS_KEYS = (
-    "speckit", "agents", "git", "branch", "own_dir", "locked", "open_step", "last_attempt", "dirty", "leftovers",
+    "speckit", "agents", "git", "branch", "own_dir", "locked", "holder", "open_step", "last_attempt", "dirty", "leftovers",
     "specs", "plan_inputs", "next",
 )
 NEXT_KEYS = (
@@ -169,7 +173,7 @@ USAGE = (
     " [--ignore-checklists]"
     " | finish --id <n> --status completed|failed --summary <text> [--convergence converged|tasks-appended]"
     " [--kind requirements|blocked-task|tests|tooling|other --step <text> --failure-reason <text>] [--tasks <ids>]"
-    " | abandon --id <n> | test --spec <dir> | keep-plan --spec <dir> | clear"
+    " | abandon --id <n> | test --spec <dir> --agent claude|agy | keep-plan --spec <dir> | clear"
 )
 MESSAGES = {
     "dependency": "sdd-drive needs the sdd-grill skill installed next to it",
@@ -446,7 +450,14 @@ def take_lock(root: Path) -> Lock:
     """The lock for a command that writes. Raises Failure while another command holds it."""
     lock = Lock(root)
     if not lock.acquire(LOCK_SECONDS):
-        raise fail("locked")
+        raise fail("locked", holder=read_holder(root))
+    # No test runs while we hold the lock, so a test-run.json is left from an interrupted one. Without removing it,
+    # whoever meets this command would be told that the other agent is still testing.
+    try:
+        if own_dir_state(root) == "ours":
+            remove_own(root, (TEST_RUN_NAME,))
+    except OSError:
+        pass  # only a message depends on it
     return lock
 
 
@@ -457,6 +468,23 @@ def lock_held(root: Path) -> bool:
         return True
     probe.release()
     return False
+
+
+def read_holder(root: Path) -> dict | None:
+    """Who runs the tests, from test-run.json; None when it cannot be told. Call it only while another process holds
+    the lock: otherwise the file is a leftover of an interrupted test and means nothing."""
+    path = own_dir(root) / TEST_RUN_NAME
+    try:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            return None
+        data = json.loads(shared(path.read_bytes).decode("utf-8"))
+        _keys(data, TEST_RUN_KEYS, TEST_RUN_NAME)
+        _need(isinstance(data["agent"], str) and data["agent"] in AGENT_SKILLS, "agent")
+        _need(spec_name_ok(data["spec"]), "spec")
+        _time(data["started_at"], "started_at")
+    except (OSError, ValueError, Unreadable):
+        return None
+    return {key: data[key] for key in TEST_RUN_KEYS}
 
 
 # -------------------------------------------------------------------- state
@@ -1323,7 +1351,8 @@ def blank_next(action: str) -> dict:
     return {key: (action if key == "action" else None) for key in NEXT_KEYS}
 
 
-def compute_status(root: Path, state: dict, ctx: Context, locked: bool = False, unfinished: dict | None = None) -> dict:
+def compute_status(root: Path, state: dict, ctx: Context, locked: bool = False, unfinished: dict | None = None,
+                   holder: dict | None = None) -> dict:
     """The status object (after the prerequisites passed). unfinished: the attempt without a result of an earlier
     version that still holds the lock; state does not hold it."""
     attempts = state["attempts"]
@@ -1369,6 +1398,7 @@ def compute_status(root: Path, state: dict, ctx: Context, locked: bool = False, 
         "branch": current_branch(root) if ctx.git else None,
         "own_dir": own_dir_state(root),
         "locked": locked,
+        "holder": holder,
         "open_step": attempt_summary(opened, OPEN_KEYS),
         "last_attempt": attempt_summary(finished[-1] if finished else None, LAST_KEYS),
         "dirty": [clean_path(p) for p in dirty],
@@ -1829,7 +1859,7 @@ ARGUMENTS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]] =
     "finish": (("--id", "--status", "--summary"),
                ("--convergence", "--kind", "--step", "--failure-reason", "--tasks"), ()),
     "abandon": (("--id",), (), ()),
-    "test": (("--spec",), (), ()),
+    "test": (("--spec", "--agent"), (), ()),
     "keep-plan": (("--spec",), (), ()),
     "clear": ((), (), ()),
 }
@@ -1927,12 +1957,13 @@ def command_status(io: Io, options: dict) -> int:
         if not spec_dirs(root):
             raise fail("no-specs")
         locked = lock_held(root)  # first: an earlier version that ends now has then written its result already
+        holder = read_holder(root) if locked else None
         state, unfinished = read_all_records(root)
         if not locked:
             unfinished = None
         elif unfinished is not None:
             state["attempts"] = [a for a in state["attempts"] if a is not unfinished]
-        status = compute_status(root, state, Context(root, state), locked, unfinished)
+        status = compute_status(root, state, Context(root, state), locked, unfinished, holder)
     except Failure as error:
         if error.reason in ("conflict", "state-unreadable"):
             base["own_dir"] = own_dir_state(root)
@@ -2315,16 +2346,21 @@ def command_test(io: Io, options: dict) -> int:
                       "secret": "the **Testing**: command looks like a secret and was not run"}[cause]
             raise fail("no-test-command", spec, detail=detail)
         started = now_ts()
-        exit_code, output = run_shell(root, command)
-        duration = int(now_ts() - started)
-        state = read_records(root)
-        ctx = Context(root, state)
-        current_head = head(root) if ctx.git else None
-        targets = nxt["covers"] if exit_code == 0 else [spec]
-        for name in targets:
-            state["tests"].append({"spec": name, "tasks_hash": tasks_hash(root, name), "command": command,
-                                   "exit_code": exit_code, "head": current_head, "at": utc_now()})
-        save_state(root, state)
+        running = {"agent": options["--agent"], "spec": spec, "started_at": format_ts(started)}
+        atomic_write(own_dir(root) / TEST_RUN_NAME, dumps(running))
+        try:
+            exit_code, output = run_shell(root, command)
+            duration = int(now_ts() - started)
+            state = read_records(root)
+            ctx = Context(root, state)
+            current_head = head(root) if ctx.git else None
+            targets = nxt["covers"] if exit_code == 0 else [spec]
+            for name in targets:
+                state["tests"].append({"spec": name, "tasks_hash": tasks_hash(root, name), "command": command,
+                                       "exit_code": exit_code, "head": current_head, "at": utc_now()})
+            save_state(root, state)
+        finally:
+            remove_own(root, (TEST_RUN_NAME,))  # before the lock is released
     finally:
         lock.release()
     lines = output.replace("\r\n", "\n").replace("\r", "\n").split("\n")
@@ -2353,7 +2389,7 @@ def command_clear(io: Io, options: dict) -> int:
         if state is not None:
             refuse_open_step(state)
         # First: attempt numbers start again after the reset, so an old file would seem to belong to a new attempt.
-        remove_own(root, (OPEN_STEP_NAME, BRIEF_NAME, *LEGACY_NAMES))
+        remove_own(root, (OPEN_STEP_NAME, BRIEF_NAME, TEST_RUN_NAME, *LEGACY_NAMES))
         try:
             load_plan_inputs(root)  # holds decisions of the maintainer, not failures: kept while it can be read
         except Unreadable:

@@ -22,7 +22,7 @@ uv run "${CLAUDE_SKILL_DIR}/scripts/sdd_drive.py" <command>
 | `start --spec <dir> --phase plan\|tasks\|implement\|check --agent <agent> --model <model> --reason <text> [--ignore-checklists]` | register a step and write its work description |
 | `finish --id <n> --status completed\|failed --summary <text> [--convergence converged\|tasks-appended] [--kind <kind> --step <text> --failure-reason <text>] [--tasks <ids>]` | verify the open step and record its result |
 | `abandon --id <n>` | give up the open step; its changes stay |
-| `test --spec <dir>` | run the spec's test command and record the result |
+| `test --spec <dir> --agent <agent>` | run the spec's test command and record the result |
 | `keep-plan --spec <dir>` | record that a plan stays as it is |
 | `clear` | reset this skill's records |
 
@@ -97,6 +97,7 @@ the rows below it. Every "Stop" ends with Stage 6.
 | `reason: conflict` | Say `.specify/sdd-drive/` holds files this skill did not create and ask the maintainer to check them. Do not delete anything. Stop. |
 | `reason: state-unreadable` | Name the field path from `detail` (never a value). Explain that the records hold the failure counts, the test and check records, and which specs are the existing baseline. Offer `clear`, and explain that after it no spec is a baseline any more, so every finished spec is tested and checked once again; that it keeps the decisions to keep a plan (`plan-inputs.json`) when that file can be read; and that when it cannot (`detail` starts with `plan-inputs.json`), the file is removed and the run may stop once more for specs with a `plan-input.md`. Until they agree, stop. When they agree, run `clear`: on `cleared: true` start Stage 1 again; on `step-open` a step is still open, so go to Stage 4 with the `open_step` of that output; on any other `reason`, report it and stop. Never suggest deleting `.specify/sdd-drive/` by hand. |
 | `next.action: locked` | Say a run started by an earlier version of this skill is still working on `next.spec`, `next.phase`; wait until it has ended, then type `/sdd-drive` again. Stop. |
+| `locked: true`, and `next.action` is not `locked` | Another command is running in this project. Run `status` once more. When `locked` is now false, go down this table with the new output. When it is still true, say who is testing which spec and since when, from `holder` (`agent`, `spec`, `started_at`); when `holder` is null, say this cannot be told. Change nothing. Stop. |
 | `next.action: step-open` | Go to Stage 4. |
 | `next.action: plan-input` | Say this is not a failure: technical items were changed or added after the plan was made, or it is not known whether the plan used them. For every entry of `plan_inputs`, name the spec. When `problem` is null, list every `unapplied` item, constraints (`constraint: true`) apart from the others, and give the two choices. Redo the plan: the maintainer deletes that spec's `plan.md`, and `tasks.md` if it exists (otherwise the tasks of the old design would be used), commits, then types `/sdd-drive` again. Keep the plan as it is, also right when it already considers these items: they tell you so, and you go to Stage 5. When `problem` is not null, name `specs/<spec>/plan-input.md`, `problem.line` (if any) and the cause from `problem.code`: `not-regular` (not a regular file), `encoding` (not UTF-8), `line` (a line that is not a valid item), `secret` (looks like a secret). Never show the content; the maintainer fixes the file, commits, then types `/sdd-drive` again. Stop, unless they chose to keep the plan. |
 | `dirty` is not empty, `leftovers: false` | List the paths. Explain that the steps commit, so the maintainer must commit or handle these changes first. When `next.action` is `none`, also say every spec is done. Do not discard anything. Stop. |
@@ -164,7 +165,7 @@ When `start` is refused, no step was registered; do not start a subagent:
 | `start` refusal | Next step |
 |---|---|
 | `secret` | Rewrite the reason without the secret and run `start` once more. |
-| `step-open`, `locked` | Another run is in progress. Report it, with `open_step` if present. Stop; do not offer to abandon it here. |
+| `step-open`, `locked` | Another run is in progress. Report it, with `open_step` if present; for `locked`, also who is testing which spec and since when from `holder`, or that this cannot be told when `holder` is null. Stop; do not offer to abandon it here. |
 | `not-next` | The state changed after `status`. Go back to Stage 1. |
 | `dirty`, `plan-input`, `checklists-open`, `speckit-incomplete`, `speckit-missing`, `no-specs`, `conflict`, `state-unreadable` | As in the matching row of Stage 1. Never add `--ignore-checklists` on your own. |
 | `branch-diverged` | Say the spec's branch already exists and has diverged from the current HEAD; the maintainer decides how to merge or rename it. Do not merge or reset. Stop. |
@@ -179,8 +180,8 @@ When the subagent gave no result:
 
 ## Stage 3: Run the tests (test)
 
-Run `test --spec <next.spec>` as "Running the tests" in Agent differences says, and wait for the completion
-notification: no polling, no other work meanwhile. Then read its output. A subagent's claim that the tests
+Run `test --spec <next.spec> --agent <agent>` as "Running the tests" in Agent differences says, and wait for the
+completion notification: no polling, no other work meanwhile. Then read its output. A subagent's claim that the tests
 pass does not replace this.
 
 | Result | Next step |
@@ -195,8 +196,9 @@ pass does not replace this.
 ## Stage 4: An open step (abandon)
 
 A step that was started and has no result blocks everything else. The script cannot tell whether its executor still
-works, and neither can you. Show from `open_step`: the agent, model, spec, phase, start time and reason. Then ask with
-the question tool (rule 6):
+works, and neither can you. Show from `open_step`: the agent, model, spec, phase, start time and reason. A step that
+the other agent registered is handled the same way: say which agent it was, never finish it or do it yourself, and
+abandon it only after the maintainer explicitly says so. Then ask with the question tool (rule 6):
 
 - **Abandon it and go on**: the executor has certainly stopped. Not counted as a failure; all changes are kept.
 - **Keep it occupied**: the executor may still be working. Change nothing and stop.

@@ -56,8 +56,8 @@ contracts/skills.md 列出的工具名稱、skill 資料夾與模型名稱只出
 
 **Independent Test**: 以一家的參數儲存或登記，再以另一家檢查，決定與下一步相同；測試執行中另一家被拒絕並看到佔用者。
 
-- [ ] T011 [P] [US2] 依 contracts/cli.md、research R11 修改 `claude/skills/sdd-drive/scripts/sdd_drive.py`：`test` 增加必填 `--agent claude|agy`；取得鎖並通過檢查後寫入 `.specify/sdd-drive/test-run.json`（欄位依 data-model.md 的 `test-run.json.agent`、`test-run.json.spec`、`test-run.json.started_at`），結束（含失敗）時在釋放鎖前刪除；`status` 在 `locked` 之後增加 `holder`，`reason: locked` 的拒絕也附上（依 data-model.md「佔用者 `holder`」）；`clear` 刪除遺留檔。`claude/skills/sdd-drive/SKILL.md` 依 contracts/skills.md「sdd-drive」加上 `test --agent`、`locked` 時再查一次後停止並說明佔用者、另一家登記的未結束步驟的處理。更新 `tests/unit/test_sdd_drive.py`、`tests/unit/test_sdd_drive_state.py`、`tests/unit/test_sdd_drive_plan_input.py`、`tests/unit/test_sdd_drive_checklists.py`、`tests/unit/test_sdd_drive_skill.py`，並加上「agy 登記並完成的步驟由另一家查詢時不重做」與 `holder` 各情況的測試
-- [ ] T012 [P] [US2] 在 `tests/unit/test_sdd_grill.py` 與 `tests/unit/test_sdd_rebuild.py` 加上跨家接續測試（research R9）：以一家的方式儲存（stdin 或 `--draft`），以另一家的 `--agent` 執行 `check`，先前的決定與下一步相同；兩個方向都測
+- [X] T011 [P] [US2] 依 contracts/cli.md、research R11 修改 `claude/skills/sdd-drive/scripts/sdd_drive.py`：`test` 增加必填 `--agent claude|agy`；取得鎖並通過檢查後寫入 `.specify/sdd-drive/test-run.json`（欄位依 data-model.md 的 `test-run.json.agent`、`test-run.json.spec`、`test-run.json.started_at`），結束（含失敗）時在釋放鎖前刪除；`status` 在 `locked` 之後增加 `holder`，`reason: locked` 的拒絕也附上（依 data-model.md「佔用者 `holder`」）；`clear` 刪除遺留檔。`claude/skills/sdd-drive/SKILL.md` 依 contracts/skills.md「sdd-drive」加上 `test --agent`、`locked` 時再查一次後停止並說明佔用者、另一家登記的未結束步驟的處理。更新 `tests/unit/test_sdd_drive.py`、`tests/unit/test_sdd_drive_state.py`、`tests/unit/test_sdd_drive_plan_input.py`、`tests/unit/test_sdd_drive_checklists.py`、`tests/unit/test_sdd_drive_skill.py`，並加上「agy 登記並完成的步驟由另一家查詢時不重做」與 `holder` 各情況的測試
+- [X] T012 [P] [US2] 在 `tests/unit/test_sdd_grill.py` 與 `tests/unit/test_sdd_rebuild.py` 加上跨家接續測試（research R9）：以一家的方式儲存（stdin 或 `--draft`），以另一家的 `--agent` 執行 `check`，先前的決定與下一步相同；兩個方向都測
 
 **Checkpoint**: US1 與 US2 的自動測試通過。
 

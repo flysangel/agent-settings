@@ -125,7 +125,7 @@ def test_an_unparsable_file_stops_every_command_but_clear(m, tmp_path):
     root = make_project(tmp_path, specs={SPEC: {}})
     write_state(root, blank_state())
     state_file(root).write_bytes(b"{not json")
-    for argv in (["status"], START, FINISH, ["test", "--spec", SPEC], ["keep-plan", "--spec", SPEC]):
+    for argv in (["status"], START, FINISH, ["test", "--spec", SPEC, "--agent", "claude"], ["keep-plan", "--spec", SPEC]):
         result = drive(m, root, *argv)
         assert (result.code, result.json["reason"]) == (3, "state-unreadable"), argv
     assert state_file(root).read_bytes() == b"{not json"
@@ -167,7 +167,7 @@ def test_the_baseline_is_frozen_by_the_first_write(m, tmp_path):
     root = make_project(tmp_path, specs={SPEC: {"plan": True, "tasks": (2, 2)},
                                          "002-beta": {"plan": True, "tasks": (2, 1)}})
     assert [row["baseline"] for row in status(m, root)["specs"]] == [True, False]
-    assert drive(m, root, "test", "--spec", SPEC).json["passed"]
+    assert drive(m, root, "test", "--spec", SPEC, "--agent", "claude").json["passed"]
     add_spec(root, "002-beta", plan=True, tasks=(2, 2))  # finished by hand later: it never joins
     commit_all(root)
     assert read_state(root)["baseline"] == [SPEC]

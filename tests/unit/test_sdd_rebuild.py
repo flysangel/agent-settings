@@ -1455,3 +1455,52 @@ def test_check_leaves_the_draft_alone_and_clear_removes_it(sdd_rebuild, pair):
     assert (new / DRAFT).read_bytes() == b"unfinished-draft-text"
     assert run_rebuild(sdd_rebuild, new, "clear").code == 0
     assert not (new / ".specify/sdd-rebuild").exists()
+
+
+# ------------------------------------------------------- continuing with the other agent (spec 020, R9)
+
+
+def save_as(module, new, agent, progress):
+    """Save the way that agent's SKILL.md does: claude through stdin, agy through draft.json."""
+    if agent == "claude":
+        assert save(module, new, progress).code == 0
+        return
+    write_tree(new, {DRAFT: json.dumps(progress, ensure_ascii=False)})
+    assert save_draft(module, new)[0] == 0
+
+
+@pytest.mark.parametrize("first,second", [("claude", "agy"), ("agy", "claude")])
+def test_the_other_agent_continues_from_the_saved_progress(sdd_rebuild, pair, first, second):
+    old, new = pair
+
+    def check(agent):
+        return run_rebuild(sdd_rebuild, new, "check", "--agent", agent)
+
+    progress = keep_all_progress(old, list(SPECS))
+    save_as(sdd_rebuild, new, first, progress)
+    progress = confirmed(progress)
+    save_as(sdd_rebuild, new, first, progress)
+    simulate_constitution(new)
+    progress["generation"]["constitution"] = "written"
+    save_as(sdd_rebuild, new, first, progress)
+    before = check(first)
+    assert before.out["next"]["step"] == "review-constitution"
+
+    result = check(second)
+
+    assert (result.code, result.out["progress"]) == (0, "present")
+    assert result.out == before.out
+    saved = result.out["saved"]
+    # the script adds default fields, so the decisions are compared by what was decided
+    assert [(i["id"], i["decision"]) for i in saved["items"]] == [(i["id"], i["decision"]) for i in progress["items"]]
+    assert [f["from"] for f in saved["target"]["features"]] == [f["from"] for f in progress["target"]["features"]]
+    for key in ("phase", "stage", "generation"):
+        assert saved[key] == progress[key], key
+
+    # the second agent carries on its own way, and the first one reads it back
+    progress["generation"]["constitution"] = "reviewed"
+    save_as(sdd_rebuild, new, second, progress)
+    back = check(first)
+    assert back.out["next"]["step"] == "specify"
+    assert back.out["saved"]["generation"] == progress["generation"]
+    assert back.out == check(second).out

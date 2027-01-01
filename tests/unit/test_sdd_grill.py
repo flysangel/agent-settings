@@ -2332,3 +2332,44 @@ def test_check_neither_reads_nor_deletes_the_draft_and_clear_removes_it(sdd_gril
     assert (root / DRAFT).read_bytes() == b"unfinished-draft-text"
     assert run_grill(sdd_grill, root, "clear").out == {"cleared": True}
     assert not (root / OWN).exists()
+
+
+# ------------------------------------------------------- continuing with the other agent (spec 020, R9)
+
+
+def save_as(module, root: Path, agent: str, progress: dict) -> None:
+    """Save the way that agent's SKILL.md does: claude through stdin, agy through draft.json."""
+    if agent == "claude":
+        assert save(module, root, progress).code == 0
+        return
+    write_tree(root, {DRAFT: json.dumps(progress, ensure_ascii=False)})
+    assert save_draft(module, root)[0] == 0
+
+
+@pytest.mark.parametrize("first,second", [("claude", "agy"), ("agy", "claude")])
+def test_the_other_agent_continues_from_the_saved_progress(sdd_grill, grill_project, first, second):
+    root = grill_project()
+    progress = minimal_progress(
+        language="zh-TW",
+        stage="feature",
+        current_feature="b",
+        features=[feature("a"), feature("b", ["a"], status="pending")],
+        technical=[technical(scope="feature", features=["a"])],
+    )
+    save_as(sdd_grill, root, first, progress)
+    before = run_grill(sdd_grill, root, "check", "--agent", first)
+
+    result = run_grill(sdd_grill, root, "check", "--agent", second)
+
+    assert (result.code, result.out["progress"], result.out["changed"]) == (0, "present", [])
+    assert result.out == before.out
+    saved = result.out["saved"]
+    for key in ("requirement", "language", "phase", "stage", "current_feature", "features", "technical"):
+        assert saved[key] == progress[key], key
+
+    # the second agent records one more decision its own way, and the first one reads it back
+    progress["features"][1]["status"] = "decided"
+    progress.update(stage="summary", current_feature=None)
+    save_as(sdd_grill, root, second, progress)
+    back = run_grill(sdd_grill, root, "check", "--agent", first).out["saved"]
+    assert (back["stage"], back["current_feature"], back["features"]) == ("summary", None, progress["features"])

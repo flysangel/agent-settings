@@ -133,7 +133,7 @@ def test_every_command_is_listed_with_its_options():
     has(body, "`status`", "`start --spec <dir> --phase plan|tasks|implement|check --agent <agent> --model <model> "
         "--reason <text> [--ignore-checklists]`", "`finish --id <n> --status completed|failed --summary <text>",
         "[--convergence converged|tasks-appended]", "[--kind <kind> --step <text> --failure-reason <text>]",
-        "[--tasks <ids>]`", "`abandon --id <n>`", "`test --spec <dir>`", "`keep-plan --spec <dir>`", "`clear`")
+        "[--tasks <ids>]`", "`abandon --id <n>`", "`test --spec <dir> --agent <agent>`", "`keep-plan --spec <dir>`", "`clear`")
     has(body, "`error`", "single quotes", "never let the shell expand")
 
 
@@ -227,7 +227,7 @@ def test_there_are_twelve_rules():
 def test_stage_1_order():
     keys = " ".join(table("Stage 1", "`status` result"))
     order = ["dependency", "speckit-missing", "speckit-incomplete", "no-specs", "conflict", "state-unreadable",
-             "next.action: locked", "step-open", "plan-input", "leftovers: false", "leftovers: true",
+             "next.action: locked", "`locked: true`", "step-open", "plan-input", "leftovers: false", "leftovers: true",
              "next.checklists", "next.action: none", "git: false", "`start` or `test`"]
     places = [keys.index(word) for word in order]
     assert places == sorted(places)
@@ -237,6 +237,8 @@ def test_stage_1_rows():
     has(row("Stage 1", "speckit-incomplete"), "agents.<agent>.missing", "your own agent", "/sdd-update",
         "Do not run it yourself", "the other agent are not an error", "Stop")
     has(row("Stage 1", "step-open"), "Stage 4")
+    has(row("Stage 1", "`locked: true`"), "`status` once more", "still true", "`holder`", "`agent`", "`spec`",
+        "`started_at`", "cannot be told", "Stop")
     has(row("Stage 1", "state-unreadable"), "`detail`", "never a value", "no spec is a baseline", "plan-inputs.json",
         "`step-open`", "Stage 4", "Until they agree, stop", "by hand")
     has(row("Stage 1", "leftovers: false"), "List the paths", "Do not discard", "Stop")
@@ -309,7 +311,7 @@ def test_start_refusals_and_missing_reports():
     for reason in ("secret", "step-open", "locked", "not-next", "dirty", "plan-input", "checklists-open",
                    "speckit-incomplete", "branch-diverged", "os-error"):
         assert f"`{reason}`" in keys, reason
-    has(rows_["`step-open`, `locked`"], "Another run", "Stop")
+    has(rows_["`step-open`, `locked`"], "Another run", "`holder`", "cannot be told", "Stop")
     body = table("Stage 2", "Situation")
     silent, ended = body.values()
     has(silent, "without an `SDD-REPORT`", "same subagent once", "do not call `finish`", "stop")
@@ -322,7 +324,7 @@ def test_start_refusals_and_missing_reports():
 
 def test_stage_3_runs_the_tests():
     body = section("Stage 3")
-    has(body, "Running the tests", "completion notification", "no polling", "does not replace this")
+    has(body, "`test --spec <next.spec> --agent <agent>`", "Running the tests", "completion notification", "no polling", "does not replace this")
     has(row("Stage 3", "passed: true", "baseline"), "done", "without a convergence check", "Stage 1")
     has(row("Stage 3", "passed: true", "other specs"), "not done yet")
     has(row("Stage 3", "passed: false"), "Stop the whole run", "output_tail", "failure count")
@@ -334,6 +336,7 @@ def test_stage_4_leaves_the_decision_to_the_maintainer():
     has(body, "agent, model, spec, phase, start time and reason", "the question tool", "certainly stopped",
         "Not counted as a failure", "changes are kept", "Keep it occupied", "neither can you",
         "Only after the first answer, run `abandon --id <open_step.id>`")
+    has(body, "the other agent registered is handled the same way", "never finish it", "explicitly says so")
     has(row("Stage 4", "success"), "`dirty`", "`problems`", "is not empty", "stop", "Stage 1")
 
 
