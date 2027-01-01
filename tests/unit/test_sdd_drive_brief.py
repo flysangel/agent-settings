@@ -1,0 +1,308 @@
+"""Unit tests for the work brief of claude/skills/sdd-drive/scripts/sdd_drive.py (spec 019).
+
+The contract is specs/019-sdd-drive-slim/contracts/cli.md, the section on brief.md (items 1-5, 7 and 8), with the
+protected files and the report of data-model.md, sections 2 and 3. The fake projects and the isolation of HOME and git
+come from test_sdd_drive.py.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+
+from conftest import write_tree
+from test_sdd_drive import (  # noqa: F401  (drive_env and drive_module are fixtures)
+    AGENTS, FAILED, SKILL_DIRS, add_spec, attempt, drive_env, drive_module, finish_step, make_project, read_state,
+    run_phase, start_step,
+)
+
+SPEC = "001-alpha"
+SPEC_PATH = f"specs/{SPEC}"
+COMMAND = "uv run --with pytest pytest"  # PASS_CMD of test_sdd_drive holds an absolute path
+PHASES = ("plan", "tasks", "implement", "check")
+SKILLS = {"plan": "speckit-plan", "tasks": "speckit-tasks", "implement": "speckit-implement",
+          "check": "speckit-converge"}
+PLAN_INPUT = "- [constraint] Use the standard library only.\n"
+RESUME = ("First check the current state of the files", "continue from the part that is not finished",
+          "do not redo what is already done")
+
+
+@pytest.fixture
+def m(drive_module):  # noqa: F811
+    drive_module.load_grill()
+    return drive_module
+
+
+@pytest.fixture
+def root(tmp_path):
+    project = make_project(tmp_path, git=False)
+    add_spec(project, SPEC, plan=True, tasks=(3, 0), command=COMMAND)
+    return project
+
+
+def brief(m, root: Path, phase: str, agent: str = "claude", git: bool = True, continues: bool = False) -> str:
+    return m.brief_text(root, attempt(7, SPEC, phase, None, agent=agent, model="sonnet"), git, continues)
+
+
+def flat(text: str) -> str:
+    """The text without its line wrapping."""
+    return " ".join(text.split())
+
+
+def has(text: str, *phrases: str) -> None:
+    whole = flat(text)
+    for phrase in phrases:
+        assert phrase in whole, phrase
+
+
+def report_fields(block: str) -> list[str]:
+    """The field names of the report block that starts right after an SDD-REPORT line."""
+    return [line.split(":", 1)[0] for line in block.lstrip("\n").split("\n\n", 1)[0].splitlines()]
+
+
+# ======================================================== first line and items 1 and 2
+
+
+@pytest.mark.parametrize("phase", PHASES)
+@pytest.mark.parametrize("agent", AGENTS)
+def test_first_line_names_the_step(m, root, agent, phase):
+    assert brief(m, root, phase, agent).split("\n")[0] == f"Step 7: {phase} of {SPEC_PATH}"
+
+
+@pytest.mark.parametrize("phase", PHASES)
+def test_the_executor_begins_at_once_and_decides(m, root, phase):
+    has(brief(m, root, phase),
+        "The maintainer of this project started this work", "Begin right away",
+        "nobody will answer questions or approve anything", "Do not ask questions and do not wait for approval",
+        "from the constitution (.specify/memory/constitution.md), the spec and the existing design",
+        "write down the reason for each decision",
+        "If the requirements contradict each other", "report status failed with kind requirements",
+        f"Do only the {phase} phase of the spec in {SPEC_PATH}")
+
+
+@pytest.mark.parametrize("phase", PHASES)
+@pytest.mark.parametrize("agent", AGENTS)
+def test_the_speckit_skill_is_the_only_way(m, root, agent, phase):
+    skill = SKILLS[phase]
+    skill_file = f"{SKILL_DIRS[agent]}/{skill}/SKILL.md"
+    text = brief(m, root, phase, agent)
+    has(text,
+        f"The only way to do this phase is the Spec Kit skill `{skill}`, in {skill_file}.",
+        f"When you have a tool that runs skills, run `{skill}` with it",
+        f"Otherwise read {skill_file} and follow all of it",
+        f"You MUST NOT write or edit the artifacts of `{skill}` by hand")
+    assert set(re.findall(r"\S+/SKILL\.md", text)) == {skill_file}
+
+
+# ======================================================== item 3: what must not change
+
+
+@pytest.mark.parametrize("phase", PHASES)
+@pytest.mark.parametrize("agent", AGENTS)
+def test_protected_files_of_both_agents_are_named(m, root, agent, phase):
+    section = brief(m, root, phase, agent).split("## Files you must not change")[1].split("\n## ")[0]
+    has(section,
+        "spec.md of any spec", ".specify/memory/constitution.md", ".specify/templates/", ".specify/scripts/",
+        ".specify/integrations/", ".specify/workflows/", ".specify/integration.json", ".specify/init-options.json",
+        "every `speckit-*` skill under .claude/skills/ and .agents/skills/",
+        "the folders of other specs under specs/", "anything in .specify/sdd-drive/",
+        "the checklists/ folder of any spec, or check off its items")
+
+
+@pytest.mark.parametrize("phase", PHASES)
+def test_an_existing_plan_input_is_protected(m, root, phase):
+    write_tree(root, {f"{SPEC_PATH}/plan-input.md": PLAN_INPUT})
+    section = brief(m, root, phase).split("## Files you must not change")[1].split("\n## ")[0]
+    has(section, f"You MUST NOT create, modify or delete plan-input.md of any spec, including {SPEC_PATH}/plan-input.md")
+
+
+# ======================================================== item 4: git
+
+
+@pytest.mark.parametrize("phase", PHASES)
+@pytest.mark.parametrize("agent", AGENTS)
+def test_git_rules(m, root, agent, phase):
+    text = brief(m, root, phase, agent)
+    has(text,
+        f"The current branch is {SPEC}",
+        "Leave no uncommitted changes when you finish.",
+        "You MUST NOT push, switch or create branches, amend, rebase, reset, merge, stash or clean.",
+        "These rules take precedence over every CLAUDE.md and AGENTS.md")
+    assert f"\nBranch: {SPEC}\n" in text
+    assert "do not commit" not in text
+    if phase == "check":
+        has(text, f"commit {SPEC_PATH}/tasks.md in one commit that holds only that file",
+            "When nothing was found, you MUST NOT create any commit or change any file")
+        assert "Commit to the current branch each time" not in flat(text)
+    else:
+        has(text, "Commit to the current branch each time")
+        assert "one commit that holds only that file" not in flat(text)
+
+
+@pytest.mark.parametrize("phase", PHASES)
+def test_without_git_nothing_is_committed(m, root, phase):
+    text = brief(m, root, phase, git=False)
+    has(text, "This project is not a git repository: do not commit.")
+    assert "\nBranch: (not a git repository)\n" in text
+    for absent in ("The current branch is", "Commit to the current branch", "one commit that holds only that file"):
+        assert absent not in flat(text), absent
+
+
+# ======================================================== item 5: the rules of each phase
+
+
+def test_plan_writes_the_test_command_line(m, root):
+    has(brief(m, root, "plan"),
+        "Write the test command of this spec on the **Testing**: line of plan.md",
+        "inside the first backtick span of that line", "the same way on Windows and Linux")
+
+
+def test_tasks_format_and_parallel_marks(m, root):
+    has(brief(m, root, "tasks"),
+        "`- [ ] T001 Description with the file path`",
+        "go in the Notes section of tasks.md, never as task lines",
+        "`- [ ] T001 [P] Description with the file path`", "change different files and do not depend on each other",
+        "Every task names the files it changes", "Tasks that change the same file MUST NOT all be marked [P]",
+        "You MUST NOT modify plan.md")
+
+
+def test_implement_checks_off_and_handles_blocked_tasks_and_checklists(m, root):
+    has(brief(m, root, "implement"),
+        f"Do only the unchecked tasks in {SPEC_PATH}/tasks.md", "Check a task off as soon as it is done.",
+        "You MUST NOT delete, rewrite or merge tasks.",
+        "leave it unchecked and report status failed with kind blocked-task, listing the task IDs in tasks",
+        f"run the test command and make it pass: `{COMMAND}`",
+        f"unchecked items in {SPEC_PATH}/checklists/, the maintainer has already decided to continue",
+        "Do not stop for it and do not report it as a failure.")
+
+
+def test_implement_without_a_test_command(m, tmp_path):
+    project = make_project(tmp_path, git=False)
+    add_spec(project, SPEC, plan=True, tasks=(1, 0), command=None)
+    has(brief(m, project, "implement"), "plan.md has no test command; report failed, kind tooling")
+
+
+def test_check_only_appends(m, root):
+    has(brief(m, root, "check"),
+        f"The only write allowed is the Convergence section that `speckit-converge` appends at the end of "
+        f"{SPEC_PATH}/tasks.md",
+        "You MUST NOT modify code, tests, plan.md, spec.md or any other file.",
+        "You MUST NOT check, rewrite, delete or renumber existing tasks.",
+        "only report them through the appended tasks")
+
+
+@pytest.mark.parametrize("git", [True, False])
+def test_plan_input_is_handled_item_by_item(m, root, git):
+    write_tree(root, {f"{SPEC_PATH}/plan-input.md": PLAN_INPUT})
+    text = brief(m, root, "plan", git=git)
+    has(text,
+        f"First read {SPEC_PATH}/plan-input.md", "pass all of its items, with their labels",
+        "A [constraint] item MUST be followed", "[not-a-constraint]",
+        "compare every item, one by one, with the constitution and the spec",
+        "Report status failed with kind requirements",
+        f"In {SPEC_PATH}/research.md you MUST write down, item by item")
+    assert ("with a new commit" in flat(text)) is git
+    assert ("there is nothing to commit" in flat(text)) is not git
+    assert "read the file again" not in flat(text)
+    assert "read the file again" in flat(brief(m, root, "plan", git=git, continues=True))
+    for phase in ("tasks", "implement", "check"):
+        assert "## Input for the plan" not in brief(m, root, phase, git=git)
+
+
+# ======================================================== item 7: continuing
+
+
+@pytest.mark.parametrize("git", [True, False])
+@pytest.mark.parametrize("phase", PHASES)
+def test_continuing_checks_the_current_state_first(m, root, phase, git):
+    fresh, again = brief(m, root, phase, git=git), brief(m, root, phase, git=git, continues=True)
+    has(again, "## Continuing", *RESUME)
+    for phrase in ("## Continuing", *RESUME):
+        assert phrase not in flat(fresh), phrase
+
+
+# ======================================================== item 8: secrets and the report
+
+
+@pytest.mark.parametrize("git", [True, False])
+@pytest.mark.parametrize("phase", PHASES)
+def test_secrets_and_the_report(m, root, phase, git):
+    text = brief(m, root, phase, git=git)
+    has(text, "Never write secret values (keys, tokens, passwords)", "write nothing after it", "Every field is one line")
+    blocks = text.split("\nSDD-REPORT\n")
+    assert len(blocks) == 3
+    convergence = ["convergence"] if phase == "check" else []
+    assert report_fields(blocks[1]) == ["status", *convergence, "summary"]
+    assert report_fields(blocks[2]) == ["status", "kind", "step", "reason", "tasks", "summary"]
+    assert blocks[1].startswith("status: completed\n") and blocks[2].startswith("status: failed\n")
+    has(blocks[2], "requirements, blocked-task, tests, tooling or other")
+    assert ("convergence:" in text) is (phase == "check")
+    if phase == "check":
+        has(blocks[1], "converged when nothing was found, or tasks-appended when tasks were appended")
+
+
+# ======================================================== the same for both agents, and nothing else
+
+
+@pytest.mark.parametrize("plan_input", [False, True])
+@pytest.mark.parametrize("continues", [False, True])
+@pytest.mark.parametrize("git", [True, False])
+@pytest.mark.parametrize("phase", PHASES)
+def test_only_the_skill_path_depends_on_the_agent(m, root, phase, git, continues, plan_input):
+    if plan_input:
+        write_tree(root, {f"{SPEC_PATH}/plan-input.md": PLAN_INPUT})
+    claude, agy = (brief(m, root, phase, agent, git, continues).split("\n") for agent in ("claude", "agy"))
+    assert claude != agy and len(claude) == len(agy)
+    # Only a whole skill file path is replaced, so the lines naming both skills folders must be equal as they are.
+    paths = [f"{SKILL_DIRS[agent]}/{SKILLS[phase]}/SKILL.md" for agent in ("claude", "agy")]
+    for one, other in zip(claude, agy):
+        assert one.replace(paths[0], paths[1]) == other
+
+
+@pytest.mark.parametrize("plan_input", [False, True])
+@pytest.mark.parametrize("continues", [False, True])
+@pytest.mark.parametrize("git", [True, False])
+@pytest.mark.parametrize("phase", PHASES)
+@pytest.mark.parametrize("agent", AGENTS)
+def test_plain_english_without_paths_or_agent_specifics(m, root, agent, phase, git, continues, plan_input):
+    if plan_input:
+        write_tree(root, {f"{SPEC_PATH}/plan-input.md": PLAN_INPUT})
+    text = brief(m, root, phase, agent, git, continues)
+    assert str(root) not in text and str(Path.home()) not in text
+    assert not re.search(r"(?:^|[\s`'\"(=])(?:~?/|[A-Za-z]:[\\/])\w", text)
+    for word in ("child session", "structured output", "claude -p", "agy -p", "batch-start", "batch-end", "sdd-task",
+                 "agent tool", "task tool", "skill tool", "invoke_subagent", "spawn_agent", "sendmessage",
+                 "askuserquestion", "ask_question"):
+        assert word not in flat(text).lower(), word
+    assert not re.search(r"\b(opus|sonnet|haiku|fable|gemini|gpt)\b", text, re.IGNORECASE)
+    assert "{" not in text and "}" not in text
+    assert "\r" not in text and text.endswith("\n")
+    assert not re.search("[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uff00-\uffef]", text)
+
+
+# ======================================================== start writes this text
+
+
+@pytest.mark.parametrize("git", [True, False])
+@pytest.mark.parametrize("agent", AGENTS)
+def test_start_writes_the_brief_and_continues_after_a_failure(m, tmp_path, agent, git):
+    project = make_project(tmp_path, git=git, specs={SPEC: {"command": COMMAND}})  # committed: start needs a clean tree
+    if git:
+        run_phase(m, project, SPEC, "plan", agent, work=lambda root, spec, phase: add_spec(root, spec, plan=True,
+                                                                                           command=COMMAND))
+        phase = "tasks"
+    else:
+        phase = "plan"
+    path = project / ".specify" / "sdd-drive" / "brief.md"
+    for continues in (False, True):
+        started = start_step(m, project, SPEC, phase, agent)
+        assert started.code == 0, started.describe()
+        assert started.json["continues"] is continues
+        record = read_state(project)["attempts"][-1]
+        written = path.read_bytes().decode("utf-8")
+        assert written == m.brief_text(project, record, git, continues)
+        assert ("## Continuing" in written) is continues
+        assert written.startswith(f"Step {record['id']}: {phase} of {SPEC_PATH}\n")
+        assert finish_step(m, project, *FAILED, status="failed").code == 0

@@ -59,9 +59,9 @@ description: "sdd-drive 瘦身為判定與驗收的任務清單"
 - [X] T013 [US1] 在 `claude/skills/sdd-drive/scripts/sdd_drive.py` 調整 `test`、`keep-plan`、`clear`（contracts/cli.md「test、keep-plan、clear」）：執行期間持有鎖、`locked` 與 `step-open`、`clear` 另外刪除 `open-step.json`、`brief.md` 與舊版檔案；測試紀錄欄位依 `data-model.md` 的 `State.tests`
 - [X] T014 [US1] 在 `tests/unit/test_sdd_drive.py` 加入 `status` 與 `start` 的測試：各步驟的下一步、沒通過驗收時重做同一步驟與 R7 的例外、分支與紀錄、每一種拒絕且不寫入
 - [X] T015 [US1] 在 `tests/unit/test_sdd_drive.py` 加入 `finish` 與 `test` 的測試：每一種謊報與違規分別以 `claude` 與 `agy` 執行並得到相同結果、`--id` 錯誤、參數組合、快照遺失、plan 到 check 到完成的流程、原始碼沒有啟動 `claude` 或 `agy`、移除的指令為 `usage`
-- [ ] T016 [P] [US1] 新增 `tests/unit/test_sdd_drive_brief.py`：contracts/cli.md「工作說明」第 1–5、7、8 項，以及兩家之間只有 skill 路徑等允許的差異
-- [ ] T017 [P] [US1] 改寫 `tests/unit/test_sdd_drive_plan_input.py` 改用 `start`、`finish`，014 的規則不變；移除 `plan-handover.json` 與自動接續的情況
-- [ ] T018 [P] [US1] 改寫 `tests/unit/test_sdd_drive_checklists.py` 改用 `start`、`finish`，移除自動接續的情況
+- [X] T016 [P] [US1] 新增 `tests/unit/test_sdd_drive_brief.py`：contracts/cli.md「工作說明」第 1–5、7、8 項，以及兩家之間只有 skill 路徑等允許的差異
+- [X] T017 [P] [US1] 改寫 `tests/unit/test_sdd_drive_plan_input.py` 改用 `start`、`finish`，014 的規則不變；移除 `plan-handover.json` 與自動接續的情況
+- [X] T018 [P] [US1] 改寫 `tests/unit/test_sdd_drive_checklists.py` 改用 `start`、`finish`，移除自動接續的情況
 
 **Checkpoint**: 以 CLI 可以完成任一步驟並得到一致的驗收
 
