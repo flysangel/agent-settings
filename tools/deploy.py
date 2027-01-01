@@ -386,7 +386,10 @@ def replaceable(layout: Layout, manifest: Manifest, rel: str, current: str) -> b
     """True when the file on disk can be overwritten or deleted without losing anything.
 
     Either this tool put it there, or an interrupted run stopped after backing it up and before replacing it.
+    An original that is back in place has no other copy, even when its content is also what was installed.
     """
+    if already_restored(layout, manifest.entries.get(rel, {}), rel):
+        return False
     if manifest.owns(rel, current):
         return True
     backup = layout.backup(rel)
@@ -604,6 +607,25 @@ def check_record(layout: Layout, source: dict[str, bytes], manifest: Manifest, f
         check_folders(layout, layout.rel(path), source, manifest)
 
 
+def check_originals(layout: Layout, source: Collection[str], manifest: Manifest, plan: dict[str, str]) -> None:
+    """Stop when an original of a file the project dropped cannot be in its place next to the project's files."""
+    originals = {
+        rel
+        for rel, action in plan.items()
+        if rel not in source
+        and (layout.backup(rel).is_file() or (action == "forget" and layout.file(rel).is_file()))
+    }
+    staying = {*source, *originals}
+    for rel in sorted(staying):
+        for parent in map(str, PurePosixPath(rel).parents):
+            if parent in staying and (parent in originals or rel in originals):
+                raise DeployError(f"a file is in the way of a folder: {layout.show(parent)}")
+    for rel in sorted(originals):
+        if layout.file(rel).is_dir():
+            raise DeployError(f"a directory is in the way of a file: {layout.show(rel)}")
+        check_folders(layout, rel, staying, manifest)
+
+
 def plan_install(layout: Layout, source: dict[str, bytes], manifest: Manifest) -> dict[str, str]:
     """Classify every path without touching the disk. See data-model.md."""
     plan: dict[str, str] = {}
@@ -632,13 +654,14 @@ def plan_install(layout: Layout, source: dict[str, bytes], manifest: Manifest) -
             continue
         path = layout.file(rel)
         if not path.is_file():
-            plan[rel] = "forget"
+            plan[rel] = "restore" if layout.backup(rel).is_file() else "forget"
         elif replaceable(layout, manifest, rel, sha256_file(path)):
             plan[rel] = "delete"
         elif already_restored(layout, entry, rel):
             plan[rel] = "forget"
         else:
             plan[rel] = "conflict-modified"
+    check_originals(layout, source, manifest, plan)
     check_record(layout, source, manifest, [r for r, action in plan.items() if action == "conflict-foreign"])
     return plan
 
@@ -756,7 +779,7 @@ def apply_install(part: InstallPart, commit: str) -> dict[str, int] | None:
         previous = sha256_file(path) if ours else None
         journal.entries[rel] = {**entry, "previous": previous}
     for rel, action in plan.items():
-        if action in ("delete", "conflict-modified") and rel not in source:
+        if action in ("delete", "restore", "conflict-modified") and rel not in source:
             journal.entries[rel] = dict(manifest.entries[rel])
     journal.save(layout.manifest)
 
@@ -794,6 +817,9 @@ def apply_install(part: InstallPart, commit: str) -> dict[str, int] | None:
                 counts["updated"] += 1
         else:
             if action == "forget":
+                continue
+            if action == "restore":
+                restore_backup(layout, rel)
                 continue
             if action == "conflict-modified":
                 set_aside(layout, rel, stamp)
@@ -875,16 +901,34 @@ def remove(layout: Layout, replace: bool) -> int:
         return report_conflicts(conflicts)
 
     results = [(part.layout, *apply_remove(part)) for part in parts]
-    removed = sum(count for _, count, _ in results)
+    removed = sum(count for _, count, *_ in results)
     print(f"Removed {removed} {'file' if removed == 1 else 'files'}.")
-    for part_layout, _, kept_discarded in results:
+    for part_layout, _, kept_discarded, kept_backups in results:
         if kept_discarded:
             print(f"Modified files were kept in {part_layout.show(part_layout.discarded)}.")
+        if kept_backups:
+            print(f"Originals that were not restored were kept in {part_layout.show(part_layout.backups)}.")
     return EXIT_OK
 
 
-def apply_remove(part: RemovePart) -> tuple[int, bool]:
-    """Remove one part. Returns the number of files and whether modified files were kept."""
+def clean_backups(layout: Layout) -> bool:
+    """Delete backups/ without the originals still in it. Returns whether there are any."""
+    if not layout.backups.exists():
+        return False
+    files = [path for path in layout.backups.rglob("*") if not path.is_dir()]
+    # An interrupted copy is not an original: that one is still in its place.
+    kept = [path for path in files if not path.name.endswith(TMP_SUFFIX)]
+    if not kept:
+        shutil.rmtree(layout.backups)
+        return False
+    for path in files:
+        if path not in kept:
+            path.unlink()
+    return True
+
+
+def apply_remove(part: RemovePart) -> tuple[int, bool, bool]:
+    """Remove one part. Returns the number of files, and whether modified files and originals were kept."""
     layout, manifest, plan = part.layout, part.manifest, part.plan
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     removed = 0
@@ -901,8 +945,7 @@ def apply_remove(part: RemovePart) -> tuple[int, bool]:
 
     prune_dirs(layout, manifest.created_dirs)
     layout.manifest.unlink(missing_ok=True)
-    if layout.backups.exists():
-        shutil.rmtree(layout.backups)
+    kept_backups = clean_backups(layout)
     kept_discarded = layout.discarded.exists() and any(layout.discarded.rglob("*"))
     if layout.discarded.exists() and not kept_discarded:
         shutil.rmtree(layout.discarded)
@@ -910,7 +953,7 @@ def apply_remove(part: RemovePart) -> tuple[int, bool]:
         layout.state.rmdir()
     if "." in manifest.created_dirs and layout.target.is_dir() and not any(layout.target.iterdir()):
         layout.target.rmdir()
-    return removed, kept_discarded
+    return removed, kept_discarded, kept_backups
 
 
 # ------------------------------------------------------------------- main

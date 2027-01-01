@@ -540,6 +540,129 @@ def test_the_original_put_back_by_hand_is_still_a_conflict(env, bot):
     assert conflict("SOUL.md", MODIFIED) in stopped(env)
 
 
+# ------------------------------------------------------- US2: originals of files the project dropped
+
+
+@pytest.fixture(params=["bot", "claude"])
+def dropped(request, env, bot):
+    """A file that replaced an original and that the project no longer has: its folder and its path here."""
+    folder, source, rel = {
+        "bot": (bot, env.orca_source, SKILL),
+        "claude": (env.target, env.source, "skills/sdd-init/SKILL.md"),
+    }[request.param]
+    write_tree(folder, {rel: ORIGINAL})
+    install(env, "--replace")
+    (source / rel).unlink()
+    return folder, rel
+
+
+def check_original(env, folder, rel) -> None:
+    """The original is back and forgotten, and neither another update nor the removal touches it."""
+    assert (folder / rel).read_bytes() == ORIGINAL
+    assert record(folder)["status"] == "complete"
+    assert rel not in [entry["path"] for entry in record(folder)["entries"]]
+    assert install(env).splitlines()[-1] == UP_TO_DATE
+    install(env, "remove")
+    assert (folder / rel).read_bytes() == ORIGINAL
+    assert not (folder / ".agent-settings").exists()
+
+
+@pytest.mark.parametrize("with_folder", [False, True], ids=["file", "folder"])
+def test_an_update_restores_the_original_of_a_deleted_file(env, dropped, with_folder):
+    folder, rel = dropped
+    if with_folder:
+        shutil.rmtree((folder / rel).parent)
+        # Without --replace the other files of this folder would be conflicts of the bot.
+        out = install(env, "--replace")
+    else:
+        (folder / rel).unlink()
+        out = install(env)
+
+    assert [line for line in env.lines(out, "restored") if line.endswith(rel)]
+    check_original(env, folder, rel)
+
+
+@pytest.mark.parametrize("moment", ["before", "after"])
+def test_an_original_survives_an_interruption_around_its_restoration(env, monkeypatch, dropped, moment):
+    folder, rel = dropped
+    restore = env.deploy.restore_backup
+
+    def interrupted(layout, path):
+        if moment == "after":
+            restore(layout, path)
+        raise OSError("interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(env.deploy, "restore_backup", interrupted)
+        assert env.run()[0] == 1
+    assert record(folder)["status"] == "applying"
+    assert (folder / rel).exists() == (moment == "after")
+
+    install(env)
+
+    check_original(env, folder, rel)
+
+
+@pytest.mark.parametrize("command", [(), ("remove",)], ids=["update", "remove"])
+def test_a_restored_original_equal_to_the_installed_file_is_kept(env, monkeypatch, bot, command):
+    write_tree(bot, {SKILL: ORIGINAL})
+    install(env, "--replace")
+    write_tree(env.orca_source, {SKILL: ORIGINAL})
+    install(env)
+    (env.orca_source / SKILL).unlink()
+    restore = env.deploy.restore_backup
+
+    def interrupted(layout, path):
+        restore(layout, path)
+        if path == SKILL:
+            raise OSError("interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(env.deploy, "restore_backup", interrupted)
+        assert env.run(*command)[0] == 1
+
+    install(env, *command)
+
+    assert (bot / SKILL).read_bytes() == ORIGINAL
+
+
+def test_a_directory_in_the_place_of_an_original_stops_everything(env, dropped):
+    folder, rel = dropped
+    (folder / rel).unlink()
+    (folder / rel).mkdir()
+    before = snapshot(env.home, with_mtime=True)
+    assert env.run()[0] == 1
+    assert snapshot(env.home, with_mtime=True) == before
+
+
+@pytest.mark.parametrize("deleted", [True, False], ids=["deleted", "in-place"])
+def test_a_new_folder_in_the_place_of_an_original_stops_everything(env, dropped, deleted):
+    folder, rel = dropped
+    source = env.source if folder == env.target else env.orca_source
+    write_tree(source, {f"{rel}/new.md": "new\n"})
+    if deleted:
+        (folder / rel).unlink()
+    before = snapshot(env.home, with_mtime=True)
+    assert env.run()[0] == 1
+    assert snapshot(env.home, with_mtime=True) == before
+
+
+def test_removing_keeps_a_backup_the_record_does_not_know(env, dropped):
+    """Earlier versions dropped the file from the record and left its original in backups/."""
+    folder, rel = dropped
+    (folder / rel).unlink()
+    path = folder / ".agent-settings" / "manifest.json"
+    data = record(folder)
+    data["entries"] = [entry for entry in data["entries"] if entry["path"] != rel]
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    out = install(env, "remove")
+
+    assert (folder / ".agent-settings" / "backups" / rel).read_bytes() == ORIGINAL
+    assert not path.exists()
+    assert out.splitlines()[-1].startswith("Originals that were not restored were kept in ")
+
+
 # ------------------------------------------------------- US2: what the difference shows
 
 # None of these is a real credential.

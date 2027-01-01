@@ -57,6 +57,12 @@ Nothing was written. Keep only one bot with this name, then run this again.
 
 依 `~/.orca/bots/*/.agent-settings/manifest.json` 決定，不看 bot 的名稱，所以 bot 改名後仍能移除。
 
+`backups/` 還有安裝紀錄以外的原檔時不刪除，並在最後輸出位置（適用所有部分，結束碼不變）：
+
+```text
+Originals that were not restored were kept in ~/.orca/bots/project-supervisor/.agent-settings/backups.
+```
+
 ## 結束碼
 
 | 碼 | 意義 |
