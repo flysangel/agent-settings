@@ -83,4 +83,4 @@
 ```
 
 - 已交付而未合併時 MUST NOT 開始下一份 spec。
-- `judgement` 與 `confirmation` 只在 `head` 等於 PR 目前的 commit 時有效。
+- `judgement` 與 `confirmation` 只在 `head` 等於 PR 目前的 commit 時有效；`decisions` 的 `confirmation` 之後若有新的自行決定也失效。

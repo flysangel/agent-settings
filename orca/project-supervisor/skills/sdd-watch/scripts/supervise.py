@@ -1029,14 +1029,31 @@ def content_condition(work: Work, base: str, tip: str) -> tuple[str, str]:
     return ("fail", ", ".join(map(drive().clean_path, sorted(wrong)))) if wrong else ("pass", "")
 
 
-def own_decisions(events: list[dict], spec: str) -> list[dict]:
-    """What the bot decided about requirements itself. A question about no spec counts for the spec in work."""
+def last_spec_merge(events: list[dict]) -> int:
+    """The ID of the latest merge of a spec, or 0. What was decided about no spec after it belongs to the spec in work;
+    the merge of the documents settles nothing, because their specs are still to come."""
+    return max((e["id"] for e in of_type(events, "merge") if e["spec"] is not None), default=0)
+
+
+def decisions_about(events: list[dict], spec: str) -> list[tuple[dict, dict]]:
+    """(event, what holds its spec and scope) of the adoptions and interventions of the spec in work."""
     questions = {e["id"]: e for e in of_type(events, "question")}
-    merges = of_type(events, "merge")
-    since = merges[-1]["id"] if merges else 0
-    return [e for e in of_type(events, "adoption", "intervention")
-            if (about := questions.get(e["question"], {}) if e["type"] == "adoption" else e).get("scope") == "requirement"
-            and (about["spec"] == spec or about["spec"] is None and e["id"] > since)]
+    since = last_spec_merge(events)
+    found = [(e, questions[e["question"]] if e["type"] == "adoption" else e)
+             for e in of_type(events, "adoption", "intervention")]
+    return [(e, about) for e, about in found
+            if about["spec"] == spec or about["spec"] is None and e["id"] > since]
+
+
+def own_decisions(events: list[dict], spec: str) -> list[dict]:
+    """What the bot decided about requirements itself."""
+    return [e for e, about in decisions_about(events, spec) if about["scope"] == "requirement"]
+
+
+def still_confirms(events: list[dict], confirmation: dict) -> bool:
+    """The maintainer can only have agreed to the decisions made before the confirmation."""
+    return confirmation["condition"] != "decisions" or all(
+        e["id"] < confirmation["id"] for e in own_decisions(events, confirmation["spec"]))
 
 
 def evaluate_gate(work: Work, delivery: dict, pull: dict | None, sdd: dict) -> dict:
@@ -1076,8 +1093,8 @@ def evaluate_gate(work: Work, delivery: dict, pull: dict | None, sdd: dict) -> d
         results["decisions"] = ("fail", "events " + ", ".join(str(e["id"]) for e in own)) if own else ("pass", "")
     conditions = []
     for name, (result, detail) in results.items():
-        if result != "pass" and name in CONFIRMABLE and tip \
-                and last_with(work.events, "confirmation", spec=spec, condition=name, head=tip):
+        confirmed = last_with(work.events, "confirmation", spec=spec, condition=name, head=tip)
+        if result != "pass" and name in CONFIRMABLE and tip and confirmed and still_confirms(work.events, confirmed):
             result, detail = "pass", f"confirmed by the maintainer; before: {detail}"
         conditions.append({"name": name, "result": result, "detail": detail, "confirmable": name in CONFIRMABLE})
     return {"passed": all(c["result"] == "pass" for c in conditions), "pr": delivery["pr"], "head": tip,
@@ -1120,8 +1137,11 @@ def command_confirm(work: Work, options) -> dict:
     head = branch_tip(clone, branch)
     if head is None:
         raise Failure("not-ready", "there is no such branch in the clone")
-    return {"event": work.add_once("confirmation", ("spec", "condition"), spec=options.spec,
-                                   condition=options.condition, text=options.text, head=head)}
+    fields = {"spec": options.spec, "condition": options.condition, "text": options.text, "head": head}
+    last = last_with(work.events, "confirmation", **fields)
+    if last is not None and not still_confirms(work.events, last):
+        return {"event": work.add("confirmation", **fields)}  # the same words, about more decisions
+    return {"event": work.add_once("confirmation", ("spec", "condition"), **fields)}
 
 
 # ------------------------------------------------------------------ deliver
@@ -1159,10 +1179,10 @@ def describe_spec(work: Work, spec: str, tip: str) -> tuple[str, str]:
         bullets("規格", [f"`specs/{spec}/spec.md`"]),
         bullets("測試", result),
         bullets("介入", [describe_intervention(e) for e in of_type(events, "intervention") if e["spec"] == spec]),
-        bullets("採用的推薦答案", [describe_adoption(e, questions) for e in of_type(events, "adoption")
-                            if questions[e["question"]]["spec"] == spec]),
+        bullets("採用的推薦答案", [describe_adoption(e, questions) for e, _ in decisions_about(events, spec)
+                            if e["type"] == "adoption"]),
         bullets("維護者確認的項目", [f"{e['condition']}：{flat(e['text'])}" for e in of_type(events, "confirmation")
-                             if (e["spec"], e["head"]) == (spec, tip)]),
+                             if (e["spec"], e["head"]) == (spec, tip) and still_confirms(events, e)]),
     ])
 
 
@@ -1494,16 +1514,15 @@ def reported_events(work: Work) -> list[dict]:
     the pull request that was open then. Without the earlier ones an interrupted supervision would leave them out."""
     current = this_period(work.events)
     before = work.events[:len(work.events) - len(current)]
-    left, merges = open_delivery(before), of_type(before, "merge")
+    left, since = open_delivery(before), last_spec_merge(before)
     questions = {e["id"]: e for e in of_type(before, "question")}
     specs = {*work.handover["specs"], *([left["spec"]] if left and left["spec"] else [])}
-    since = merges[-1]["id"] if merges else 0
 
     def belongs(event: dict) -> bool:
         if event["type"] == "delivery":
             return event["spec"] in specs or left is not None and event["pr"] == left["pr"]
         spec = (questions[event["question"]] if event["type"] == "adoption" else event)["spec"]
-        return spec in specs or spec is None and event["id"] > since  # as in own_decisions
+        return spec in specs or spec is None and event["id"] > since  # as in decisions_about
 
     return [e for e in of_type(before, "delivery", "intervention", "adoption") if belongs(e)] + current
 

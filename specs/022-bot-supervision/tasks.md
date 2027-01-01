@@ -232,6 +232,6 @@ US3 與 US4 每個檔案各有相依順序，依編號進行。
 
 ## Phase 9: Convergence
 
-- [ ] T047 在 `supervise.py` 的 `own_decisions` 與 `reported_events` 只以 spec 的 `merge` 作為未指明 spec 的決定的分界，不含文件 PR 的 `merge`（`spec` 為 `null`）：目前在文件 PR 合併前採用的未指明 spec、`scope: requirement` 的推薦答案，在該 PR 合併後不再計入，下一份 spec 的 `decisions` 通過並自動合併；在 `tests/unit/test_supervise.py` 加測試 per FR-009、SC-002 (partial)
-- [ ] T048 在 `supervise.py` 的門檻讓 `decisions` 的 `confirmation` 只涵蓋它之前的自行決定：目前只比對 commit，維護者確認後 bot 在同一個 commit 再採用或介入 `scope: requirement` 的事項，`decisions` 仍通過並自動合併；之後有新的決定時必須重新確認，再次以相同文字 `confirm` 也要寫入新的事件；在 `tests/unit/test_supervise.py` 加測試 per FR-009、SC-002 (partial)
-- [ ] T049 在 `supervise.py` 的 `describe_spec` 納入未指明 spec 而屬於目前這份 spec 的 `adoption`，範圍與 `own_decisions` 相同：目前門檻的 `decisions` 會因它不通過，PR 說明的「採用的推薦答案」卻沒有列出；在 `tests/unit/test_supervise.py` 加測試 per US1/AC3、contracts/cli.md「PR」 (partial)
+- [X] T047 在 `supervise.py` 的 `own_decisions` 與 `reported_events` 只以 spec 的 `merge` 作為未指明 spec 的決定的分界，不含文件 PR 的 `merge`（`spec` 為 `null`）：目前在文件 PR 合併前採用的未指明 spec、`scope: requirement` 的推薦答案，在該 PR 合併後不再計入，下一份 spec 的 `decisions` 通過並自動合併；在 `tests/unit/test_supervise.py` 加測試 per FR-009、SC-002 (partial)
+- [X] T048 在 `supervise.py` 的門檻讓 `decisions` 的 `confirmation` 只涵蓋它之前的自行決定：目前只比對 commit，維護者確認後 bot 在同一個 commit 再採用或介入 `scope: requirement` 的事項，`decisions` 仍通過並自動合併；之後有新的決定時必須重新確認，再次以相同文字 `confirm` 也要寫入新的事件；在 `tests/unit/test_supervise.py` 加測試 per FR-009、SC-002 (partial)
+- [X] T049 在 `supervise.py` 的 `describe_spec` 納入未指明 spec 而屬於目前這份 spec 的 `adoption`，範圍與 `own_decisions` 相同：目前門檻的 `decisions` 會因它不通過，PR 說明的「採用的推薦答案」卻沒有列出；在 `tests/unit/test_supervise.py` 加測試 per US1/AC3、contracts/cli.md「PR」 (partial)

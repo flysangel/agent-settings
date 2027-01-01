@@ -73,7 +73,7 @@ uv run <skill>/scripts/check.py <專案路徑>
 | `status` | `action`、`specs`、`pr`、`gate`、`questions`、`interventions`、`workspace`、`sdd_drive`、`worker`、`answer` |
 | `docs` | `needed`、`branch`、`files` |
 | `sync` | `branch`、`head` |
-| `dispatch`、`judge`、`confirm`、`answer`、`adopt`、`wait` | `event`：寫入的事件；內容相同而已存在時傳回既有的 |
+| `dispatch`、`judge`、`confirm`、`answer`、`adopt`、`wait` | `event`：寫入的事件；內容相同而已存在時傳回既有的；`decisions` 的確認已不涵蓋新的自行決定時，`confirm` 寫入新的 |
 | `deliver` | `pr`、`url`、`branch`、`head`、`created`（這次建立了 PR） |
 | `gate` | `passed`、`pr`、`head`、`conditions`：每項為 `name`、`result`、`detail`、`confirmable` |
 | `merge` | `merged`、`pr`、`head`、`main`（合併後 `main` 的 commit） |

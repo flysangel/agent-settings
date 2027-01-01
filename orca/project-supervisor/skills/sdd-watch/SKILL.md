@@ -263,7 +263,8 @@ request of the documents.
 **Confirming.** Only after the maintainer clearly agreed to this condition of this pull request, and only when it is
 `confirmable`: record the reply with `supervise answer --question <id> --text <text>`, run
 `supervise confirm --spec <spec> --condition <condition> --text <their words>`, then `supervise deliver` again, so that
-the description is up to date, then `supervise merge`.
+the description is up to date, then `supervise merge`. A confirmation of `decisions` covers only what you had decided by
+then: after another adoption or intervention about a requirement, ask and confirm again.
 
 **The pull request is no longer open** (`pr.state`). `MERGED`: run `supervise merge`, which finishes the cleaning.
 `CLOSED`: tell the maintainer and end the round; do not open another one.

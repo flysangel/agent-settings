@@ -16,7 +16,7 @@
 | `leftovers` | 3 | bot 判斷：沒有除錯殘留 | 是 |
 | `acceptance` | 4 | bot 判斷：`tasks.md` 的備註沒有需要維護者親自驗收的阻斷事項 | 是 |
 | `risk` | 4 | bot 判斷 `low` 才通過；`high` 的範圍見 research R7 | 是 |
-| `decisions` | 5 | 該 spec 沒有 `scope: requirement` 的 `adoption` 或 `intervention` | 是 |
+| `decisions` | 5 | 該 spec 沒有 `scope: requirement` 的 `adoption` 或 `intervention`；未指明 spec 的，從最近一次 spec 的合併之後計入 | 是 |
 
 受保護的檔案：constitution、所有 `spec.md`、`checklists/`、`plan-input.md`、其他 spec 的資料夾、Spec Kit 的檔案（與 `sdd_drive.py` 的 `PROTECTED_DIRS`、`PROTECTED_FILES` 相同）與兩家的 `speckit-*` skill。
 
@@ -36,5 +36,5 @@
 | `protected`、`secrets` 為 `fail` | 紅線 `protected-or-diverged` |
 | 其他 `fail` | 保留 PR，以 `merge-confirmation` 提問並說明原因 |
 
-- `confirm` 只能用於「可確認」的條件，且綁定 PR 目前的 commit。確認後由 `merge` 重新檢查其餘條件再合併。
+- `confirm` 只能用於「可確認」的條件，且綁定 PR 目前的 commit。`decisions` 的確認只涵蓋它之前的自行決定，之後有新的就必須重新確認。確認後由 `merge` 重新檢查其餘條件再合併。
 - 合併時指定已檢查的 commit，檢查之後有新的 push 就會失敗。
