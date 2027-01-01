@@ -3,3 +3,4 @@ __pycache__/
 .pytest_cache/
 .venv/
 orca/project-supervisor/skills/sdd-watch/state.json
+orca/project-supervisor/skills/sdd-watch/records/

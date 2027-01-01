@@ -33,9 +33,9 @@ description: "022-bot-supervision 的任務清單"
 
 **Purpose**: bot 的紀錄不入庫、不部署，更新與移除都不更動。
 
-- [ ] T001 [P] 在 `.gitignore` 加入 `orca/project-supervisor/skills/sdd-watch/records/`（data-model.md §1）
-- [ ] T002 [P] 在 `tools/deploy.py` 的 `ORCA_UNMANAGED` 加入 `skills/sdd-watch/records/`（data-model.md §1）
-- [ ] T003 [P] 在 `tests/unit/test_deploy_orca.py` 加測試：安裝、更新與移除都不更動 bot 資料夾內的 `skills/sdd-watch/records/`；來源含該路徑的檔案時停止
+- [X] T001 [P] 在 `.gitignore` 加入 `orca/project-supervisor/skills/sdd-watch/records/`（data-model.md §1）
+- [X] T002 [P] 在 `tools/deploy.py` 的 `ORCA_UNMANAGED` 加入 `skills/sdd-watch/records/`（data-model.md §1）
+- [X] T003 [P] 在 `tests/unit/test_deploy_orca.py` 加測試：安裝、更新與移除都不更動 bot 資料夾內的 `skills/sdd-watch/records/`；來源含該路徑的檔案時停止
 
 ---
 

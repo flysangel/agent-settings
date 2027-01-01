@@ -26,6 +26,7 @@ OWN_FILES = {
     ".agents/skills": "link\n",
     ".claude/skills": "link\n",
     "skills/sdd-watch/state.json": '{"old": "state"}\n',
+    "skills/sdd-watch/records/demo-0123abcd.jsonl": '{"old": "record"}\n',
     "skills/mine/SKILL.md": "the bot's own skill\n",
 }
 
@@ -241,6 +242,7 @@ def test_two_bots_with_the_name_stop_everything(env, bot, args):
 @pytest.mark.parametrize("rel", [
     "MEMORY.md", "memory/note.md", "Memory/note.md", "AGENTS.md", "CLAUDE.md", "bot.json", ".agents/x", ".claude/x",
     ".agent-settings/manifest.json", "skills/sdd-watch/state.json",
+    "skills/sdd-watch/records/demo-0123abcd.jsonl",
 ])
 def test_a_source_with_files_of_the_bot_stops_everything(env, bot, rel):
     env.install_agy()
