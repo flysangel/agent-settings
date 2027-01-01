@@ -135,8 +135,8 @@ Claude 與 agy 兩部分一起移除；agy 已經解除安裝時也一樣。
 | constitution | `/speckit-constitution` | `/sdd-grill` 或 `/sdd-rebuild` 呼叫它 |
 | 功能分支 | specify 之前自動執行 `speckit.git.feature` | `/sdd-drive` 開始做每份 spec 時建立 |
 | spec | `/speckit-specify`，一次一份 | `/sdd-grill` 或 `/sdd-rebuild` 呼叫它，一次可多份 |
-| plan、tasks、implement、converge | 各自的 `/speckit-*` 指令 | `/sdd-drive` 由子 session 依序執行 |
-| 各階段的 commit | `speckit.git.commit`，預設關閉 | `/sdd-drive` 的子 session 進行 |
+| plan、tasks、implement、converge | 各自的 `/speckit-*` 指令 | `/sdd-drive` 依序交給執行者（subagent） |
+| 各階段的 commit | `speckit.git.commit`，預設關閉 | `/sdd-drive` 的執行者（subagent）進行 |
 
 本專案不安裝官方的 git extension：它在每次 specify 之前建立分支，與 `/sdd-grill` 一次產生多份 spec、
 `/sdd-drive` 自行建立分支的流程重疊。它的初始 commit 也會提交目錄內所有檔案，可能把機密一併提交。
@@ -185,20 +185,21 @@ Claude 與 agy 兩部分一起移除；agy 已經解除安裝時也一樣。
 完成後下一步是 `/sdd-drive`。前置需求：新專案已導入 Spec Kit（`/sdd-init`）、同時部署 `sdd-grill`、`uv`。
 細節見 [claude/skills/sdd-rebuild/README.md](claude/skills/sdd-rebuild/README.md)。
 
-## 由子 session 依序把每份 spec 做到完成
+## 依序把每份 spec 做到完成
 
 | 指令 | 作用 |
 |---|---|
-| `/sdd-drive` | spec 確認後，由子 session 依編號一份一份做完 plan、tasks、implement，腳本親自執行測試，再以 Spec Kit 的對照檢查確認沒有漏做，才開始下一份 |
+| `/sdd-drive` | spec 確認後，依編號一份一份做完 plan、tasks、implement，腳本親自執行測試，再以 Spec Kit 的對照檢查確認沒有漏做，才開始下一份 |
 
-只能由維護者在主 session 輸入；主 session 只執行腳本、等待與回報，不親自做。過程不等核可，只在失敗、對照檢查找到漏做、
-中斷或用量上限（沒有重置時間或再次中斷）時停止並回報；再輸入一次 `/sdd-drive` 會依檔案狀態從未完成處接續。
-有重置時間的用量上限會在重置後自動接續一次（維護者不在場時也會）。導入前已全部勾選的 spec 是既有的基準，只測試、不做對照檢查。
-implement 時，標 `[P]` 的任務會分批由多個 subagent 同時執行，數量依 5 小時用量的剩餘比例自動調整。
+只能由維護者在主 session 輸入。`sdd-drive` 只判定下一步、登記、驗收、執行測試，不啟動模型；主 session 把每一步交給它自己的 subagent，
+agy 的 subagent 與 Orca bot 的 worker 也可使用同一套介面。過程不等核可，只在失敗、驗收不符、對照檢查找到漏做、測試不通過或步驟未結束時
+停止並回報；再輸入一次 `/sdd-drive` 會依檔案與紀錄接續。未結束的步驟一直佔用專案，直到完成或由你明確放棄（放棄不算失敗，變更保留）。
+導入前已全部勾選的 spec 是既有的基準，只測試、不做對照檢查。
+implement 時，標 `[P]` 的任務由多個 subagent 同時執行，最多 5 個；執行者無法啟動 subagent 時依序執行。
 產生 plan 時一併使用該 spec 的 `plan-input.md`；plan 之後新增或修改的項目會使流程停止，由你決定重做 plan 或維持原樣。
 開始實作前，該 spec 的 checklist 有未勾選的項目也會停止（不算失敗），由你決定先審完或仍要繼續（只有一次有效）。
-每份 spec 一個分支、後一份疊在前一份之上；子 session 會 commit，但一律不 push。紀錄存在不入庫的 `.specify/sdd-drive/`，
-要重設請用 `clear`，不要手動刪除。前置需求：已導入 Spec Kit（`/sdd-init`）、同時部署 `sdd-grill`、Claude Code（`claude -p`）與 `uv`。
+每份 spec 一個分支、後一份疊在前一份之上；執行者會 commit，但一律不 push。紀錄存在不入庫的 `.specify/sdd-drive/`，
+要重設請用 `clear`，不要手動刪除。前置需求：已導入 Spec Kit（`/sdd-init`）、同時部署 `sdd-grill`、`uv` 與 `git`。
 細節見 [claude/skills/sdd-drive/README.md](claude/skills/sdd-drive/README.md)。
 
 ## 部署工具的結束碼
