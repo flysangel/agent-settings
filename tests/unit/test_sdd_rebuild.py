@@ -65,7 +65,7 @@ def start(module, old, new, names=("001-alpha", "002-beta", "003-gamma"), **over
 
 def test_check_reports_documents_and_start(sdd_rebuild, pair):
     old, new = pair
-    result = run_rebuild(sdd_rebuild, new, "check", "--old", str(old))
+    result = run_rebuild(sdd_rebuild, new, "check", "--agent", "claude", "--old", str(old))
     assert result.code == 0
     assert result.out["old"]["state"] == "ok" and result.out["next"]["step"] == "start"
     assert [d["path"] for d in result.out["old"]["documents"]] == [
@@ -80,7 +80,7 @@ def test_irregular_documents_are_listed_with_a_reason(sdd_rebuild, tmp_path):
     (old / "specs" / "004-d").mkdir()
     (old / "specs" / "004-d" / "spec.md").write_bytes(b"\xff\xfe bad")
     new = make_rebuild_new(tmp_path)
-    out = run_rebuild(sdd_rebuild, new, "check", "--old", str(old)).out["old"]
+    out = run_rebuild(sdd_rebuild, new, "check", "--agent", "claude", "--old", str(old)).out["old"]
     assert {i["path"]: i["why"] for i in out["irregular"]} == {
         ".specify/memory/constitution.md": "template", "specs/001-a/spec.md": "empty",
         "specs/002-b/spec.md": "template", "specs/004-d/spec.md": "encoding"}
@@ -91,8 +91,8 @@ def test_sha256_ignores_line_ending(sdd_rebuild, tmp_path):
     lf = make_rebuild_old(tmp_path, name="lf", specs={"001-a": "# a\nline\n"})
     crlf = make_rebuild_old(tmp_path, name="crlf", specs={"001-a": "# a\r\nline\r\n"})
     new = make_rebuild_new(tmp_path)
-    one = run_rebuild(sdd_rebuild, new, "check", "--old", str(lf)).out["old"]["documents"][1]["sha256"]
-    two = run_rebuild(sdd_rebuild, new, "check", "--old", str(crlf)).out["old"]["documents"][1]["sha256"]
+    one = run_rebuild(sdd_rebuild, new, "check", "--agent", "claude", "--old", str(lf)).out["old"]["documents"][1]["sha256"]
+    two = run_rebuild(sdd_rebuild, new, "check", "--agent", "claude", "--old", str(crlf)).out["old"]["documents"][1]["sha256"]
     assert one == two
 
 
@@ -129,7 +129,7 @@ def test_check_reasons(sdd_rebuild, tmp_path, setup, reason, code):
         args = ["--old", str(new / "old-inside")]
     elif setup == "outside":
         args = ["--old", str(tmp_path)]
-    result = run_rebuild(sdd_rebuild, new, "check", *args)
+    result = run_rebuild(sdd_rebuild, new, "check", "--agent", "claude", *args)
     assert (result.code, result.out["reason"]) == (code, reason)
 
 
@@ -137,7 +137,7 @@ def test_leftovers_are_only_named(sdd_rebuild, tmp_path):
     old = make_rebuild_old(tmp_path, extra={".sdd-export/nutrients.json": "{not json", ".sdd-rebuild/lineage.json": "x"})
     new = make_rebuild_new(tmp_path)
     before = tree_snapshot(old)
-    out = run_rebuild(sdd_rebuild, new, "check", "--old", str(old)).out["old"]
+    out = run_rebuild(sdd_rebuild, new, "check", "--agent", "claude", "--old", str(old)).out["old"]
     assert out["leftovers"] == [".sdd-export", ".sdd-rebuild/lineage.json"]
     assert tree_snapshot(old) == before
     files = run_rebuild(sdd_rebuild, new, "files", "--old", str(old)).out["files"]
@@ -149,7 +149,7 @@ def test_older_progress_is_outdated(sdd_rebuild, pair, schema):
     old, new = pair
     write_tree(new, {".specify/sdd-rebuild/progress.json": json.dumps({"schema": schema}),
                      ".specify/sdd-rebuild/.gitignore": "# Created by sdd-rebuild. Local rebuild progress; never committed.\n*\n"})
-    result = run_rebuild(sdd_rebuild, new, "check", "--old", str(old))
+    result = run_rebuild(sdd_rebuild, new, "check", "--agent", "claude", "--old", str(old))
     assert (result.code, result.out["reason"]) == (3, "progress-outdated")
     refused = save(sdd_rebuild, new, keep_all_progress(old, ["001-alpha"]))
     assert (refused.code, refused.out["reason"]) == (3, "progress-outdated")
@@ -160,10 +160,10 @@ def test_unreadable_progress_and_mismatch(sdd_rebuild, tmp_path, pair):
     old, new = pair
     start(sdd_rebuild, old, new)
     other = make_rebuild_old(tmp_path, name="other")
-    mismatch = run_rebuild(sdd_rebuild, new, "check", "--old", str(other))
+    mismatch = run_rebuild(sdd_rebuild, new, "check", "--agent", "claude", "--old", str(other))
     assert (mismatch.code, mismatch.out["reason"]) == (1, "old-mismatch")
     (new / ".specify/sdd-rebuild/progress.json").write_text("{broken")
-    broken = run_rebuild(sdd_rebuild, new, "check")
+    broken = run_rebuild(sdd_rebuild, new, "check", "--agent", "claude")
     assert (broken.code, broken.out["reason"]) == (3, "progress-unreadable")
 
 
@@ -172,7 +172,7 @@ def test_check_continues_when_the_old_project_is_gone(sdd_rebuild, tmp_path, pai
     start(sdd_rebuild, old, new)
     import shutil
     shutil.rmtree(old)
-    result = run_rebuild(sdd_rebuild, new, "check")
+    result = run_rebuild(sdd_rebuild, new, "check", "--agent", "claude")
     assert result.code == 0 and result.out["old"]["state"] == "missing" and result.out["next"]["step"] == "decide"
 
 
@@ -181,7 +181,7 @@ def test_source_changed_names_changed_documents(sdd_rebuild, pair):
     start(sdd_rebuild, old, new)
     (old / "specs/001-alpha/spec.md").write_text("# changed\n")
     (old / "specs/003-gamma/spec.md").unlink()
-    out = run_rebuild(sdd_rebuild, new, "check").out
+    out = run_rebuild(sdd_rebuild, new, "check", "--agent", "claude").out
     assert out["source_changed"] == [{"path": "specs/001-alpha/spec.md", "why": "changed"},
                                      {"path": "specs/003-gamma/spec.md", "why": "missing"}]
 
@@ -189,7 +189,7 @@ def test_source_changed_names_changed_documents(sdd_rebuild, pair):
 def test_dependency_missing(sdd_rebuild, pair, monkeypatch):
     old, new = pair
     monkeypatch.setattr(sdd_rebuild, "neighbours", lambda: ["sdd-grill"])
-    result = run_rebuild(sdd_rebuild, new, "check", "--old", str(old))
+    result = run_rebuild(sdd_rebuild, new, "check", "--agent", "claude", "--old", str(old))
     assert (result.code, result.out["reason"]) == (3, "dependency")
 
 
@@ -248,11 +248,11 @@ def test_text_that_only_mentions_a_fence_is_saved_and_read_back(sdd_rebuild, pai
     stored = json.loads(path.read_bytes())
     stored["items"][1]["title"] = text
     path.write_bytes(json.dumps(stored, ensure_ascii=False).encode("utf-8"))
-    result = run_rebuild(sdd_rebuild, new, "check")
+    result = run_rebuild(sdd_rebuild, new, "check", "--agent", "claude")
     assert (result.code, result.out["progress"]) == (0, "present")
     progress["items"][1]["title"] = text
     assert save(sdd_rebuild, new, progress).code == 0
-    assert run_rebuild(sdd_rebuild, new, "check").out["saved"]["items"][1]["title"] == text
+    assert run_rebuild(sdd_rebuild, new, "check", "--agent", "claude").out["saved"]["items"][1]["title"] == text
 
 
 def test_script_fields_in_the_input_are_ignored_or_refused(sdd_rebuild, pair):
@@ -759,7 +759,7 @@ def test_full_flow_next_steps(sdd_rebuild, pair):
     old, new = pair
 
     def step():
-        return run_rebuild(sdd_rebuild, new, "check").out["next"]["step"]
+        return run_rebuild(sdd_rebuild, new, "check", "--agent", "claude").out["next"]["step"]
 
     progress = confirmed(start(sdd_rebuild, old, new))
     assert step() == "decide"
@@ -786,7 +786,7 @@ def test_verify_focus_clear_after_a_complete_run(sdd_rebuild, tmp_path):
     verified = run_rebuild(sdd_rebuild, new, "verify")
     assert verified.code == 0 and verified.out["ok"] is True
     assert [s["dir"] for s in verified.out["specs"]] == list(dirs.values())
-    assert run_rebuild(sdd_rebuild, new, "check").out["next"]["step"] == "focus"
+    assert run_rebuild(sdd_rebuild, new, "check", "--agent", "claude").out["next"]["step"] == "focus"
     focus = run_rebuild(sdd_rebuild, new, "focus")
     assert focus.out["changed"] is True or focus.out["feature_directory"] == "specs/001-alpha"
     # focus points at the first generated spec, and again gives the same result
@@ -796,7 +796,7 @@ def test_verify_focus_clear_after_a_complete_run(sdd_rebuild, tmp_path):
     assert first.out["feature_directory"] == second.out["feature_directory"] == "specs/001-alpha"
     assert (first.out["changed"], second.out["changed"]) == (True, False)
     assert json.loads((new / ".specify/feature.json").read_text()) == {"feature_directory": "specs/001-alpha"}
-    assert run_rebuild(sdd_rebuild, new, "check").out["next"]["step"] == "clear"
+    assert run_rebuild(sdd_rebuild, new, "check", "--agent", "claude").out["next"]["step"] == "clear"
     cleared = run_rebuild(sdd_rebuild, new, "clear")
     assert cleared.out["cleared"] is True and not (new / ".specify/sdd-rebuild").exists()
     assert run_rebuild(sdd_rebuild, new, "clear").out["cleared"] is False
@@ -872,7 +872,7 @@ def test_interrupted_run_continues_with_claim_not_a_second_specify(sdd_rebuild, 
     progress["generation"]["constitution"] = "reviewed"
     save(sdd_rebuild, new, progress)
     simulate_specify(new, "alpha")
-    out = run_rebuild(sdd_rebuild, new, "check").out
+    out = run_rebuild(sdd_rebuild, new, "check", "--agent", "claude").out
     assert out["next"]["step"] == "claim" and out["next"]["candidates"] == ["specs/001-alpha"]
     assert out["changed"] == ["specs"]
 
@@ -892,7 +892,7 @@ def test_an_unfilled_spec_is_not_generated_and_continues_in_the_same_folder(sdd_
     save(sdd_rebuild, new, progress)
     write_tree(new, {"specs/000-notes/notes.md": "# n\n"})
     folder = simulate_specify(new, "alpha", unfilled)
-    step = run_rebuild(sdd_rebuild, new, "check").out["next"]
+    step = run_rebuild(sdd_rebuild, new, "check", "--agent", "claude").out["next"]
     assert step == {"step": "specify", "feature": "001-alpha", "candidates": [], "unfilled": [folder]}
     before = tree_snapshot(new, ())
     refused = run_rebuild(sdd_rebuild, new, "claim", "001-alpha")
@@ -903,7 +903,7 @@ def test_an_unfilled_spec_is_not_generated_and_continues_in_the_same_folder(sdd_
     assert tree_snapshot(new, ()) == before
     # filled in at the same place, it can be claimed; the marker may appear in the text of a finished spec
     write_tree(new, {f"{folder}/spec.md": SPECS["001-alpha"] + "- FR-002: It MUST reject `[FEATURE NAME]`.\n"})
-    assert run_rebuild(sdd_rebuild, new, "check").out["next"]["step"] == "claim"
+    assert run_rebuild(sdd_rebuild, new, "check", "--agent", "claude").out["next"]["step"] == "claim"
     assert run_rebuild(sdd_rebuild, new, "claim", "001-alpha").out["spec_dir"] == folder
 
 
@@ -959,11 +959,11 @@ def test_an_unfilled_folder_of_an_earlier_feature_is_not_offered_to_the_next(sdd
     assert run_rebuild(sdd_rebuild, new, "claim", "001-alpha").out["spec_dir"] == alpha
     progress["target"]["features"][0].update(spec_dir=alpha, reviewed=True)
     assert save(sdd_rebuild, new, progress).code == 0
-    step = run_rebuild(sdd_rebuild, new, "check").out["next"]
+    step = run_rebuild(sdd_rebuild, new, "check", "--agent", "claude").out["next"]
     assert step == {"step": "specify", "feature": "002-beta", "candidates": [], "unfilled": []}
     # a folder numbered after the recorded one may be this feature's own
     beta = simulate_specify(new, "beta", SPEC_TEMPLATE)
-    assert run_rebuild(sdd_rebuild, new, "check").out["next"]["unfilled"] == [beta]
+    assert run_rebuild(sdd_rebuild, new, "check", "--agent", "claude").out["next"]["unfilled"] == [beta]
     assert run_rebuild(sdd_rebuild, new, "claim", "002-beta").out["incomplete"] == [left, beta]
 
 
@@ -1209,7 +1209,7 @@ def test_sources_are_checked_against_a_refreshed_snapshot(sdd_rebuild, tmp_path)
     old, new = with_plan_input(tmp_path, "- [constraint] Use only the standard library\n")
     progress = start(sdd_rebuild, old, new, technical=[tech(sources=["specs/001-alpha/plan-input.md"])])
     (old / "specs/001-alpha/plan-input.md").unlink()
-    changes = run_rebuild(sdd_rebuild, new, "check").out["source_changed"]
+    changes = run_rebuild(sdd_rebuild, new, "check", "--agent", "claude").out["source_changed"]
     assert changes == [{"path": "specs/001-alpha/plan-input.md", "why": "missing"}]
     assert save(sdd_rebuild, new, progress).code == 0
     refreshed = save(sdd_rebuild, new, progress, "--refresh-source")
@@ -1330,3 +1330,31 @@ def test_progress_dump_is_utf8_with_lf(sdd_rebuild, pair):
     save(sdd_rebuild, new, progress)
     raw = (new / ".specify/sdd-rebuild/progress.json").read_bytes()
     assert b"\r" not in raw and "功能：甲".encode() in raw
+
+
+# ------------------------------------------------------- Spec Kit per agent (spec 020)
+
+
+@pytest.mark.parametrize("agent,folder", [("claude", ".claude"), ("agy", ".agents")])
+def test_check_of_a_project_lacking_the_skills_of_this_agent(sdd_rebuild, tmp_path, agent, folder):
+    old = make_rebuild_old(tmp_path)
+    omit = tuple(f"{folder}/skills/{name}/SKILL.md"
+                 for name in ("speckit-clarify", "speckit-constitution", "speckit-specify"))
+    new = make_rebuild_new(tmp_path, omit=omit)
+    before = tree_snapshot(new)
+
+    result = run_rebuild(sdd_rebuild, new, "check", "--agent", agent, "--old", str(old))
+
+    assert (result.code, result.out["reason"], result.out["speckit"]) == (3, "agent-missing", "incomplete")
+    assert result.out["missing"] == list(omit)
+    assert "/sdd-update" in result.out["error"]
+    assert tree_snapshot(new) == before
+    other = "agy" if agent == "claude" else "claude"
+    assert run_rebuild(sdd_rebuild, new, "check", "--agent", other, "--old", str(old)).code == 0
+
+
+def test_check_requires_a_known_agent(sdd_rebuild, tmp_path):
+    new = make_rebuild_new(tmp_path)
+    for argv in (["check"], ["check", "--agent", "codex"], ["check", "--agent"], ["files", "--agent", "agy"]):
+        result = run_rebuild(sdd_rebuild, new, *argv)
+        assert (result.code, result.out["reason"]) == (1, "usage"), argv

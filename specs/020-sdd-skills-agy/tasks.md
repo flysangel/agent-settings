@@ -22,7 +22,7 @@ description: "Task list for 020-sdd-skills-agy"
 
 **Purpose**: `sdd-grill` 與 `sdd-rebuild` 的 `check` 依執行的那一家檢查 Spec Kit。兩支腳本共用同一個檢查函式，必須一起改。
 
-- [ ] T001 依 contracts/cli.md 與 research R7，為 `claude/skills/sdd-grill/scripts/sdd_grill.py` 與 `claude/skills/sdd-rebuild/scripts/sdd_rebuild.py` 的 `check` 加上必填的 `--agent claude|agy`（缺少或不認得時 `USAGE`、結束碼 1）：只檢查該家的 `speckit-constitution`、`speckit-specify`、`speckit-clarify`（claude 在 `.claude/skills/`，agy 在 `.agents/skills/`）與共用檔案，輸出依 data-model.md「各家的 Spec Kit 狀態」的 `speckit`、`reason`（`speckit-missing`、`speckit-incomplete`、`agent-missing`）與 `missing`，結束碼 3，不寫入任何檔案。同時更新 `tests/conftest.py` 的 Spec Kit 假專案（兩家的 skill，含 `speckit-clarify`），以及 `tests/unit/` 中所有執行這兩支 `check` 的測試（含 `test_sdd_grill.py`、`test_sdd_rebuild.py`、`test_sdd_rebuild_scan.py`），並加上「只導入 Claude 的專案以 `--agent agy` 檢查得到 `agent-missing`」等各狀態的測試
+- [X] T001 依 contracts/cli.md 與 research R7，為 `claude/skills/sdd-grill/scripts/sdd_grill.py` 與 `claude/skills/sdd-rebuild/scripts/sdd_rebuild.py` 的 `check` 加上必填的 `--agent claude|agy`（缺少或不認得時 `USAGE`、結束碼 1）：只檢查該家的 `speckit-constitution`、`speckit-specify`、`speckit-clarify`（claude 在 `.claude/skills/`，agy 在 `.agents/skills/`）與共用檔案，輸出依 data-model.md「各家的 Spec Kit 狀態」的 `speckit`、`reason`（`speckit-missing`、`speckit-incomplete`、`agent-missing`）與 `missing`，結束碼 3，不寫入任何檔案。同時更新 `tests/conftest.py` 的 Spec Kit 假專案（兩家的 skill，含 `speckit-clarify`），以及 `tests/unit/` 中所有執行這兩支 `check` 的測試（含 `test_sdd_grill.py`、`test_sdd_rebuild.py`、`test_sdd_rebuild_scan.py`），並加上「只導入 Claude 的專案以 `--agent agy` 檢查得到 `agent-missing`」等各狀態的測試
 
 **Checkpoint**: 全部既有測試通過。
 

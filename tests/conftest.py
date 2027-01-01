@@ -533,8 +533,8 @@ SDD_GRILL_PY = REPO_ROOT / "claude" / "skills" / "sdd-grill" / "scripts" / "sdd_
 
 # research.md R4 "Spec Kit 缺少能力": besides the .specify/ folder itself, these files must exist.
 SPECKIT_REQUIRED_FILES = [
-    ".claude/skills/speckit-constitution/SKILL.md",
-    ".claude/skills/speckit-specify/SKILL.md",
+    *(f"{folder}/{name}/SKILL.md" for folder in (".claude/skills", ".agents/skills")
+      for name in ("speckit-clarify", "speckit-constitution", "speckit-specify")),
     ".specify/scripts/bash/resolve-template.sh",
     ".specify/templates/constitution-template.md",
     ".specify/templates/spec-template.md",

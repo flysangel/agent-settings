@@ -6,7 +6,8 @@
 plan-input, verify, focus, clear.
 
 Usage:
-    uv run sdd_rebuild.py check   [--old <dir>]                      new and old project, saved progress, next step
+    uv run sdd_rebuild.py check   --agent claude|agy [--old <dir>]
+                                                                    new and old project, saved progress, next step
     uv run sdd_rebuild.py files   [--old <dir>] [--scope <path>]...  the old project's readable files
     uv run sdd_rebuild.py show    <path> [--old <dir>] [--lines a-b] one old file, secret lines withheld
     uv run sdd_rebuild.py save    [--refresh-source]                 validate the full progress read from stdin, save it
@@ -47,7 +48,7 @@ TOOL = "sdd-rebuild"
 
 COMMANDS = ("check", "files", "show", "save", "preview", "claim", "plan-input", "verify", "focus", "clear")
 USAGE = (
-    "usage: sdd_rebuild.py check [--old <dir>] | files [--old <dir>] [--scope <path>]... | "
+    "usage: sdd_rebuild.py check --agent claude|agy [--old <dir>] | files [--old <dir>] [--scope <path>]... | "
     "show <path> [--old <dir>] [--lines a-b] | save [--refresh-source] | preview | claim <feature-id> [--dir <specs/name>] "
     "| plan-input | verify | focus | clear"
 )
@@ -1415,9 +1416,9 @@ def parse_args(argv: list[str]) -> tuple[str, dict]:
         raise Usage()
     command, rest = argv[0], list(argv[1:])
     options: dict = {"old": None, "scope": [], "lines": None, "refresh": False, "feature": None, "dir": None,
-                     "path": None}
+                     "path": None, "agent": None}
     flags = {
-        "check": ("--old",), "files": ("--old", "--scope"), "show": ("--old", "--lines"),
+        "check": ("--agent", "--old"), "files": ("--old", "--scope"), "show": ("--old", "--lines"),
         "save": ("--refresh-source",), "claim": ("--dir",),
     }.get(command, ())
     positional = command in ("show", "claim")
@@ -1451,6 +1452,8 @@ def parse_args(argv: list[str]) -> tuple[str, dict]:
             raise Usage()
     if positional and options["path" if command == "show" else "feature"] is None:
         raise Usage()
+    if command == "check" and options["agent"] not in ("claude", "agy"):
+        raise Usage()
     if options["lines"] is not None and not re.fullmatch(r"\d+-\d+", options["lines"]):
         raise Usage()
     return command, options
@@ -1461,6 +1464,7 @@ def parse_args(argv: list[str]) -> tuple[str, dict]:
 CHECK_ERRORS = {
     "speckit-missing": "Spec Kit is not set up in this project; run /sdd-init first",
     "speckit-incomplete": "Spec Kit in this project lacks files needed to generate a constitution and specs",
+    "agent-missing": "Spec Kit in this project lacks the skills of this agent; run /sdd-update to add them",
     "old-required": "give the old project's path with --old; there is no saved progress",
     "old-missing": "the old project's path does not exist",
     "old-not-folder": "the old project's path is not a folder",
@@ -1504,7 +1508,7 @@ def source_changes(old: OldProject, saved: dict) -> list[dict]:
 
 def command_check(io: Io, options: dict) -> int:
     root = io.root
-    speckit, missing = G().speckit_state(root)
+    speckit, speckit_reason, missing = G().speckit_state(root, options["agent"])
     progress_state, saved = load_progress(root)
     out = {
         "speckit": speckit, "missing": missing, "constitution": G().constitution_state(root),
@@ -1524,8 +1528,8 @@ def command_check(io: Io, options: dict) -> int:
             out["source_changed"] = source_changes(old, saved)
     has_progress = progress_state == "present"
     reason = None
-    if speckit != "ok":
-        reason = f"speckit-{speckit}"
+    if speckit_reason is not None:
+        reason = speckit_reason
     elif not has_progress and old_path is None and progress_state not in ("unreadable", "outdated"):
         reason = "old-required"
     elif old is not None and old.state in ("missing", "not-folder", "empty") and not has_progress:
