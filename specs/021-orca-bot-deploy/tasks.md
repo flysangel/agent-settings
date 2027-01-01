@@ -104,3 +104,7 @@
 ## Phase 7: Convergence
 
 - [X] T023 CRITICAL：修正 `tools/deploy.py` 的 `apply_install` 與 `plan_install`，讓 `--replace` 在寫入 `applying` 紀錄之後、備份或移到 `discarded/` 之前中斷時，再次執行不會遺失內容。目前 `conflict-foreign` 與 `conflict-modified` 的檔案也把現有內容的 hash 記為 `previous`，再次執行時 `Manifest.owns` 因此成立並分類為 `update`，不加 `--replace` 也會直接覆寫，`backups/` 與 `discarded/` 都沒有副本。修正後，再次執行 MUST 先保留原檔或修改才寫入，或仍視為衝突；已備份後才中斷的情況仍能接續完成，移除時仍能還原原檔。在 `tests/unit/test_deploy_orca.py` 加上既有規則與部署後修改兩種情況的中斷測試，並確認共用此程式的 Claude 部分也不遺失內容 per Constitution III, FR-007, FR-008, SC-002 (partial)
+
+## Phase 8: Convergence
+
+- [ ] T024 CRITICAL：修正 `tools/deploy.py` 的 `plan_install`、`apply_install` 與 `apply_remove`，讓專案不再提供、且已不在原處的檔案（分類為 `forget`）不會遺失備份的原檔。目前 `forget` 只把檔案從安裝紀錄移除，不還原 `backups/` 的原檔；之後執行移除時 `backups/` 整個被刪除，原檔永久遺失。已重現兩種情況：以 `--replace` 備份原檔後，bot 刪除該檔案且專案也不再提供，更新後再移除；更新在刪除該檔案之後、還原備份之前中斷，再次執行後移除。修正後，這兩種情況的更新 MUST 還原原檔，移除也 MUST NOT 刪除尚未還原的備份；沒有備份的檔案維持只移除紀錄。在 `tests/unit/test_deploy_orca.py` 加上兩種情況的測試，並確認共用此程式的 Claude 部分也不遺失原檔；同步更新 `specs/021-orca-bot-deploy/data-model.md` 中 `forget` 的說明 per Constitution III, FR-008, SC-002 (partial)
