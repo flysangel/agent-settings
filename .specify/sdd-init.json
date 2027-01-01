@@ -3,10 +3,67 @@
   "status": "complete",
   "speckit_version": "1.5.1",
   "init_options": {
-    "integration": "claude",
+    "integrations": [
+      "claude",
+      "agy"
+    ],
     "script": "sh"
   },
   "entries": [
+    {
+      "path": ".agents/skills/speckit-analyze/SKILL.md",
+      "sha256": "acb984c30d5895d7a75783062c4659eeb347181e70b18fc0107ed7e98cf97f23",
+      "origin": "speckit",
+      "staged_executable": false
+    },
+    {
+      "path": ".agents/skills/speckit-checklist/SKILL.md",
+      "sha256": "f174d3bf8ce30ec5d05163f34e11397269deb68110c4b8272e22a97bb8c00d2b",
+      "origin": "speckit",
+      "staged_executable": false
+    },
+    {
+      "path": ".agents/skills/speckit-clarify/SKILL.md",
+      "sha256": "3ec27af9510a8089fc0c2bfa833b45d30b12ffbb94ca40c9bbf9ad5d0c95b58e",
+      "origin": "speckit",
+      "staged_executable": false
+    },
+    {
+      "path": ".agents/skills/speckit-constitution/SKILL.md",
+      "sha256": "d3b1b5fe83b84fb63212d2750c006361e2566ce42493b2e3b6a8b670abdf7c3e",
+      "origin": "speckit",
+      "staged_executable": false
+    },
+    {
+      "path": ".agents/skills/speckit-converge/SKILL.md",
+      "sha256": "756918e0c908e340bfaa9862ac35d5945cb6bb42ef8104815a3dc65df7a8b468",
+      "origin": "speckit",
+      "staged_executable": false
+    },
+    {
+      "path": ".agents/skills/speckit-implement/SKILL.md",
+      "sha256": "a65dd8ca4ce94813fa94ff581e4e84c5478cc4186ef6d0e06803e6144fc3386e",
+      "origin": "speckit",
+      "staged_executable": false
+    },
+    {
+      "path": ".agents/skills/speckit-plan/SKILL.md",
+      "sha256": "ac2e02e7f80bf1f554a5b6f762507f7cccb8eabe01d6f2d149371a81b4b1131b",
+      "origin": "speckit",
+      "staged_executable": false
+    },
+    {
+      "path": ".agents/skills/speckit-specify/SKILL.md",
+      "sha256": "512aaf74b135c74a9677e631e4c2aa442a2026eac098871ec9f6f2b9b1fa0844",
+      "origin": "speckit",
+      "staged_executable": false
+    },
+    {
+      "path": ".agents/skills/speckit-tasks/SKILL.md",
+      "sha256": "23cffc00616f827e933d076d724c8b10f83a41094fc8016cfb9efd52941162a5",
+      "origin": "speckit",
+      "staged_executable": false
+    },
     {
       "path": ".claude/skills/speckit-analyze/SKILL.md",
       "sha256": "a2c149645c03c829320ed2030f38894c28a6c011ec6177a5c788c35f3402b78a",
@@ -81,19 +138,25 @@
     },
     {
       "path": ".specify/integration.json",
-      "sha256": "648a0d729f7bad78ff675b74d74b6d1336011721c91ae3d35767d8215e874927",
+      "sha256": "6052e670f481e2bdf768af7cc16f9129236f61a881e2a6d71ed576082e73ad97",
+      "origin": "speckit",
+      "staged_executable": false
+    },
+    {
+      "path": ".specify/integrations/agy.manifest.json",
+      "sha256": "ad445403987b7b88644d4ce6d1fb1e8b18be9ed43f1ccae700e24c50e646fcab",
       "origin": "speckit",
       "staged_executable": false
     },
     {
       "path": ".specify/integrations/claude.manifest.json",
-      "sha256": "1889a838ce45ef75f53dbb37dbb6308f38f4c65f2dbb699b7cae530495f1610f",
+      "sha256": "cf75858cb962bcf8a729a9b303233c78243aab3bef971c1ef17b99db2a8b16ef",
       "origin": "speckit",
       "staged_executable": false
     },
     {
       "path": ".specify/integrations/speckit.manifest.json",
-      "sha256": "f6432e2b1ff3271f44ef87d082ddaf5de38cfdfc2745136a639a8dca988921da",
+      "sha256": "38f1146bc777e3bae5b14246e0d17196537c962290a5ec0ac48c80dfdd6c05e5",
       "origin": "speckit",
       "staged_executable": false
     },
@@ -195,12 +258,23 @@
     },
     {
       "path": ".specify/workflows/workflow-registry.json",
-      "sha256": "0466609646e0db61e71ed2f10413b7f017964fa49cf6589d88e8613a394b106a",
+      "sha256": "d20c55d2e964f3adb9c82e852a7ee6cfef04c9ef65f0284b9b5b9a43d0cca11b",
       "origin": "speckit",
       "staged_executable": false
     }
   ],
   "created_dirs": [
+    ".agents",
+    ".agents/skills",
+    ".agents/skills/speckit-analyze",
+    ".agents/skills/speckit-checklist",
+    ".agents/skills/speckit-clarify",
+    ".agents/skills/speckit-constitution",
+    ".agents/skills/speckit-converge",
+    ".agents/skills/speckit-implement",
+    ".agents/skills/speckit-plan",
+    ".agents/skills/speckit-specify",
+    ".agents/skills/speckit-tasks",
     ".claude",
     ".claude/skills",
     ".claude/skills/speckit-analyze",
