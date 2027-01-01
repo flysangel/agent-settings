@@ -45,7 +45,7 @@ description: "022-bot-supervision 的任務清單"
 
 **CRITICAL**: 本階段完成前不開始任何 user story。
 
-- [ ] T004 在 `tests/conftest.py` 加共用 fixture（research R13）：暫存的 bare repo 作為 `origin`、維護者的專案目錄、放有本 repo `sdd-drive` 與 `sdd-grill` 的暫存 HOME、`gh` 與 `orca` 的替身、可調整的時鐘。替身在行程內取代 `supervise.py` 執行子程序與取得時間的單一函式，`git` 與 `uv` 照實執行
+- [X] T004 在 `tests/conftest.py` 加共用 fixture（research R13）：暫存的 bare repo 作為 `origin`、維護者的專案目錄、放有本 repo `sdd-drive` 與 `sdd-grill` 的暫存 HOME、`gh` 與 `orca` 的替身、可調整的時鐘。替身在行程內取代 `supervise.py` 執行子程序與取得時間的單一函式，`git` 與 `uv` 照實執行
 - [ ] T005 [P] 在新檔 `tests/unit/test_supervise.py` 寫測試：stdout 是單一 JSON 與結束碼（contracts/cli.md「共通規定」）、專案鍵（data-model.md §1）、事件的寫入、鎖、不完整的最後一行與紀錄損壞、機密文字整筆拒絕（data-model.md §3）、`dependencies = []`
 - [ ] T006 [P] 在新檔 `tests/unit/test_supervise_git.py` 寫測試：`handover` 建立 clone 與設定（data-model.md §2）、重複執行不建第二個、同名資料夾沒有標記時 `workspace-conflict`、worktree 得到同一個 clone、`no-origin`、`default-branch`、維護者目錄含 `.git` 沒有任何變化、`stop` 後不再是監督中
 - [ ] T007 在新檔 `supervise.py` 建立骨架（contracts/cli.md「共通規定」與 `reason` 表）：inline metadata 且 `dependencies = []`、參數解析、JSON 輸出與結束碼、子程序與時鐘各由單一函式處理、以已部署的 `sdd-grill` 判斷機密、對外文字拒絕信箱與本機路徑、只附加的事件紀錄（data-model.md §1、§3 的 `event.v`、`event.id`、`event.at`、`event.type`）與推得狀態（§4）。原始碼本身不得含 `tests/unit/test_orca_bot.py` 的 `PRIVATE` 樣式或疑似機密的行

@@ -899,3 +899,354 @@ def keep_all_progress(old_project: Path | str, old_specs: list[str], constitutio
     }
     progress.update(overrides)
     return progress
+
+
+# --------------------------------------------------------- the bot: supervise.py
+
+SUPERVISE_PY = REPO_ROOT / "orca" / "project-supervisor" / "skills" / "sdd-watch" / "scripts" / "supervise.py"
+SDD_DRIVE_PY = REPO_ROOT / "claude" / "skills" / "sdd-drive" / "scripts" / "sdd_drive.py"
+START_TIME = 1_600_000_000  # when the clock of a test starts
+TEST_COMMAND = "git --version"  # passes on every platform and holds no path
+
+
+def load_script(path: Path, name: str):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture(scope="session")
+def uv_folders() -> dict[str, str]:
+    """uv's real cache and Python folders: with a temporary HOME it would download everything again."""
+    import subprocess
+
+    found = {}
+    for variable, command in (("UV_CACHE_DIR", ["uv", "cache", "dir"]), ("UV_PYTHON_INSTALL_DIR", ["uv", "python", "dir"])):
+        found[variable] = os.environ.get(variable) or subprocess.run(
+            command, capture_output=True, text=True, check=True).stdout.strip()
+    return found
+
+
+@pytest.fixture(scope="session")
+def drive_script():
+    """sdd_drive.py as a module of its own: tests play the executor through it without starting uv each time."""
+    return load_script(SDD_DRIVE_PY, "sdd_drive_for_the_bot")
+
+
+class Interrupted(BaseException):
+    """The supervisor's process ends in the middle of a command (Bot.interrupt)."""
+
+
+class FakeGitHub:
+    """gh: pull requests in memory, their branches and merges in the real bare repository."""
+
+    def __init__(self, origin: Path, scratch: Path):
+        self.origin = origin
+        self.scratch = scratch
+        self.prs: dict[int, dict] = {}
+        self.method = "MERGE"  # viewerDefaultMergeMethod: MERGE, SQUASH or REBASE
+        self.offline = False  # every gh command fails
+        self.merges = 0
+
+    def tip(self, branch: str) -> str | None:
+        import subprocess
+
+        done = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], cwd=self.origin,
+                              capture_output=True, text=True)
+        return done.stdout.strip() or None
+
+    def open_pr(self, branch: str, base: str = "main", title: str = "", body: str = "") -> dict:
+        number = len(self.prs) + 1
+        self.prs[number] = {
+            "number": number, "state": "OPEN", "isDraft": False, "baseRefName": base, "headRefName": branch,
+            "headRefOid": self.tip(branch), "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "reviewDecision": "",
+            "mergeCommit": None, "statusCheckRollup": [], "isCrossRepository": False, "title": title, "body": body,
+            "url": f"https://github.example/demo/pull/{number}",
+        }
+        return self.prs[number]
+
+    def check(self, number: int, conclusion: str | None = "SUCCESS", name: str = "test (ubuntu-latest)") -> None:
+        """Add a check result to a pull request; None: it is still running."""
+        self.prs[number]["statusCheckRollup"].append({
+            "__typename": "CheckRun", "name": name, "workflowName": "CI",
+            "status": "COMPLETED" if conclusion else "IN_PROGRESS", "conclusion": conclusion or ""})
+
+    def merge(self, number: int, method: str) -> None:
+        """What GitHub does on a merge. The branch stays."""
+        pr = self.prs[number]
+        self.merges += 1
+        work = self.scratch / f"merge{self.merges}"
+        git_run(self.scratch, "clone", "--quiet", "--branch", "main", str(self.origin), str(work))
+        branch = f"origin/{pr['headRefName']}"
+        if method == "merge":
+            git_run(work, "merge", "--quiet", "--no-ff", "-m", f"Merge pull request #{number}", branch)
+        elif method == "squash":
+            git_run(work, "merge", "--quiet", "--squash", branch)
+            git_run(work, "commit", "--quiet", "-m", f"{pr['title']} (#{number})")
+        else:
+            # Another committer: GitHub rewrites the commits of a rebase merge, so they never keep their IDs.
+            git_run(work, "-c", "user.name=GitHub", "cherry-pick", f"main..{branch}")
+        git_run(work, "push", "--quiet", "origin", "HEAD:refs/heads/main")
+        pr.update(state="MERGED", mergeCommit={"oid": git_run(work, "rev-parse", "HEAD").strip()})
+
+    def handle(self, args: list[str], stdin: bytes | None) -> tuple[int, str]:
+        """(exit code, stdout) of gh <args>."""
+        if self.offline:
+            return 1, ""
+        for pr in self.prs.values():
+            if pr["state"] == "OPEN":
+                pr["headRefOid"] = self.tip(pr["headRefName"]) or pr["headRefOid"]
+        option = {args[i]: args[i + 1] for i in range(len(args) - 1) if args[i].startswith("-")}
+        what = tuple(args[:2])
+        if what == ("repo", "view"):
+            return 0, json.dumps({"viewerDefaultMergeMethod": self.method})
+        if what == ("pr", "list"):
+            state = option.get("--state", "open").upper()
+            found = [pr for pr in self.prs.values() if option.get("--head") in (None, pr["headRefName"])
+                     and state in ("ALL", pr["state"])]
+            return 0, json.dumps(found[::-1], ensure_ascii=False)
+        if what == ("pr", "view"):
+            pr = self.prs.get(int(args[2]))
+            return (0, json.dumps(pr, ensure_ascii=False)) if pr else (1, "")
+        if what == ("pr", "create"):
+            assert self.tip(option["--head"]), "the branch was not pushed"
+            assert (option["--body-file"], stdin is None) == ("-", False)
+            pr = self.open_pr(option["--head"], option["--base"], option["--title"], stdin.decode("utf-8"))
+            return 0, pr["url"] + "\n"
+        if args[0] == "api" and option.get("--method") == "PATCH":
+            path = next(a for a in args if a.startswith("repos/"))
+            self.prs[int(path.rsplit("/", 1)[1])].update(json.loads(stdin.decode("utf-8")))
+            return 0, "{}"
+        if what == ("pr", "merge"):
+            number = int(args[2])
+            pr = self.prs[number]
+            method = next(a[2:] for a in args if a in ("--merge", "--squash", "--rebase"))
+            if pr["state"] != "OPEN" or option["--match-head-commit"] != pr["headRefOid"]:
+                return 1, ""
+            self.merge(number, method)
+            return 0, ""
+        raise AssertionError(f"unexpected gh command: {args}")
+
+
+class BotResult:
+    def __init__(self, code: int, stdout: bytes):
+        self.code = code
+        self.raw = stdout
+        self.out = json.loads(stdout.decode("utf-8"))  # exactly one JSON document
+
+
+class Bot:
+    """supervise.py with a project: git and uv are real; gh, orca and the clock are not.
+
+    source      the maintainer's project, on the branch main (commit there with commit_source)
+    origin      the bare repository both the maintainer and the bot use
+    workspace   where the bot's clone belongs, <source>-bot
+    github      the FakeGitHub behind gh
+    agents      {session: state} that `orca agent list` prints; None: the command does not exist
+    calls       every command the script started, as (args, cwd)
+    """
+
+    def __init__(self, tmp_path: Path, module, drive, monkeypatch, specs: dict[str, str]):
+        self.tmp, self.module, self.drive_module = tmp_path, module, drive
+        self.time: float = START_TIME
+        self.agents: dict[str, str] | None = {}
+        self.calls: list[tuple[list[str], str]] = []
+        self._interrupt = None
+        self.records = tmp_path / "bot" / "records"
+        self.source = tmp_path / "我的 專案"
+        self.workspace = tmp_path / "我的 專案-bot"
+        self.origin = tmp_path / "origin.git"
+        self._make_project(specs)
+        self.github = FakeGitHub(self.origin, tmp_path)
+        self._run = module.run
+        monkeypatch.setattr(module, "run", self._fake_run)
+        monkeypatch.setattr(module, "now", lambda: self.time)
+        monkeypatch.setattr(module, "RECORDS", self.records)
+
+    def _make_project(self, specs: dict[str, str]) -> None:
+        shutil.copytree(REPO_ROOT / ".specify" / "templates", self.source / ".specify" / "templates")
+        files = {".specify/memory/constitution.md": "# Constitution\n\nTests run with pytest.\n",
+                 ".gitignore": ".specify/feature.json\n", "app.txt": "app\n"}
+        for folder in (".claude/skills", ".agents/skills"):
+            for skill in ("speckit-plan", "speckit-tasks", "speckit-implement", "speckit-converge"):
+                files[f"{folder}/{skill}/SKILL.md"] = f"---\nname: {skill}\n---\n{skill}\n"
+        write_tree(self.source, files)
+        for name, state in specs.items():
+            write_tree(self.source, self.spec_files(name, state))
+        git_run(self.source, "init", "--quiet", "--initial-branch=main")
+        git_commit_all(self.source, "initial")
+        git_run(self.tmp, "init", "--quiet", "--bare", "--initial-branch=main", str(self.origin))
+        git_run(self.source, "remote", "add", "origin", str(self.origin))
+        git_run(self.source, "push", "--quiet", "origin", "main")
+
+    @staticmethod
+    def spec_files(name: str, state: str) -> dict[str, str]:
+        """The files of specs/<name>: "spec" only the spec; "tasks" also a plan and two open tasks; "done" both checked."""
+        folder = f"specs/{name}"
+        files = {f"{folder}/spec.md": f"# Feature Specification: {name} 功能\n\n- **FR-001**: requirement\n"}
+        if state != "spec":
+            mark = "x" if state == "done" else " "
+            files[f"{folder}/plan.md"] = f"# Implementation Plan: {name}\n\n**Testing**: `{TEST_COMMAND}`\n"
+            files[f"{folder}/tasks.md"] = f"# Tasks: {name}\n\n- [{mark}] T001 Do one\n- [{mark}] T002 Do two\n"
+        return files
+
+    def _fake_run(self, args, cwd, **options):
+        import subprocess
+
+        args = [str(a) for a in args]
+        self.calls.append((args, str(cwd)))
+        match, after = self._interrupt or (None, False)
+        hit = match is not None and match(args)
+        if hit:
+            self._interrupt = None
+            if not after:
+                raise Interrupted
+        if args[0] == "gh":
+            code, out = self.github.handle(args[1:], options.get("stdin"))
+            done = subprocess.CompletedProcess(args, code, out.encode("utf-8"), b"")
+        elif args[0] == "orca":
+            assert args[1:3] == ["agent", "list"], args
+            if self.agents is None:
+                raise FileNotFoundError("orca")
+            agents = [{"orcaSessionId": session, "state": state} for session, state in self.agents.items()]
+            done = subprocess.CompletedProcess(
+                args, 0, json.dumps({"ok": True, "result": {"agents": agents}}).encode("utf-8"), b"")
+        else:
+            done = self._run(args, cwd, **options)
+        if hit:
+            raise Interrupted
+        return done
+
+    def interrupt(self, *words: str, after: bool = False) -> None:
+        """End the process at the next command whose arguments contain all words: before it runs, or right after."""
+        self._interrupt = (lambda args: all(any(word in arg for arg in args) for word in words), after)
+
+    # the command line
+
+    def run(self, *args, project: Path | None = None) -> BotResult:
+        import io
+
+        out = io.BytesIO()
+        code = self.module.main([str(args[0]), "--project", str(project or self.source), *map(str, args[1:])], stdout=out)
+        return BotResult(code, out.getvalue())
+
+    def ok(self, *args, **options) -> dict:
+        """Run a command that must succeed; its output."""
+        result = self.run(*args, **options)
+        assert result.code == 0 and "error" not in result.out, result.out
+        return result.out
+
+    def refused(self, reason: str, *args, **options) -> dict:
+        """Run a command that must be refused with this reason; its output."""
+        result = self.run(*args, **options)
+        assert result.code != 0 and result.out.get("error") and result.out["reason"] == reason, result.out
+        return result.out
+
+    # records
+
+    def record_file(self) -> Path:
+        """The only record."""
+        (path,) = self.records.glob("*.jsonl")
+        return path
+
+    def events(self, kind: str | None = None) -> list[dict]:
+        lines = self.record_file().read_text(encoding="utf-8").splitlines()
+        return [e for e in map(json.loads, lines) if kind in (None, e["type"])]
+
+    def ask(self, kind: str = "decision", spec: str | None = "001-alpha", background: str = "要用哪一種做法？",
+            scope: str = "technical") -> int:
+        """Register a question with the options 甲 and 乙, recommending 乙; its event ID."""
+        about = ["--spec", spec] if spec else []
+        return self.ok("ask", "--kind", kind, *about, "--background", background, "--option", "甲", "--option", "乙",
+                       "--recommended", "2", "--scope", scope)["event"]["id"]
+
+    # the projects
+
+    def git(self, *args: str, cwd: Path | None = None) -> str:
+        return git_run(cwd or self.workspace, *args).strip()
+
+    def commit_source(self, files: dict[str, str | bytes], push: bool = False) -> str:
+        """The maintainer commits files in their own folder; push also sends their branch main to origin."""
+        write_tree(self.source, files)
+        git_commit_all(self.source, "maintainer")
+        if push:
+            git_run(self.source, "push", "--quiet", "origin", "HEAD:refs/heads/main")
+        return self.git("rev-parse", "HEAD", cwd=self.source)
+
+    def drive(self, *args: str) -> dict:
+        """sdd_drive.py <args> in the clone."""
+        import io
+
+        out = io.BytesIO()
+        code = self.drive_module.main(list(args), root=self.workspace, stdout=out, stderr=io.BytesIO())
+        result = json.loads(out.getvalue().decode("utf-8"))
+        assert code == 0, result
+        return result
+
+    def start(self, spec: str, phase: str = "implement") -> int:
+        """Register a step in the clone; its ID."""
+        return self.drive("start", "--spec", spec, "--phase", phase, "--agent", "claude", "--model", "sonnet",
+                          "--reason", "Work.")["id"]
+
+    def finish(self, step: int, *more: str) -> dict:
+        return self.drive("finish", "--id", str(step), "--status", "completed", "--summary", "Done.", *more)
+
+    def complete(self, spec: str, files: dict[str, str | bytes] | None = None) -> str:
+        """Take a spec with open tasks through implement, test and check; the commit of its branch afterwards."""
+        step = self.start(spec)
+        tasks = self.workspace / "specs" / spec / "tasks.md"
+        tasks.write_bytes(tasks.read_bytes().replace(b"- [ ]", b"- [x]"))
+        write_tree(self.workspace, files if files is not None else {f"src/{spec}.txt": f"{spec}\n"})
+        git_commit_all(self.workspace, f"implement {spec}")
+        assert self.finish(step)["outcome"] == "succeeded"
+        assert self.drive("test", "--spec", spec, "--agent", "claude")["passed"]
+        assert self.finish(self.start(spec, "check"), "--convergence", "converged")["outcome"] == "succeeded"
+        return self.git("rev-parse", "HEAD")
+
+    def judge_all(self, target: str) -> None:
+        """Every judgement of the gate passes. target: a spec, or "docs"."""
+        about = ["--docs"] if target == "docs" else ["--spec", target]
+        for item in ("platforms",) if target == "docs" else ("platforms", "leftovers", "acceptance", "risk"):
+            self.ok("judge", *about, "--item", item, "--value", "low" if item == "risk" else "pass", "--why", "看過差異")
+
+    def deliver_ready(self, spec: str = "001-alpha") -> int:
+        """Hand over, complete a spec and deliver it with passing CI and judgements; the number of its PR."""
+        self.ok("handover")
+        self.complete(spec)
+        number = self.ok("deliver", "--spec", spec)["pr"]
+        self.github.check(number)
+        self.judge_all(spec)
+        return number
+
+    def conditions(self, target: str = "001-alpha") -> dict[str, str]:
+        """The result of every condition of the gate by name."""
+        about = ["--docs"] if target == "docs" else ["--spec", target]
+        return {c["name"]: c["result"] for c in self.ok("gate", *about)["conditions"]}
+
+
+@pytest.fixture
+def make_bot(tmp_path, monkeypatch, uv_folders, drive_script):
+    """Factory: a Bot whose project has these specs on main, {name: "spec", "tasks" or "done"}. One per test."""
+    home = tmp_path / "bot-home"
+    for skill in ("sdd-drive", "sdd-grill"):
+        shutil.copytree(REPO_ROOT / "claude" / "skills" / skill, home / ".claude" / "skills" / skill,
+                        ignore=shutil.ignore_patterns("__pycache__"))
+    write_tree(home, {"gitconfig": "[user]\n\tname = test\n\temail = test@example.invalid\n[core]\n\tautocrlf = false\n"})
+    for name, value in {"HOME": str(home), "USERPROFILE": str(home), "GIT_CONFIG_NOSYSTEM": "1",
+                        "GIT_CONFIG_GLOBAL": str(home / "gitconfig"), **uv_folders}.items():
+        monkeypatch.setenv(name, value)
+    for variable in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+        monkeypatch.delenv(variable, raising=False)
+
+    def factory(specs: dict[str, str] | None = None) -> Bot:
+        module = load_script(SUPERVISE_PY, "supervise_under_test")
+        return Bot(tmp_path, module, drive_script, monkeypatch, {"001-alpha": "tasks"} if specs is None else specs)
+
+    return factory
+
+
+@pytest.fixture
+def bot(make_bot):
+    """A Bot whose project has the spec 001-alpha with two open tasks on main; not handed over yet."""
+    return make_bot()
