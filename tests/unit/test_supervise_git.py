@@ -621,6 +621,57 @@ def test_deliver_checks_for_secrets_before_anything_leaves(bot):
     assert token not in bot.github.prs[out["pr"]]["body"]
 
 
+def test_a_secret_that_a_later_commit_removes_is_still_found(bot):
+    token = "ghp_" + "Zq8FakeSame" * 2
+    bot.ok("handover")
+    bot.complete("001-alpha", {"src/keys.txt": f"first line\n{token}\n"})
+    (bot.workspace / "src" / "keys.txt").write_bytes(b"first line\n")
+    bot.git("commit", "--quiet", "-am", "remove it")
+    head = bot.git("rev-parse", "HEAD")
+    assert token not in bot.git("diff", "origin/main", "HEAD")
+
+    result = bot.run("deliver", "--spec", "001-alpha")
+
+    assert (result.code, result.out.get("reason")) == (1, "secret"), result.out
+    assert result.out["findings"] == [{"path": "src/keys.txt", "line": 2}]
+    assert token.encode() not in result.raw
+    assert bot.github.tip("001-alpha") is None and not bot.github.prs
+
+    # The gate looks at the same commits, also when they reached the pull request in another way.
+    bot.git("push", "--quiet", str(bot.github.origin), "HEAD:refs/heads/001-alpha")
+    number = bot.github.open_pr("001-alpha")["number"]
+    bot.module.append_events(bot.record_file(), bot.events(), [
+        {"type": "delivery", "branch": "001-alpha", "spec": "001-alpha", "pr": number, "head": head}])
+    gate = bot.run("gate", "--spec", "001-alpha")
+    (secrets,) = [c for c in gate.out["conditions"] if c["name"] == "secrets"]
+    assert (secrets["result"], secrets["detail"]) == ("fail", "src/keys.txt:2")
+    assert token.encode() not in gate.raw
+
+    bot.ok("confirm", "--spec", "001-alpha", "--condition", "secrets", "--text", "這是測試用的假值")
+    assert bot.conditions()["secrets"] == "pass"
+    bot.ok("deliver", "--spec", "001-alpha")
+
+
+def test_a_merge_of_main_counts_only_for_what_it_adds_itself(bot):
+    token = "ghp_" + "Zq8FakeSame" * 2
+    bot.ok("handover")
+    bot.git("switch", "--quiet", "--create", "001-alpha", "origin/main")
+    (bot.workspace / "mine.txt").write_bytes(b"mine\n")
+    bot.git("add", "mine.txt")
+    bot.git("commit", "--quiet", "-m", "mine")
+    push_other(bot, {"theirs.txt": f"{token}\n"})  # already on origin, so not delivered by this branch
+    bot.git("fetch", "--quiet", "origin")
+    bot.git("merge", "--quiet", "--no-edit", "origin/main")
+    assert bot.module.delivered_secrets(bot.workspace, bot.git("rev-parse", "HEAD")) == []
+
+    (bot.workspace / "mine.txt").write_bytes(f"mine\n{token}\n".encode())
+    bot.git("commit", "--quiet", "--amend", "--no-edit", "-a")  # now the merge itself adds the line
+    (bot.workspace / "mine.txt").write_bytes(b"mine\n")
+    bot.git("commit", "--quiet", "-am", "remove it")
+    assert bot.module.delivered_secrets(bot.workspace, bot.git("rev-parse", "HEAD")) == [
+        {"path": "mine.txt", "line": 2}]
+
+
 # --------------------------------------------------------- merge
 
 @pytest.mark.parametrize("method", ["MERGE", "SQUASH", "REBASE"])

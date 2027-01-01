@@ -134,6 +134,8 @@
 - **沒有 CI 檢查的 PR**：`ci` 在交付後 10 分鐘內是 `pending`，之後是 `fail`；全部略過也不算通過。
 - **`judge` 與 `confirm` 綁定本地分支的 commit**：`pull-request` 條件要求本地、遠端與 PR 相同，所以等於 PR 的 commit。
 - **機密在 push 之前檢查**：push 到公開的 repo 之後才由門檻發現就太晚。
+- **機密逐一檢查每個 commit**：後一個 commit 刪除的行仍留在被 push 的歷史中。範圍是 `origin/main` 沒有的 commit；合併 commit 只計算每個上層都沒有的行，
+  否則併入 `main` 時會把已公開的內容當成新增。行號以加入該行的 commit 為準，所以目前的檔案可能已沒有該行。
 - **更新既有的 PR 使用 `gh api`**：部分版本的 `gh pr edit` 會因 GitHub 停用舊版 projects 而失敗。
 - **執行者不在 `orca agent list` 中**：視為 `worker-ended`，由 bot 確認後才放棄步驟；關閉對話後清單不再列出它。
 - **紀錄時就拒絕信箱與本機路徑**：紀錄只能附加，寫入後才在回報時拒絕會使回報永遠無法產生。

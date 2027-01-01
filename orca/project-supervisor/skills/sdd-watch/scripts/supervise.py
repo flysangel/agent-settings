@@ -723,6 +723,21 @@ def added_secrets(clone: Path, old: str, new: str) -> list[dict]:
     return found
 
 
+def delivered_secrets(clone: Path, tip: str) -> list[dict]:
+    """added_secrets for everything a push of this commit would publish: each commit that main on origin does not have
+    counts, because a line that a later commit removes stays in the history."""
+    main = f"origin/{MAIN}"
+    found = added_secrets(clone, git(clone, "merge-base", main, tip), tip)
+    for line in git(clone, "rev-list", "--reverse", "--parents", f"{main}..{tip}").splitlines():
+        commit, *parents = line.split(" ")
+        if not parents:
+            parents = [git(clone, "hash-object", "-t", "tree", "--stdin", stdin=b"")]  # the empty tree
+        first, *others = (added_secrets(clone, parent, commit) for parent in parents)
+        # A merge adds only the lines that none of its parents has.
+        found += [item for item in first if item not in found and all(item in other for other in others)]
+    return found
+
+
 PR_FIELDS = ("number,state,url,title,body,isDraft,isCrossRepository,baseRefName,headRefName,headRefOid,mergeable,"
              "reviewDecision,mergeCommit,statusCheckRollup")
 
@@ -1000,8 +1015,8 @@ def pull_condition(clone: Path, pull: dict | None, delivery: dict, tip: str | No
     return "pass", ""
 
 
-def secrets_condition(clone: Path, base: str, tip: str) -> tuple[str, str]:
-    found = added_secrets(clone, base, tip)
+def secrets_condition(clone: Path, tip: str) -> tuple[str, str]:
+    found = delivered_secrets(clone, tip)
     return ("fail", ", ".join(f"{item['path']}:{item['line']}" for item in found)) if found else ("pass", "")
 
 
@@ -1048,7 +1063,7 @@ def evaluate_gate(work: Work, delivery: dict, pull: dict | None, sdd: dict) -> d
     results["ci"] = ci_condition(pull, delivery)
     results["platforms"] = judged("platforms")
     results["pull-request"] = pull_condition(clone, pull, delivery, tip)
-    results["secrets"] = secrets_condition(clone, base, tip) if base else unknown
+    results["secrets"] = secrets_condition(clone, tip) if base else unknown
     if spec is None:
         results["content"] = content_condition(work, base, tip) if base else unknown
     else:
@@ -1195,7 +1210,7 @@ def command_deliver(work: Work, options) -> dict:
             raise Failure("remote-changed", "the branch on origin is not as the supervisor left it")
         if known and not is_ancestor(clone, known["head"], tip):
             raise Failure("diverged", "the branch does not contain the commit delivered before")
-        found = added_secrets(clone, git(clone, "merge-base", f"origin/{MAIN}", tip), tip)
+        found = delivered_secrets(clone, tip)
         if found and not last_with(work.events, "confirmation", spec=spec, condition="secrets", head=tip):
             raise Failure("secret", findings=found)
         if remote != tip:

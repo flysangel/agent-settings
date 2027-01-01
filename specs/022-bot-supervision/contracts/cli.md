@@ -87,7 +87,7 @@ uv run <skill>/scripts/check.py <專案路徑>
   `status.interventions` 是 `spec`、`stage`、`count` 的清單；`status.questions` 是待回覆的 `question` 事件，另加 `due`；
   `status.worker` 是 `session` 與 `state`；`status.answer` 是維護者對目前 spec 的 `checklist` 或 `plan-input` 提問最近的回覆。
 - 結束碼 3：`dependency`、`not-handed-over`、`no-origin`、`default-branch`、`workspace-conflict`、`records-unreadable`。其他拒絕是 1。
-- `deliver` 在 push 之前檢查差異，含疑似機密時以 `secret` 拒絕並附 `findings`（檔案與行號）；維護者以 `confirm --condition secrets` 確認後才 push。
+- `deliver` 在 push 之前檢查要交付的每一個 commit，含疑似機密時以 `secret` 拒絕並附 `findings`（檔案與行號）；維護者以 `confirm --condition secrets` 確認後才 push。
 
 ## status 的 `action`
 

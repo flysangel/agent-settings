@@ -12,7 +12,7 @@
 | `platforms` | 2 | bot 判斷：專案支援的平台都有實際執行的檢查；略過的檢查逐項列出 | 否 |
 | `pull-request` | 2、FR-006 | base 是 `main`、不是草稿、沒有衝突或未完成的審查要求；本地、遠端與 PR 是同一個 commit | 否 |
 | `protected` | 3 | 差異沒有改到下列受保護的檔案 | 是 |
-| `secrets` | 3 | 差異新增的行沒有疑似機密；只輸出檔案與行號 | 是 |
+| `secrets` | 3 | 要交付的每一個 commit 新增的行都沒有疑似機密，包括後來刪除的；只輸出檔案與行號 | 是 |
 | `leftovers` | 3 | bot 判斷：沒有除錯殘留 | 是 |
 | `acceptance` | 4 | bot 判斷：`tasks.md` 的備註沒有需要維護者親自驗收的阻斷事項 | 是 |
 | `risk` | 4 | bot 判斷 `low` 才通過；`high` 的範圍見 research R7 | 是 |

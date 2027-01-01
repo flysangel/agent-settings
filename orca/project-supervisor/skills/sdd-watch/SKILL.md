@@ -245,7 +245,7 @@ request of the documents.
 | `tests` `fail` | "Repairing" with a repair task, stage `test`. |
 | `ci` `fail` | Read the log of the failed check. "Repairing", stage `ci`; with a repair task when code has to change. The project has no CI: ask. |
 | `pull-request` `fail` | By its `detail`. Conflicts: red line `protected-or-diverged`. Different commits: `deliver` again. Requested changes: "Repairing", stage `merge`. Others: ask. |
-| `protected` or `secrets` `fail` | Red line `protected-or-diverged`; name file and line, never the value. |
+| `protected` or `secrets` `fail` | Red line `protected-or-diverged`; name file and line, never the value. For `secrets` the line can be one that a later commit removed: it is still in the history. |
 | `content` `fail` | The maintainer has to hand over again; nobody can confirm it. Red line `merge-confirmation`. |
 | any other `fail` | Keep the pull request open. Red line `merge-confirmation`, with the reason. |
 | all `pass` | Run `supervise merge --spec <spec>`. |
