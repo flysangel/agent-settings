@@ -235,3 +235,8 @@ US3 與 US4 每個檔案各有相依順序，依編號進行。
 - [X] T047 在 `supervise.py` 的 `own_decisions` 與 `reported_events` 只以 spec 的 `merge` 作為未指明 spec 的決定的分界，不含文件 PR 的 `merge`（`spec` 為 `null`）：目前在文件 PR 合併前採用的未指明 spec、`scope: requirement` 的推薦答案，在該 PR 合併後不再計入，下一份 spec 的 `decisions` 通過並自動合併；在 `tests/unit/test_supervise.py` 加測試 per FR-009、SC-002 (partial)
 - [X] T048 在 `supervise.py` 的門檻讓 `decisions` 的 `confirmation` 只涵蓋它之前的自行決定：目前只比對 commit，維護者確認後 bot 在同一個 commit 再採用或介入 `scope: requirement` 的事項，`decisions` 仍通過並自動合併；之後有新的決定時必須重新確認，再次以相同文字 `confirm` 也要寫入新的事件；在 `tests/unit/test_supervise.py` 加測試 per FR-009、SC-002 (partial)
 - [X] T049 在 `supervise.py` 的 `describe_spec` 納入未指明 spec 而屬於目前這份 spec 的 `adoption`，範圍與 `own_decisions` 相同：目前門檻的 `decisions` 會因它不通過，PR 說明的「採用的推薦答案」卻沒有列出；在 `tests/unit/test_supervise.py` 加測試 per US1/AC3、contracts/cli.md「PR」 (partial)
+
+## Phase 10: Convergence
+
+- [ ] T050 在 `supervise.py` 的 `documents` 讓重新交付後仍未開始的 spec 的文件照常先併入 `main`：目前最近一次 `handover` 之後只要有任何 `dispatch` 就視為文件已處理完，維護者在 001 進行中提交 002 的新文件或修改並重新交付，001 再派工並合併後，`docs` 仍輸出 `needed: false`；002 不在 `main` 時 `status` 停在 `blocked`，已在 `main` 時直接以舊的 `spec.md` 開始，以相同 commit 再次 `handover` 也無法恢復。已開始的 spec 與已合併的文件 PR 維持不再視為衝突；在 `tests/unit/test_supervise_git.py` 加這兩種情況的測試 per FR-003、US1/AC1 (partial)
+- [ ] T051 在 `SKILL.md` 的「Ending a step」讓 `gaps-found` 先以 `supervise intervene --stage check` 登記再繼續（不加 `--repair-task`，任務已由對照檢查附加），並適用同一卡點 2 次的上限：目前只寫「Go on」，漏做的補做不會出現在紀錄、PR 說明與回報，也沒有次數限制。先看 `finish` 的 `findings`，不是單純漏做（多做或有需求爭議）的依 `SOUL.md` 提問或列為紅線；在 `tests/unit/test_orca_bot.py` 加測試 per US3/AC1、FR-011、FR-016、SC-006 (partial)
