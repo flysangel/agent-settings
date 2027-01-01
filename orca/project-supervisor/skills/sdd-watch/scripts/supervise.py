@@ -997,16 +997,17 @@ def holds_documents(clone: Path, tip: str, files: dict[str, tuple[str, str]]) ->
     return tree_entries(clone, tip) == {**tree_entries(clone, docs_base(clone, tip)), **files}
 
 
-def commit_documents(clone: Path, tip: str | None, files: dict[str, tuple[str, str]]) -> str:
-    """A commit with these files on top of the branch, made in an index of its own: an interruption leaves nothing."""
-    base = docs_base(clone, tip)
-    lines = "".join(f"{mode} {name}\t{path}\0" for path, (mode, name) in files.items())
+def commit_files(clone: Path, base: str, parent: str, files: dict[str, tuple[str, str] | None], message: str) -> str:
+    """A commit of base with these files; None deletes one. It is made in an index of its own, so that an interruption
+    leaves nothing, and no branch is moved."""
+    gone = ("0", "0" * len(parent))
+    lines = "".join(f"{' '.join(entry or gone)}\t{path}\0" for path, entry in files.items())
     with tempfile.TemporaryDirectory() as folder:
         index = {"GIT_INDEX_FILE": str(Path(folder) / "index")}
         git(clone, "read-tree", base, env=index)
         git(clone, "update-index", "-z", "--index-info", env=index, stdin=lines.encode("utf-8", "surrogateescape"))
         tree = git(clone, "write-tree", env=index)
-    return git(clone, "commit-tree", tree, "-p", tip or base, "-m", DOCS_TITLE)
+    return git(clone, "commit-tree", tree, "-p", parent, "-m", message)
 
 
 DOCS_TITLE = "docs: 併入 constitution 與 spec"
@@ -1027,7 +1028,8 @@ def command_docs(work: Work, options) -> dict:
         raise Failure("busy", "the clone is on a branch whose commits are not in main")
     tip = branch_tip(clone, branch)
     if tip is None or not holds_documents(clone, tip, files):
-        new = commit_documents(clone, tip, files)
+        base = docs_base(clone, tip)
+        new = commit_files(clone, base, tip or base, files, DOCS_TITLE)
         if current == branch:
             git(clone, "merge", "--quiet", "--ff-only", new)
         else:
@@ -1035,6 +1037,31 @@ def command_docs(work: Work, options) -> dict:
     if current != branch:
         git(clone, "switch", "--quiet", branch)
     return {"needed": True, "branch": branch, "files": sorted(files)}
+
+
+def command_redo(work: Work, options) -> dict:
+    """The maintainer wants the spec under way in its newest version: bring that into its branch and take away the plan
+    and the tasks, so that sdd-drive begins with the plan again. What was implemented stays."""
+    work.handover
+    clone, spec = work.need_workspace(), options.spec
+    told = answered_question(work, options.question, spec, "spec-change")["covers"]["files"]
+    refuse_unsettled(clone)
+    fetch(clone)
+    tip = branch_tip(clone, spec)
+    if tip is None or current_branch(clone) != spec:
+        raise Failure("not-ready", "the clone is not on the branch of this spec")
+    files = {path: entry and tuple(entry) for path, entry in told.items()}
+    ours, changed = tree_entries(clone, tip), changed_documents(work, spec)
+    if not changed and files and all(ours.get(path) == entry for path, entry in files.items()):
+        return {"head": tip, "files": sorted(files), "changed": False}  # done before
+    if not changed or changed != told:
+        raise Failure("not-ready", "the documents are not those of the question; ask again")
+    if files.get(f"specs/{spec}/spec.md", ()) is None:
+        raise Failure("not-ready", "the maintainer deleted spec.md, so there is nothing to do again")
+    files.update({f"specs/{spec}/{name}": None for name in ("plan.md", "tasks.md")})
+    new = commit_files(clone, tip, tip, files, f"docs: {spec} 改用修改後的文件，從 plan 重做")
+    git(clone, "merge", "--quiet", "--ff-only", new)
+    return {"head": new, "files": sorted(told), "changed": True}
 
 
 def command_sync(work: Work, options) -> dict:
@@ -1199,7 +1226,9 @@ def evaluate_gate(work: Work, delivery: dict, pull: dict | None, sdd: dict) -> d
     if spec is None:
         results["content"] = content_condition(work, base, tip) if base else unknown
     else:
-        touched = sorted(p for p in changes(clone, base, tip) if is_protected(p, spec)) if base else []
+        newest = newest_documents(work, spec)  # what redo brought in is the change of the maintainer
+        touched = sorted(path for path, (_, new) in changes(clone, base, tip).items()
+                         if is_protected(path, spec) and newest.get(path, ()) != new) if base else []
         results["protected"] = unknown if not base else \
             ("fail", ", ".join(map(drive().clean_path, touched))) if touched else ("pass", "")
         for item in ("leftovers", "acceptance", "risk"):
@@ -1796,6 +1825,9 @@ def make_parser() -> Parser:
                      choices=CONFIRMABLE)
     sub.add_argument("--question", required=True, type=positive)
     text(sub, "--text")
+    sub = command("redo")
+    sub.add_argument("--spec", required=True, type=spec_name)
+    sub.add_argument("--question", required=True, type=positive)
     sub = command("ask")
     sub.add_argument("--kind", required=True, choices=KINDS)
     sub.add_argument("--spec", type=spec_name)

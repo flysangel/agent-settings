@@ -1302,3 +1302,115 @@ def test_a_changed_spec_that_github_has_merged_is_only_cleaned_up(bot):
     assert bot.ok("status")["action"] == "pr"
     bot.ok("merge", "--spec", "001-alpha")
     assert_cleaned_up(bot, "001-alpha")
+
+
+def plan_again(bot, spec: str = "001-alpha") -> None:
+    """Take a spec without plan.md and tasks.md through the steps plan and tasks."""
+    files = bot.spec_files(spec, "tasks")
+    for phase in ("plan", "tasks"):
+        step = bot.start(spec, phase)
+        name = f"specs/{spec}/{phase}.md"
+        write_tree(bot.workspace, {name: files[name] + "\nAgain.\n"})
+        git_commit_all(bot.workspace, phase)
+        assert bot.finish(step)["outcome"] == "succeeded"
+
+
+def test_a_changed_spec_is_done_again_in_the_same_pull_request(bot):
+    under_way(bot, True)
+    git_run(bot.source, "rm", "--quiet", CHECKLIST)
+    added = "specs/001-alpha/checklists/b.md"
+    commit = hand_over_documents(bot, {ALPHA: "# Feature Specification: the second version\r\n",
+                                       added: b"- [x] CHK001 a\r\n- [x] CHK002 no newline"})
+    question, before = bot.answered("spec-change", text="重做"), bot.git("rev-parse", "HEAD")
+
+    out = bot.ok("redo", "--spec", "001-alpha", "--question", question)
+
+    assert (out["files"], out["changed"]) == (sorted([ALPHA, CHECKLIST, added]), True)
+    assert out["head"] == bot.git("rev-parse", "001-alpha") == bot.git("rev-parse", "HEAD")
+    assert bot.git("rev-parse", "HEAD^") == before and bot.git("status", "--porcelain") == ""
+    folder = ["specs/001-alpha"]
+    assert bot.git("diff", "--name-only", "--no-renames", before, "HEAD").split("\n") == sorted(
+        [ALPHA, CHECKLIST, added, "specs/001-alpha/plan.md", "specs/001-alpha/tasks.md"])
+    assert tree_of(bot, "HEAD", folder) == tree_of(bot, commit, [ALPHA, added])
+    assert (bot.workspace / "src" / "001-alpha.txt").is_file()  # what was implemented stays
+    status = bot.ok("status")
+    assert (status["action"], status["sdd_drive"]["next"]["phase"], status["changed_documents"]) == ("start", "plan", [])
+    assert bot.github.prs[1]["state"] == "OPEN"
+
+    again = bot.ok("redo", "--spec", "001-alpha", "--question", question)
+    assert again == {**out, "changed": False}
+
+    plan_again(bot)
+    bot.complete("001-alpha", {"src/second.txt": "second\n"})
+    assert bot.ok("redo", "--spec", "001-alpha", "--question", question)["changed"] is False  # the new plan stays
+    assert bot.ok("status")["action"] == "deliver"
+    delivered = bot.ok("deliver", "--spec", "001-alpha")
+    assert (delivered["pr"], delivered["created"], len(bot.github.prs)) == (1, False, 1)
+    bot.judge_all("001-alpha")
+    assert set(bot.conditions().values()) == {"pass"}
+    bot.ok("merge", "--spec", "001-alpha")
+    assert tree_of(bot, "main", [ALPHA, added]) == tree_of(bot, commit, [ALPHA, added])
+
+
+def test_an_executor_may_still_not_change_the_spec(bot):
+    under_way(bot, True)
+    change_the_spec(bot)
+    bot.ok("redo", "--spec", "001-alpha", "--question", bot.answered("spec-change"))
+    assert bot.conditions()["protected"] == "pass"
+    write_tree(bot.workspace, {ALPHA: "# Feature Specification: by the executor\n"})
+    git_commit_all(bot.workspace, "not allowed")
+    assert bot.conditions()["protected"] == "fail"
+
+
+def test_redo_refuses_what_the_maintainer_did_not_choose(bot):
+    under_way(bot, False)
+    nothing = bot.answered("spec-change")  # asked before anything was changed
+    change_the_spec(bot)
+    head = bot.git("rev-parse", "HEAD")
+
+    def refused(reason: str, question: int) -> None:
+        written = bot.record_file().read_bytes()
+        bot.refused(reason, "redo", "--spec", "001-alpha", "--question", question)
+        assert bot.git("rev-parse", "001-alpha") == head and bot.record_file().read_bytes() == written
+
+    refused("not-ready", nothing)
+    refused("usage", bot.answered("merge-confirmation"))
+    waiting = bot.ask("spec-change", background="還沒有回覆？")
+    refused("not-ready", waiting)
+    bot.ok("answer", "--question", waiting, "--text", "重做")
+
+    write_tree(bot.workspace, {"left.txt": "left\n"})
+    refused("busy", waiting)
+    assert (bot.workspace / "left.txt").is_file()
+    (bot.workspace / "left.txt").unlink()
+    step = bot.start("001-alpha")
+    refused("busy", waiting)
+    bot.drive("abandon", "--id", str(step))
+    bot.git("switch", "--quiet", "main")
+    refused("not-ready", waiting)
+    bot.git("switch", "--quiet", "001-alpha")
+
+    hand_over_documents(bot, {ALPHA: "# Feature Specification: the third version\n"})
+    refused("not-ready", waiting)
+    git_run(bot.source, "rm", "--quiet", ALPHA)
+    git_commit_all(bot.source, "withdraw it")
+    bot.ok("handover")
+    refused("not-ready", bot.answered("spec-change"))
+    assert bot.git("status", "--porcelain") == ""
+
+
+@pytest.mark.parametrize("command", ["commit-tree", "merge"], ids=["a", "b"])
+@pytest.mark.parametrize("after", [False, True])
+def test_an_interrupted_redo_makes_one_commit(bot, command, after):
+    under_way(bot, False)
+    change_the_spec(bot)
+    bot.git("rm", "--quiet", "specs/001-alpha/tasks.md")  # as if there were only a plan yet
+    bot.git("commit", "--quiet", "-m", "only a plan")
+    question, before = bot.answered("spec-change"), bot.git("rev-parse", "HEAD")
+    bot._interrupt = (lambda args: args[:2] == ["git", command], after)
+    with pytest.raises(Interrupted):
+        bot.run("redo", "--spec", "001-alpha", "--question", question)
+    assert bot.git("status", "--porcelain") == ""
+    bot.ok("redo", "--spec", "001-alpha", "--question", question)
+    assert bot.git("rev-parse", "HEAD^") == before
+    assert bot.ok("status")["sdd_drive"]["next"]["phase"] == "plan"
