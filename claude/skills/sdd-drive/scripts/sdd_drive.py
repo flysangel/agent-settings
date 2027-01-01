@@ -360,7 +360,7 @@ def own_dir_state(root: Path) -> str:
         if entry.name not in OWN_FILES and not TEMP_FILE.match(entry.name):
             return "conflict"
     gitignore = folder / GITIGNORE_NAME
-    if gitignore.exists() and G().normalize_newlines(gitignore.read_bytes()) != OWN_GITIGNORE.encode("utf-8"):
+    if gitignore.exists() and G().normalize_newlines(shared(gitignore.read_bytes)) != OWN_GITIGNORE.encode("utf-8"):
         return "conflict"
     return "ours"
 

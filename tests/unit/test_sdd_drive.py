@@ -2086,6 +2086,26 @@ def test_a_changed_branch_is_restored_by_the_next_start(m, tmp_path):
     assert branch_of(root) == "001-alpha"
 
 
+def test_own_folder_check_retries_a_gitignore_being_replaced_on_windows(drive_module, tmp_path, monkeypatch):
+    m = drive_module
+    m.load_grill()
+    root = make_project(tmp_path, specs={"001-alpha": {}})
+    write_state(root, blank_state())
+    real_read_bytes = Path.read_bytes
+    refusals = [2]
+
+    def busy_read_bytes(self):
+        if self.name == ".gitignore" and refusals[0]:
+            refusals[0] -= 1
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_read_bytes(self)
+
+    monkeypatch.setattr(m, "WINDOWS", True)
+    monkeypatch.setattr(Path, "read_bytes", busy_read_bytes)
+    assert m.own_dir_state(root) == "ours"
+    assert refusals == [0]
+
+
 def test_two_starts_at_once_open_one_step(tmp_path):
     root = make_project(tmp_path, specs={"001-alpha": {}})
     command = ["uv", "run", "--quiet", str(SCRIPT), *START]
