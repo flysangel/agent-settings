@@ -98,7 +98,7 @@ US2 只新增 plugin 內的檔案與其測試，部署工具會自動帶上，�
 
 ### Tests for User Story 3
 
-- [ ] T018 [US3] 在 `tests/unit/test_deploy_agy.py` 新增衝突、備份與移除測試（FR-007、FR-008、contracts/cli.md）：只有 agy 部分有手動修改或非本工具的同名檔案時結束碼 2 且 Claude 部分也沒有寫入，反過來也一樣；兩邊都有時一起列出、數量合計；資料夾擋住 agy 檔案時結束碼 1 且兩部分都沒寫入；`--replace` 備份到 `~/.gemini/config/.agent-settings/backups/`；`remove` 只刪本專案的檔案、還原備份、沒有 `agy` 指令時也能移除、既有的 agy 全域檔案不變；只有一部分有紀錄、兩部分都沒有紀錄（`Nothing to remove.`）、摘要合計；`remove --replace` 後每個留有手動修改的部分各一行 `Modified files were kept in ...`
+- [X] T018 [US3] 在 `tests/unit/test_deploy_agy.py` 新增衝突、備份與移除測試（FR-007、FR-008、contracts/cli.md）：只有 agy 部分有手動修改或非本工具的同名檔案時結束碼 2 且 Claude 部分也沒有寫入，反過來也一樣；兩邊都有時一起列出、數量合計；資料夾擋住 agy 檔案時結束碼 1 且兩部分都沒寫入；`--replace` 備份到 `~/.gemini/config/.agent-settings/backups/`；`remove` 只刪本專案的檔案、還原備份、沒有 `agy` 指令時也能移除、既有的 agy 全域檔案不變；只有一部分有紀錄、兩部分都沒有紀錄（`Nothing to remove.`）、摘要合計；`remove --replace` 後每個留有手動修改的部分各一行 `Modified files were kept in ...`
 
 ### Implementation for User Story 3
 

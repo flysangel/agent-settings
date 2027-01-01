@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import shutil
+
+import pytest
 
 from conftest import DEFAULT_AGY_SOURCE, DEFAULT_SOURCE, snapshot, write_tree
 
@@ -236,3 +239,216 @@ def test_rules_in_the_agy_source_stop_the_install(env):
 
     assert code == 1
     assert snapshot(env.home) == {}
+
+
+# ------------------------------------------------------- US3: conflicts
+
+PLUGIN_JSON = f"{PLUGIN}/plugin.json"
+FOREIGN = "not installed by this tool"
+MODIFIED = "modified since install"
+
+
+def conflict_summary(count: int) -> str:
+    noun = "conflict" if count == 1 else "conflicts"
+    return f"{count} {noun}. Nothing was written. Re-run with --replace to overwrite (originals are backed up)."
+
+
+@pytest.mark.parametrize(
+    "existing, conflicts",
+    [
+        ({f".gemini/config/{PLUGIN_JSON}": "mine\n"}, [PREFIX + PLUGIN_JSON]),
+        ({".claude/CLAUDE.md": "mine\n"}, ["CLAUDE.md"]),
+        (
+            {".claude/CLAUDE.md": "mine\n", f".gemini/config/{PLUGIN_JSON}": "mine\n"},
+            ["CLAUDE.md", PREFIX + PLUGIN_JSON],
+        ),
+    ],
+    ids=["agy", "claude", "both"],
+)
+def test_a_foreign_file_in_one_part_blocks_both(env, existing, conflicts):
+    write_tree(env.home, existing)
+    env.install_agy()
+    before = snapshot(env.home, with_mtime=True)
+
+    code, out = env.run()
+
+    assert code == 2
+    assert out.splitlines() == [*(f"conflict  {c} ({FOREIGN})" for c in conflicts), conflict_summary(len(conflicts))]
+    assert snapshot(env.home, with_mtime=True) == before
+
+
+@pytest.mark.parametrize("args", [(), ("remove",)], ids=["update", "remove"])
+@pytest.mark.parametrize(
+    "edited, conflicts",
+    [
+        ([f".gemini/config/{RULES}"], [PREFIX + RULES]),
+        ([".claude/CLAUDE.md"], ["CLAUDE.md"]),
+        ([".claude/CLAUDE.md", f".gemini/config/{RULES}"], ["CLAUDE.md", PREFIX + RULES]),
+    ],
+    ids=["agy", "claude", "both"],
+)
+def test_a_manual_edit_in_one_part_blocks_both(env, edited, conflicts, args):
+    install_both(env)
+    write_tree(env.home, {rel: "edited by hand\n" for rel in edited})
+    write_tree(env.source, {"skills/sdd-init/SKILL.md": "v2\n"})
+    write_tree(env.agy_source, {"agent-settings/hooks.json": '{"v2": {}}\n'})
+    before = snapshot(env.home, with_mtime=True)
+
+    code, out = env.run(*args)
+
+    assert code == 2
+    assert out.splitlines() == [*(f"conflict  {c} ({MODIFIED})" for c in conflicts), conflict_summary(len(conflicts))]
+    assert snapshot(env.home, with_mtime=True) == before
+
+
+def test_an_agy_conflict_also_blocks_the_migration(env):
+    env.make_old_install()
+    env.install_agy()
+    write_tree(env.agy_target, {PLUGIN_JSON: "mine\n"})
+    before = snapshot(env.home, with_mtime=True)
+
+    code, out = env.run()
+
+    assert code == 2
+    assert env.lines(out, "migrated") == []
+    assert snapshot(env.home, with_mtime=True) == before
+
+
+@pytest.mark.parametrize("args", [(), ("--replace",)], ids=["install", "replace"])
+@pytest.mark.parametrize(
+    "existing, shown",
+    [
+        (f"{PLUGIN_JSON}/notes.txt", PREFIX + PLUGIN_JSON),  # a folder where a file goes
+        ("plugins", f"{PREFIX}plugins"),  # a file where a folder goes
+    ],
+    ids=["folder", "file"],
+)
+def test_something_in_the_way_of_agy_stops_both_parts(env, existing, shown, args):
+    write_tree(env.agy_target, {existing: "mine\n"})
+    env.install_agy()
+    before = snapshot(env.home, with_mtime=True)
+
+    env.capsys.readouterr()
+    code = env.deploy.main(list(args), source=env.source, target=env.target)
+    error = env.capsys.readouterr().err
+
+    assert code == 1
+    assert error.rstrip().endswith(f": {shown}")
+    assert snapshot(env.home, with_mtime=True) == before
+
+
+def test_a_file_that_becomes_a_folder_is_still_updated(env):
+    write_tree(env.agy_source, {"agent-settings/extra": "a file\n"})
+    env.install_agy()
+    assert env.run()[0] == 0
+    (env.agy_source / "agent-settings" / "extra").unlink()
+    write_tree(env.agy_source, {"agent-settings/extra/notes.txt": "now a folder\n"})
+
+    code, out = env.run()
+
+    assert code == 0, out
+    assert (env.agy_target / PLUGIN / "extra" / "notes.txt").read_bytes() == b"now a folder\n"
+
+
+def test_replace_backs_up_the_agy_original(env):
+    write_tree(env.agy_target, {PLUGIN_JSON: "mine\n"})
+    env.install_agy()
+
+    code, out = env.run("--replace")
+
+    assert code == 0
+    backup = f".agent-settings/backups/{PLUGIN_JSON}"
+    assert env.lines(out, "backup") == [f"backup    {PREFIX}{PLUGIN_JSON} -> {PREFIX}{backup}"]
+    assert (env.agy_target / backup).read_bytes() == b"mine\n"
+    assert deployed_to_agy(env) == AGY_FILES
+
+
+# ------------------------------------------------------- US3: remove
+
+
+@pytest.mark.parametrize("with_agy", [True, False], ids=["agy", "agy-is-gone"])
+def test_remove_restores_what_was_there_before(env, with_agy):
+    write_tree(env.home, {
+        ".gemini/GEMINI.md": "my rules\n",
+        ".gemini/config/hooks.json": '{"mine": {}}\n',
+        ".gemini/config/AGENTS.md": "my agents\n",
+        ".gemini/config/config.json": '{"mine": true}\n',
+        ".gemini/config/plugins/other/plugin.json": '{"name": "other"}\n',
+        f".gemini/config/{PLUGIN_JSON}": "original\n",
+        ".claude/settings.json": "{}\n",
+    })
+    before = snapshot(env.home)
+    env.install_agy()
+    assert env.run("--replace")[0] == 0
+    if not with_agy:
+        env.uninstall_agy()
+
+    code, out = env.run("remove")
+
+    assert code == 0
+    assert env.lines(out, "restored") == [f"restored  {PREFIX}{PLUGIN_JSON}"]
+    assert env.lines(out, "skipped") == []
+    deleted = sorted(line.split()[1] for line in env.lines(out, "deleted"))
+    assert deleted == sorted([*DEFAULT_SOURCE, *(PREFIX + rel for rel in AGY_FILES)])
+    assert out.splitlines()[-1] == f"Removed {len(DEFAULT_SOURCE) + len(AGY_FILES)} files."
+    assert snapshot(env.home) == before
+
+
+def test_remove_after_a_fresh_install_leaves_no_files(env):
+    install_both(env)
+
+    code, _ = env.run("remove")
+
+    assert code == 0
+    assert not env.target.exists()
+    assert not env.agy_target.exists()
+    code, out = env.run("remove")
+    assert code == 0
+    assert out.splitlines() == ["Nothing to remove."]
+
+
+def test_remove_with_only_the_claude_part_installed(env):
+    assert env.run()[0] == 0
+    write_tree(env.agy_target, {PLUGIN_JSON: "mine\n"})
+    env.install_agy()
+    before = snapshot(env.agy_target, with_mtime=True)
+
+    code, out = env.run("remove")
+
+    assert code == 0
+    assert out.splitlines()[-1] == f"Removed {len(DEFAULT_SOURCE)} files."
+    assert not env.target.exists()
+    assert snapshot(env.agy_target, with_mtime=True) == before
+
+
+def test_remove_with_only_the_agy_part_left(env):
+    # The state after a removal that stopped between the two parts.
+    install_both(env)
+    shutil.rmtree(env.target)
+
+    code, out = env.run("remove")
+
+    assert code == 0
+    assert out.splitlines()[-1] == f"Removed {len(AGY_FILES)} files."
+    assert not env.agy_target.exists()
+
+
+@pytest.mark.parametrize("parts", [("claude",), ("agy",), ("claude", "agy")], ids="+".join)
+def test_remove_replace_says_where_modified_files_were_kept(env, parts):
+    install_both(env)
+    files = {"claude": env.target / "CLAUDE.md", "agy": env.agy_target / RULES}
+    shown = {"claude": ".agent-settings/discarded", "agy": f"{PREFIX}.agent-settings/discarded"}
+    states = {"claude": env.state, "agy": env.agy_state}
+    for part in parts:
+        files[part].write_bytes(b"edited by hand\n")
+
+    code, out = env.run("remove", "--replace")
+
+    assert code == 0
+    total = len(DEFAULT_SOURCE) + len(AGY_FILES)
+    kept = [f"Modified files were kept in {shown[part]}." for part in parts]
+    assert out.splitlines()[-1 - len(parts):] == [f"Removed {total} files.", *kept]
+    for part, state in states.items():
+        assert not (state / "manifest.json").exists()
+        contents = [path.read_bytes() for path in state.rglob("*") if path.is_file()]
+        assert contents == ([b"edited by hand\n"] if part in parts else [])
