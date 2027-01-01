@@ -16,6 +16,7 @@ Usage:
                                  [--convergence converged|tasks-appended]
                                  [--kind <kind> --step <text> --failure-reason <text>] [--tasks <ids>]
                                                                  verify the open step and record its result
+    uv run sdd_drive.py abandon  --id <n>                        give up the open step; every change stays
     uv run sdd_drive.py test     --spec <dir>                    run the spec's test command and record it
     uv run sdd_drive.py keep-plan --spec <dir>                   record that the plan stays as it is although it did
                                                                  not get every item of plan-input.md
@@ -167,7 +168,7 @@ USAGE = (
     " [--ignore-checklists]"
     " | finish --id <n> --status completed|failed --summary <text> [--convergence converged|tasks-appended]"
     " [--kind requirements|blocked-task|tests|tooling|other --step <text> --failure-reason <text>] [--tasks <ids>]"
-    " | test --spec <dir> | keep-plan --spec <dir> | clear"
+    " | abandon --id <n> | test --spec <dir> | keep-plan --spec <dir> | clear"
 )
 MESSAGES = {
     "dependency": "sdd-drive needs the sdd-grill skill installed next to it",
@@ -825,9 +826,10 @@ def excluded(path: str) -> bool:
     return path == FEATURE_JSON or path == OWN_DIR or path.startswith(OWN_DIR + "/")
 
 
-def status_entries(root: Path, extra: tuple[str, ...] = ()) -> list[tuple[str, str]]:
+def status_entries(root: Path) -> list[tuple[str, str]]:
     """(XY, path relative to the project root) from git status, excluding feature.json and our folder."""
-    out = run_cmd(["git", "status", "--porcelain=v1", "-z", "--untracked-files=all", *extra], root)
+    # Without the optional locks git does not refresh .git/index, so status really writes nothing.
+    out = run_cmd(["git", "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"], root)
     if out.returncode != 0:
         raise OSError("git status failed")
     prefix = git_prefix(root)
@@ -979,7 +981,8 @@ def tree_hashes(root: Path, git: bool) -> dict[str, str]:
     ignored_dirs: set[str] = set()
     ignored_files: set[str] = set()
     if git:
-        done = run_cmd(["git", "status", "--porcelain=v1", "-z", "--ignored", "--untracked-files=normal"], root)
+        done = run_cmd(["git", "--no-optional-locks", "status", "--porcelain=v1", "-z", "--ignored",
+                        "--untracked-files=normal"], root)
         prefix = git_prefix(root)
         for item in done.stdout.decode("utf-8", "replace").split("\0"):
             if item.startswith("!! "):
@@ -1785,6 +1788,7 @@ ARGUMENTS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]] =
     "start": (("--spec", "--phase", "--agent", "--model", "--reason"), (), ("--ignore-checklists",)),
     "finish": (("--id", "--status", "--summary"),
                ("--convergence", "--kind", "--step", "--failure-reason", "--tasks"), ()),
+    "abandon": (("--id",), (), ()),
     "test": (("--spec",), (), ()),
     "keep-plan": (("--spec",), (), ()),
     "clear": ((), (), ()),
@@ -2216,6 +2220,27 @@ def command_finish(io: Io, options: dict) -> int:
     return io.emit(view)
 
 
+# ----------------------------------------------------------------- abandon
+
+
+def command_abandon(io: Io, options: dict) -> int:
+    """Give up the open step. Works without a readable snapshot and without plan-inputs.json: it is the only way out."""
+    root = io.root
+    read_state(root)
+    lock = take_lock(root)
+    try:
+        state = read_state(root)[0]
+        attempt = ending_attempt(state, options)
+        step = load_open_step(root, attempt)
+        git = is_git(root)
+        found = verify_always(root, step, git) if step is not None else []
+        end_attempt(root, state, attempt, "abandoned", problems=found, worktree=worktree_fingerprint(root))
+        view = ended_view(root, state, attempt, step, git)
+    finally:
+        lock.release()
+    return io.emit(view)
+
+
 # -------------------------------------------------------------------- test
 
 
@@ -2304,7 +2329,8 @@ def command_clear(io: Io, options: dict) -> int:
 # -------------------------------------------------------------------- main
 
 HANDLERS = {
-    "status": command_status, "start": command_start, "finish": command_finish, "test": command_test,
+    "status": command_status, "start": command_start, "finish": command_finish,
+    "abandon": command_abandon, "test": command_test,
     "keep-plan": command_keep_plan, "clear": command_clear,
 }
 

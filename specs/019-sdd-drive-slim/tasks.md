@@ -89,9 +89,9 @@ description: "sdd-drive 瘦身為判定與驗收的任務清單"
 
 **Independent Test**: 登記後不回報，無法開始新步驟；放棄後可重新開始，失敗次數不變、變更仍在
 
-- [ ] T024 [US3] 在 `claude/skills/sdd-drive/scripts/sdd_drive.py` 加入 `abandon`（contracts/cli.md「abandon」）：記為 `abandoned`、存 `data-model.md` 的 `Attempt.worktree`、刪除 `open-step.json` 與 `brief.md`、不動其他檔案、快照可讀時列出 `problems`
-- [ ] T025 [US3] 在 `claude/skills/sdd-drive/scripts/sdd_drive.py` 完成放棄後接續（research R6、R7）：`leftovers` 的判定、`start` 只在此時接受未提交的變更、`step-open` 附上 `open_step`
-- [ ] T026 [US3] 在 `tests/unit/test_sdd_drive.py` 加入未結束時的各指令拒絕、錯誤的 `--id`、放棄、留下的變更與之後又改動、兩個 `start` 同時執行只有一個成功的測試
+- [X] T024 [US3] 在 `claude/skills/sdd-drive/scripts/sdd_drive.py` 加入 `abandon`（contracts/cli.md「abandon」）：記為 `abandoned`、存 `data-model.md` 的 `Attempt.worktree`、刪除 `open-step.json` 與 `brief.md`、不動其他檔案、快照可讀時列出 `problems`
+- [X] T025 [US3] 在 `claude/skills/sdd-drive/scripts/sdd_drive.py` 完成放棄後接續（research R6、R7）：`leftovers` 的判定、`start` 只在此時接受未提交的變更、`step-open` 附上 `open_step`
+- [X] T026 [US3] 在 `tests/unit/test_sdd_drive.py` 加入未結束時的各指令拒絕、錯誤的 `--id`、放棄、留下的變更與之後又改動、兩個 `start` 同時執行只有一個成功的測試
 
 **Checkpoint**: 任何時候最多一個未結束的步驟
 

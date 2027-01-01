@@ -224,8 +224,8 @@ def test_stage_2_order():
 def test_report_lines_become_arguments():
     rows_ = table("Stage 2", "Report line")
     assert {key.strip("`"): row_.split("|")[2].strip(" `") for key, row_ in rows_.items()} == {
-        "status": "--status", "summary": "--summary", "convergence": "--convergence", "kind": "--kind", "step": "--step",
-        "reason": "--failure-reason", "tasks": "--tasks"}
+        "status": "--status", "summary": "--summary", "convergence": "--convergence", "kind": "--kind",
+        "step": "--step", "reason": "--failure-reason", "tasks": "--tasks"}
     for name, limit in (("summary", "1000"), ("step", "200"), ("reason", "1000")):
         assert limit in rows_[f"`{name}`"]
 
@@ -297,7 +297,8 @@ def test_stage_5_keeps_a_plan():
 
 def test_stage_6_final_report():
     has(section("Stage 6"), "state of every spec", "Why it stopped", "not a failure",
-        "agent, model, reason and `outcome`", "the items given to it", "next `/sdd-drive`", "push and check CI on both", "Notes of tasks.md")
+        "agent, model, reason and `outcome`", "the items given to it", "next `/sdd-drive`",
+        "push and check CI on both", "Notes of tasks.md")
 
 
 # ======================================================== README and the folder

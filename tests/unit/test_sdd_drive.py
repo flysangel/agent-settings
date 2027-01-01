@@ -408,7 +408,7 @@ def changed_argv(argv: list[str], **values) -> list[str]:
 
 
 @pytest.mark.parametrize("argv", [
-    [], ["nope"], ["status", "extra"], ["status", "--ignore-checklists"], ["test"], ["clear", "--all"],
+    [], ["nope"], ["status", "extra"], ["status", "--ignore-checklists"], ["test"], ["clear", "--all"], ["abandon", "--id", "1", "--force"],
     ["test", "--spec", "001-alpha", "--spec", "001-alpha"], ["keep-plan"], ["abandon"], ["abandon", "--id", "x"],
     START[:-1], [*START, "--ignore-checklists", "--ignore-checklists"],
     *[changed_argv(START, **{name: None}) for name in ("spec", "phase", "agent", "model", "reason")],
@@ -472,8 +472,8 @@ def copy_skill_without_grill(tmp_path: Path) -> Path:
     return skills / "sdd-drive" / "scripts" / "sdd_drive.py"
 
 
-@pytest.mark.parametrize("argv", [["status"], START, FINISH, ["test", "--spec", "001-alpha"],
-                                  ["keep-plan", "--spec", "001-alpha"], ["clear"]])
+@pytest.mark.parametrize("argv", [["status"], START, FINISH, ["abandon", "--id", "1"],
+                                  ["test", "--spec", "001-alpha"], ["keep-plan", "--spec", "001-alpha"], ["clear"]])
 def test_missing_sdd_grill_is_dependency_for_every_command(tmp_path, argv):
     root = make_project(tmp_path, specs={"001-alpha": {}})
     script = copy_skill_without_grill(tmp_path)
@@ -675,7 +675,8 @@ def test_held_lock_refuses_writers_but_not_status(drive_module, tmp_path):
         assert data["locked"] is True and data["next"]["action"] == "test"
         before = snapshot_without_lock(root)
         assert LOCK_REL not in before and ".specify/sdd-drive/state.json" in before
-        for argv in (START, FINISH, ["test", "--spec", "001-alpha"], ["keep-plan", "--spec", "001-alpha"], ["clear"]):
+        for argv in (START, FINISH, ["test", "--spec", "001-alpha"], ["keep-plan", "--spec", "001-alpha"], ["clear"],
+                     ["abandon", "--id", "1"]):
             result = drive(drive_module, root, *argv)
             assert (result.code, result.json["reason"]) == (1, "locked"), argv
         assert snapshot_without_lock(root) == before
@@ -1953,3 +1954,143 @@ def test_a_failure_keeps_the_next_step_there(m, tmp_path, failing):
         refused(m, root, "not-next", changed_argv(START, spec="002-beta"))
         if failing == "check":
             assert drive(m, root, "test", "--spec", "001-alpha").json["passed"] is True
+
+
+# ======================================================== an open step, and giving it up
+
+
+def abandon(m, root: Path, id: int) -> Result:
+    return drive(m, root, "abandon", "--id", str(id))
+
+
+def test_an_open_step_blocks_every_command_until_it_ends(m, tmp_path):
+    root = make_project(tmp_path, specs={"001-alpha": {"plan": True, "tasks": (3, 0)}})
+    opened = start_step(m, root, "001-alpha", "implement", "agy", "gemini").json
+    for argv in (START, changed_argv(START, phase="implement"), ["test", "--spec", "001-alpha"],
+                 ["keep-plan", "--spec", "001-alpha"], ["clear"]):
+        shown = refused(m, root, "step-open", argv)["open_step"]
+        assert shown == {key: opened[key] for key in ("id", "spec", "phase", "agent", "model", "reason", "started_at")}
+    for argv in (["finish", "--id", "7", "--status", "completed", "--summary", "s"], ["abandon", "--id", "7"]):
+        assert refused(m, root, "no-open-step", argv)["open_step"]["id"] == 1
+    assert abandon(m, root, 1).code == 0
+    assert "open_step" not in refused(m, root, "no-open-step", ["abandon", "--id", "1"])
+    assert status(m, root)["open_step"] is None
+
+
+@pytest.mark.parametrize("agent", AGENTS)
+def test_abandon_keeps_the_changes_and_counts_no_failure(m, tmp_path, agent):
+    root = make_project(tmp_path, specs={"001-alpha": {"plan": True, "tasks": (3, 0)}})
+    start_step(m, root, "001-alpha", "implement", agent)
+    replace("- [ ] T001", "- [x] T001")(root, "001-alpha", "implement")
+    write_tree(root, {"src/half.py": "x = "})
+    before, start_head = without_own(root), head_of(root)
+    result = abandon(m, root, 1)
+    assert result.code == 0, result.describe()
+    data = result.json
+    assert 0 <= data.pop("duration_seconds") < 60
+    left = [TASKS_MD, "src/half.py"]
+    assert data == {
+        "id": 1, "spec": "001-alpha", "phase": "implement", "agent": agent, "model": "sonnet",
+        "reason": "Mechanical work.", "outcome": "abandoned", "counts_as_failure": False, "summary": None,
+        "failure": None, "problems": [], "convergence": None, "findings": None, "findings_total": None,
+        "plan_input": None, "dirty": left,
+        "state_after": {"state": "implementing", "next_phase": "implement", "tasks_total": 3, "tasks_open": 2}}
+    assert (without_own(root), head_of(root)) == (before, start_head)
+    assert sorted(p.name for p in (root / ".specify/sdd-drive").iterdir()) == [".gitignore", "lock", "state.json"]
+    record = read_state(root)["attempts"][0]
+    assert (record["outcome"], record["report"]) == ("abandoned", None)
+    assert record["worktree"] == m.worktree_fingerprint(root)
+    shown = status(m, root)
+    assert (shown["dirty"], shown["leftovers"], shown["specs"][0]["failures"]) == (left, True, {})
+    assert (shown["next"]["action"], shown["next"]["retry"]) == ("start", "abandoned")
+    # The next executor goes on from there.
+    other = AGENTS[1 - AGENTS.index(agent)]
+    assert start_step(m, root, "001-alpha", "implement", other).json["continues"] is True
+    good_work(root, "001-alpha", "implement")
+    commit_all(root)
+    assert finish_step(m, root, id=1).json["reason"] == "no-open-step"  # the late report of the first executor
+    assert finish_step(m, root, id=2).json["outcome"] == "succeeded"
+
+
+def test_abandon_lists_what_no_step_may_do(m, tmp_path):
+    root = project_at(m, tmp_path, "implement", remote=True)
+    start_step(m, root, "001-alpha", "implement")
+    both(switch, write("specs/001-alpha/spec.md"), push)(root, "001-alpha", "implement")
+    data = abandon(m, root, 2).json
+    assert outcome_of(data) == ("abandoned", [
+        ("protected-changed", ["specs/001-alpha/spec.md"]), ("branch-changed", []), ("pushed", [])])
+    assert read_state(root)["attempts"][-1]["problems"] == data["problems"]
+
+
+@pytest.mark.parametrize("name", ["open-step.json", "plan-inputs.json"])
+def test_abandon_works_when_another_record_is_damaged(m, tmp_path, name):
+    root = make_project(tmp_path, specs={"001-alpha": {}})
+    start_step(m, root, "001-alpha", "plan")
+    (root / ".specify/sdd-drive" / name).write_bytes(b"{broken")
+    write_tree(root, {"specs/001-alpha/spec.md": "changed\n"})
+    assert finish_step(m, root).json["reason"] in ("snapshot-unreadable", "state-unreadable")
+    data = abandon(m, root, 1).json
+    codes = [] if name == "open-step.json" else ["protected-changed"]
+    assert (data["outcome"], [p["code"] for p in data["problems"]]) == ("abandoned", codes)
+    assert data["plan_input"] == (None if name == "open-step.json" else [])
+
+
+def test_abandon_without_git(m, tmp_path):
+    root = make_project(tmp_path, git=False, specs={"001-alpha": {}})
+    start_step(m, root, "001-alpha", "plan")
+    good_work(root, "001-alpha", "plan")
+    data = abandon(m, root, 1).json
+    assert (data["dirty"], read_state(root)["attempts"][0]["worktree"]) == ([], None)
+    assert status(m, root)["next"]["phase"] == "plan"
+    assert start_step(m, root, "001-alpha", "plan").json["continues"] is True
+
+
+@pytest.mark.parametrize("change", ["more", "other content", "committed partly"])
+def test_leftovers_that_changed_are_somebody_elses(m, tmp_path, change):
+    root = make_project(tmp_path, specs={"001-alpha": {"plan": True}})
+    start_step(m, root, "001-alpha", "tasks")
+    write_tree(root, {"a.txt": "a", "b.txt": "b"})
+    abandon(m, root, 1)
+    assert status(m, root)["leftovers"] is True
+    if change == "more":
+        write_tree(root, {"mine.txt": "x"})
+    elif change == "other content":
+        write_tree(root, {"a.txt": "mine"})
+    else:
+        git_run(root, "add", "a.txt")
+        git_run(root, "commit", "--quiet", "-m", "a")
+    assert status(m, root)["leftovers"] is False
+    refused(m, root, "dirty", changed_argv(START, phase="tasks"))
+
+
+@pytest.mark.parametrize("last", [attempt(1, phase="check", outcome="abandoned"),
+                                  attempt(1, spec="002-beta", phase="plan", outcome="abandoned")])
+def test_leftovers_belong_to_the_same_spec_and_not_to_a_check(m, tmp_path, last):
+    root = project_at(m, tmp_path, "check")
+    state = read_state(root)
+    write_tree(root, {"half.txt": "x"})
+    last = dict(last, id=2, worktree=m.worktree_fingerprint(root))
+    write_state(root, dict(state, attempts=[*state["attempts"], last]))
+    assert status(m, root)["leftovers"] is False
+    refused(m, root, "dirty", changed_argv(START, phase="check"))
+
+
+def test_a_changed_branch_is_restored_by_the_next_start(m, tmp_path):
+    root = make_project(tmp_path, specs={"001-alpha": {}})
+    start_step(m, root, "001-alpha", "plan")
+    switch(root, "001-alpha", "plan")
+    assert [p["code"] for p in abandon(m, root, 1).json["problems"]] == ["branch-changed"]
+    assert start_step(m, root, "001-alpha", "plan").code == 0
+    assert branch_of(root) == "001-alpha"
+
+
+def test_two_starts_at_once_open_one_step(tmp_path):
+    root = make_project(tmp_path, specs={"001-alpha": {}})
+    command = ["uv", "run", "--quiet", str(SCRIPT), *START]
+    running = [subprocess.Popen(command, cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE) for _ in range(4)]
+    results = [json.loads(process.communicate(timeout=120)[0].decode("utf-8")) for process in running]
+    assert sorted(process.returncode for process in running) == [0, 1, 1, 1], results
+    assert {r["reason"] for r in results if "error" in r} <= {"step-open", "locked"}
+    attempts = read_state(root)["attempts"]
+    assert [(a["id"], a["outcome"]) for a in attempts] == [(1, None)]
