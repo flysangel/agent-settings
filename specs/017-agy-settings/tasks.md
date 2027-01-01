@@ -79,7 +79,7 @@ US2 只新增 plugin 內的檔案與其測試，部署工具會自動帶上，�
 
 ### Tests for User Story 2
 
-- [ ] T015 [US2] 在 `tests/unit/test_agy_plugin.py` 新增 hook 測試（contracts/push-guard.md、research R10）：`hooks.json` 的名稱、事件、matcher、指令與 timeout 與契約相同；以平台的 shell 在 plugin 根目錄執行 `hooks.json` 內的指令，涵蓋「判斷 push」每一列、data-model.md「呼叫者的身分」每一列、`send_command_input`、`toolSummary`／`toolAction` 內的 `git push` 不算、worker 與非 worker 的無法解析輸入；輸出只含 ASCII、結束碼 0、從不輸出 `allow`、`reason` 含四項說明且不含指令原文
+- [X] T015 [US2] 在 `tests/unit/test_agy_plugin.py` 新增 hook 測試（contracts/push-guard.md、research R10）：`hooks.json` 的名稱、事件、matcher、指令與 timeout 與契約相同；以平台的 shell 在 plugin 根目錄執行 `hooks.json` 內的指令，涵蓋「判斷 push」每一列、data-model.md「呼叫者的身分」每一列、`send_command_input`、`toolSummary`／`toolAction` 內的 `git push` 不算、worker 與非 worker 的無法解析輸入；輸出只含 ASCII、結束碼 0、從不輸出 `allow`、`reason` 含四項說明且不含指令原文
 
 ### Implementation for User Story 2
 
