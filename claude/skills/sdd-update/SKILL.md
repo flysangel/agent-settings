@@ -1,14 +1,16 @@
 ---
 name: sdd-update
-description: Update the Spec Kit in the current project, brought in by /sdd-init, to the latest stable release while keeping every file the maintainer changed.
+description: Update the Spec Kit in the current project, brought in by /sdd-init, to the latest stable release for Claude and agy while keeping every file the maintainer changed.
 disable-model-invocation: true
 ---
 
 # sdd-update
 
 Update the Spec Kit that `/sdd-init` brought into the current project to the latest
-stable release. All decisions are made by the script; your job is to run it once and
-report what it printed.
+stable release. Claude and agy are updated to the same release. A project that has Spec
+Kit for Claude only also gets agy, even when it is already at the latest release, and
+agy does not need to be installed. All decisions are made by the script; your job is to
+run it once and report what it printed.
 
 Arguments: `$ARGUMENTS`
 
@@ -27,7 +29,9 @@ directory, exactly once. Do not add options and do not change directory first.
 
 Report everything the script printed, without leaving out any path:
 
-- the version change (from which version to which version)
+- the version change (from which version to which version), or, when the script says so
+  instead, that this version now supports both Claude and agy
+- the `Agy:` line, when printed
 - every `updated`, `created`, `removed`, `kept`, `staged` and `warning` line; for each
   `kept` file, also give the path of its comparison copy under `.specify/sdd-update/`
 - the `Git:` line and, when printed, the `Next:` line
@@ -38,9 +42,17 @@ If the exit code is not 0, report the reason and what the maintainer should do, 
 printed by the script, then stop. The same applies when the `uv` command does not
 exist: say that `uv` is missing and has to be installed, then stop.
 
+Exit code 4 can mean that this release of Spec Kit cannot be set up for both Claude and
+agy. Only report the reason: do NOT install the agy part in any other way, and do NOT
+run `specify` yourself.
+
+After a failed write the script has already undone its changes, unless it lists paths
+that it could not undo: report every one of them.
+
 - Do NOT run the script again.
 - Do NOT update Spec Kit in any other way, and do NOT run `specify` yourself.
-- Do NOT create or edit files under `.specify/` or any `speckit-*` skill by hand.
+- Do NOT create or edit files under `.specify/` or any `speckit-*` skill by hand, neither
+  under `.claude/skills/` nor under `.agents/skills/`.
 - When the script asks for `/sdd-init` to be run first, ask the maintainer to run it.
   Do NOT run it yourself.
 
