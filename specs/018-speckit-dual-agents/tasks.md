@@ -78,10 +78,10 @@ description: "Spec Kit 同時導入 Claude 與 agy 的任務清單"
 
 ### Tests for User Story 2
 
-- [ ] T018 [P] [US2] 在 `tests/unit/test_sdd_update.py` 加入測試：data-model.md「更新的判定」各列；補上 agy 後再執行沒有異動；版本有變時多出的 `Agy:` 行；專案較新時不補並說明；改過的檔案與維護者自己的同名 agy skill 保留並附比對副本；無法並存與同位置時沒有異動；各寫入步驟注入失敗後完全還原（改寫原本驗證留下 `applying` 的測試）；被強制結束的補上作業下次完成
-- [ ] T019 [P] [US2] 在 `tests/integration/test_sdd_update_real.py` 用真實官方工具驗證：只有 Claude 的舊版與最新版專案都補上 agy，結果的 agy 檔案與直接導入相同
-- [ ] T020 [P] [US2] 在 `tests/e2e/test_cross_platform_update.py` 驗證在一個平台更新並補上 agy 後，另一個平台 clone 的兩家檔案都可用
-- [ ] T021 [P] [US2] 在 `tests/unit/test_sdd_update_skill.py` 加入 `SKILL.md` 與 README 的檢查（contracts/skill.md 的 `sdd-update` 與共通各列）
+- [X] T018 [P] [US2] 在 `tests/unit/test_sdd_update.py` 加入測試：data-model.md「更新的判定」各列；補上 agy 後再執行沒有異動；版本有變時多出的 `Agy:` 行；專案較新時不補並說明；改過的檔案與維護者自己的同名 agy skill 保留並附比對副本；無法並存與同位置時沒有異動；各寫入步驟注入失敗後完全還原（改寫原本驗證留下 `applying` 的測試）；被強制結束的補上作業下次完成
+- [X] T019 [P] [US2] 在 `tests/integration/test_sdd_update_real.py` 用真實官方工具驗證：只有 Claude 的舊版與最新版專案都補上 agy，結果的 agy 檔案與直接導入相同
+- [X] T020 [P] [US2] 在 `tests/e2e/test_cross_platform_update.py` 驗證在一個平台更新並補上 agy 後，另一個平台 clone 的兩家檔案都可用
+- [X] T021 [P] [US2] 在 `tests/unit/test_sdd_update_skill.py` 加入 `SKILL.md` 與 README 的檢查（contracts/skill.md 的 `sdd-update` 與共通各列）
 
 ### Implementation for User Story 2
 

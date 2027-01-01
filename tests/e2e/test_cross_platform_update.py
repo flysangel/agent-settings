@@ -4,12 +4,14 @@ Runs only in the CI jobs that set SDD_CROSS_PLATFORM (see .github/workflows/ci.y
 next to tests/e2e/test_cross_platform.py and with the same variables:
 
 - SDD_CROSS_PLATFORM=produce  bring Spec Kit 1.2.6 into a new repository with
-  sdd-init and commit it; delete one .sh and commit; change one template and
-  commit; run sdd-update; commit everything. Then write a git bundle, a sorted
-  file list with modes and sdd-update's output into SDD_CROSS_PLATFORM_OWN.
+  sdd-init, turn it into an older Claude-only project and commit it; delete one
+  .sh and commit; change one template and commit; run sdd-update, which also adds
+  agy; commit everything. Then write a git bundle, a sorted file list with modes
+  and sdd-update's output into SDD_CROSS_PLATFORM_OWN.
 - SDD_CROSS_PLATFORM=verify   clone the bundle the *other* platform wrote
-  (SDD_CROSS_PLATFORM_OTHER), run Spec Kit's scripts in it without any extra step,
-  and compare the file list and sdd-update's output with this platform's.
+  (SDD_CROSS_PLATFORM_OTHER), check that both Claude and agy find their skills,
+  run Spec Kit's scripts in it without any extra step, and compare the file list
+  and sdd-update's output with this platform's.
 
 Needs the network, like tests/integration.
 """
@@ -17,13 +19,22 @@ Needs the network, like tests/integration.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from conftest import GIT_IDENTITY, init_with_version, real_run_env, run_sdd_update, run_spec_kit_scripts
+from conftest import (
+    GIT_IDENTITY,
+    init_with_version,
+    make_claude_only,
+    real_run_env,
+    run_sdd_update,
+    run_spec_kit_scripts,
+)
+from test_cross_platform import check_both_agents
 
 MODE_VARIABLE = "SDD_CROSS_PLATFORM"
 MODE = os.environ.get(MODE_VARIABLE, "")
@@ -85,8 +96,10 @@ def test_produce_updated_bundle(tmp_path, env, sdd_init, capsys):
 
     assert init_with_version(sdd_init, repo, START, sdd_init.run_official_tool) == 0, capsys.readouterr()
     capsys.readouterr()
+    make_claude_only(repo)
     git(repo, env, "add", "-A")
     git(repo, env, "commit", "--quiet", "-m", f"spec kit {START}")
+    assert git(repo, env, "ls-files", ".agents") == ""
     (repo / GONE).unlink()
     git(repo, env, "add", "-A")
     git(repo, env, "commit", "--quiet", "-m", "remove a script")
@@ -100,6 +113,9 @@ def test_produce_updated_bundle(tmp_path, env, sdd_init, capsys):
     assert "\\" not in done.stdout
     assert f"staged    {GONE} (executable bit recorded in the git index)" in done.stdout
     assert f"kept      {CHANGED} (modified; new version: .specify/sdd-update/{CHANGED}.new)" in done.stdout
+    updated = re.search(rf"^Spec Kit updated from {re.escape(START)} to ([^:\s]+):", done.stdout, re.MULTILINE)
+    assert updated, done.stdout
+    assert f"Agy: added, so both Claude and agy now use Spec Kit {updated[1]}." in done.stdout.splitlines()
 
     git(repo, env, "add", "-A")
     git(repo, env, "commit", "--quiet", "-m", "update spec kit")
@@ -131,6 +147,8 @@ def test_verify_updated_bundle_from_the_other_platform(tmp_path, env):
         if sys.platform != "win32":
             assert os.access(script, os.X_OK), script.name
     assert git(clone, env, "status", "--porcelain") == ""
+    # The agy that the other platform's update added is usable next to Claude as it is.
+    check_both_agents(clone)
 
     # No extra step between the clone and Spec Kit's own scripts.
     run_spec_kit_scripts(clone, env)

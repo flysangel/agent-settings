@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import time
 import urllib.request
@@ -23,9 +24,11 @@ from pathlib import Path
 import pytest
 
 from conftest import (
+    AGY_MANIFEST,
     GIT_IDENTITY,
     git_run,
     init_with_version,
+    make_claude_only,
     real_run_env,
     run_sdd_init,
     run_sdd_update,
@@ -63,9 +66,9 @@ def snap(root: Path, with_mtime: bool = False) -> dict:
 
 
 def spec_kit_files(root: Path) -> dict[str, bytes]:
-    """Every file under .specify/ and .claude/, by path, except the record and the comparison copies."""
+    """Every file under .specify/, .claude/ and .agents/, by path, except the record and the comparison copies."""
     result = {}
-    for top in (".specify", ".claude"):
+    for top in (".specify", ".claude", ".agents"):
         for path in sorted((root / top).rglob("*")):
             rel = path.relative_to(root).as_posix()
             if path.is_file() and rel != RECORD and not rel.startswith(".specify/sdd-update/"):
@@ -116,51 +119,51 @@ def old_project(tmp_path, env, sdd_init, capsys):
     return root
 
 
-def test_update_from_an_older_release_to_the_latest(old_project, env, tmp_path, sdd_init):
-    root = old_project
-    latest = latest_stable_on_pypi()
-    assert latest != START
-    memory_before = {k: v for k, v in snap(root).items() if k.startswith(PROTECTED)}
+def protected(root: Path) -> dict:
+    return {k: v for k, v in snap(root).items() if k.startswith(PROTECTED)}
 
-    started = time.monotonic()
-    done = run_sdd_update(root, env)
-    elapsed = time.monotonic() - started
 
-    assert done.returncode == 0, done.stderr
-    assert elapsed < 120, f"the update took {elapsed:.0f} seconds"
-    out = done.stdout.splitlines()
-    assert "\\" not in done.stdout
-    counts = {action: len([l for l in out if l.startswith(action + " ")]) for action in ("updated", "created", "removed", "kept")}
-    assert counts["kept"] == 0
-    assert counts["updated"] > 0
-    expected_summary = (
-        f"Spec Kit updated from {START} to {latest}: {counts['updated']} updated, "
-        f"{counts['created']} created, {counts['removed']} removed, 0 kept."
-    )
-    assert expected_summary in out
-    record = json.loads((root / RECORD).read_bytes())
-    assert record["speckit_version"] == latest and record["status"] == "complete"
+def skill_names(root: Path, agent_dir: str) -> set[str]:
+    return {p.name for p in (root / agent_dir / "skills").glob("speckit-*")}
 
-    # The same files as a project brought in with the latest release directly.
-    fresh = tmp_path / "fresh"
-    fresh.mkdir()
-    git(fresh, env, "init", "--quiet")  # outside a repository sdd-init would commit, which needs an identity
-    direct = run_sdd_init(fresh, env, "init")
-    assert direct.returncode == 0, direct.stderr
-    mine, theirs = spec_kit_files(root), spec_kit_files(fresh)
+
+def change_counts(out: list[str]) -> dict[str, int]:
+    return {action: len([l for l in out if l.startswith(action + " ")]) for action in ("updated", "created", "removed", "kept")}
+
+
+def claude_only_copy(source: Path, dest: Path, env: dict) -> Path:
+    """A committed copy of source as an older sdd-init left it: Spec Kit for Claude only."""
+    shutil.copytree(source, dest, symlinks=True)
+    make_claude_only(dest)
+    assert not (dest / ".agents").exists()
+    git(dest, env, "add", "-A")
+    git(dest, env, "commit", "--quiet", "-m", "claude only")
+    return dest
+
+
+def assert_same_as_direct_import(root: Path, direct: Path, memory_before: dict, sdd_init) -> None:
+    """root has the same files for both agents as the project brought in with the latest release directly."""
+    mine, theirs = spec_kit_files(root), spec_kit_files(direct)
+    assert AGY_MANIFEST in theirs and any(p.startswith(".agents/skills/speckit-") for p in theirs)
     assert sorted(mine) == sorted(theirs)
     for path in mine:
         if not path.startswith(PROTECTED):
             assert without_timestamps(mine[path]) == without_timestamps(theirs[path]), path
-    assert {k: v for k, v in snap(root).items() if k.startswith(PROTECTED)} == memory_before
+    assert protected(root) == memory_before
+    assert skill_names(root, ".claude") == skill_names(root, ".agents") != set()
 
+    record = json.loads((root / RECORD).read_bytes())
+    assert record["status"] == "complete"
+    assert record["init_options"] == {"integrations": ["claude", "agy"], "script": "sh"}
     # Every recorded hash matches the file.
     for entry in record["entries"]:
         assert sdd_init.content_hash((root / entry["path"]).read_bytes()) == entry["sha256"], entry["path"]
 
+
+def assert_nothing_left_to_do(root: Path, env: dict, latest: str, attempts: int = 1) -> None:
     git(root, env, "add", "-A")
     git(root, env, "commit", "--quiet", "-m", "update")
-    for attempt in range(5):
+    for attempt in range(attempts):
         before, before_status = snap(root, with_mtime=True), status(root)
         again = run_sdd_update(root, env)
         assert again.returncode == 0, again.stderr
@@ -170,7 +173,82 @@ def test_update_from_an_older_release_to_the_latest(old_project, env, tmp_path, 
         assert snap(root, with_mtime=True) == before
         assert status(root) == before_status == ""
 
+
+def test_update_from_an_older_release_to_the_latest(old_project, env, tmp_path, sdd_init):
+    """Also covers adding agy to Claude-only projects, sharing the one direct import.
+
+    The older project is updated twice (set up for both agents, and for Claude only), and a
+    Claude-only project already on the latest release is made from the direct import.
+    """
+    root = old_project
+    latest = latest_stable_on_pypi()
+    assert latest != START
+    old_claude_only = claude_only_copy(root, tmp_path / "old-claude-only", env)
+    memory_before = protected(root)
+
+    started = time.monotonic()
+    done = run_sdd_update(root, env)
+    elapsed = time.monotonic() - started
+
+    assert done.returncode == 0, done.stderr
+    assert elapsed < 120, f"the update took {elapsed:.0f} seconds"
+    out = done.stdout.splitlines()
+    assert "\\" not in done.stdout
+    counts = change_counts(out)
+    assert not [l for l in out if l.startswith("Agy:")]
+    assert counts["kept"] == 0
+    assert counts["updated"] > 0
+    expected_summary = (
+        f"Spec Kit updated from {START} to {latest}: {counts['updated']} updated, "
+        f"{counts['created']} created, {counts['removed']} removed, 0 kept."
+    )
+    assert expected_summary in out
+    record = json.loads((root / RECORD).read_bytes())
+    assert record["speckit_version"] == latest
+
+    # The same files as a project brought in with the latest release directly.
+    fresh = tmp_path / "fresh"
+    fresh.mkdir()
+    git(fresh, env, "init", "--quiet")  # outside a repository sdd-init would commit, which needs an identity
+    direct = run_sdd_init(fresh, env, "init")
+    assert direct.returncode == 0, direct.stderr
+    assert_same_as_direct_import(root, fresh, memory_before, sdd_init)
+    # Copied before fresh is committed or touched by anything else.
+    latest_claude_only = claude_only_copy(fresh, tmp_path / "latest-claude-only", env)
+    assert_nothing_left_to_do(root, env, latest, attempts=5)
     run_spec_kit_scripts(root, env)
+
+    # Claude only, older release: updated to the latest and agy added.
+    memory_before = protected(old_claude_only)
+    done = run_sdd_update(old_claude_only, env)
+    assert done.returncode == 0, done.stderr
+    out = done.stdout.splitlines()
+    counts = change_counts(out)
+    assert counts["kept"] == 0
+    summary = (
+        f"Spec Kit updated from {START} to {latest}: {counts['updated']} updated, "
+        f"{counts['created']} created, {counts['removed']} removed, 0 kept."
+    )
+    assert summary in out
+    assert out[out.index(summary) + 1] == f"Agy: added, so both Claude and agy now use Spec Kit {latest}."
+    assert json.loads((old_claude_only / RECORD).read_bytes())["speckit_version"] == latest
+    assert_same_as_direct_import(old_claude_only, fresh, memory_before, sdd_init)
+    assert_nothing_left_to_do(old_claude_only, env, latest)
+
+    # Claude only, already on the latest release: only agy is added.
+    memory_before = protected(latest_claude_only)
+    done = run_sdd_update(latest_claude_only, env)
+    assert done.returncode == 0, done.stderr
+    out = done.stdout.splitlines()
+    counts = change_counts(out)
+    assert counts["created"] > 0 and counts["removed"] == counts["kept"] == 0
+    assert (
+        f"Spec Kit {latest} now supports both Claude and agy: {counts['updated']} updated, "
+        f"{counts['created']} created, 0 removed, 0 kept."
+    ) in out
+    assert not [l for l in out if l.startswith("Agy:")]
+    assert_same_as_direct_import(latest_claude_only, fresh, memory_before, sdd_init)
+    assert_nothing_left_to_do(latest_claude_only, env, latest)
 
 
 def test_update_keeps_changes_and_the_result_runs_in_a_clone_made_with_autocrlf(old_project, env, tmp_path):
