@@ -14,6 +14,7 @@
 > `CLAUDE.md` 引用的 5 個 SDD skill 都已提供。
 > agy 已有相同的個人偏好與 push 攔截（spec 017），5 個 SDD skill 也能在 agy 使用（spec 020）。
 > Orca bot 的規則與 skill 也由同一行指令部署（spec 021）。
+> bot 監督到合併（spec 022）。
 
 ## 安裝與更新
 
@@ -218,6 +219,34 @@ implement 時，標 `[P]` 的任務由多個 subagent 同時執行，最多 5 �
 每份 spec 一個分支、後一份疊在前一份之上；執行者會 commit，但一律不 push。紀錄存在不入庫的 `.specify/sdd-drive/`，
 要重設請用 `clear`，不要手動刪除。前置需求：已導入 Spec Kit（`/sdd-init`）、同時部署 `sdd-grill`、`uv` 與 `git`。
 細節見 [claude/skills/sdd-drive/README.md](claude/skills/sdd-drive/README.md)。
+
+## 交給 Project Supervisor 監督
+
+spec 確認後，可以不自己輸入 `/sdd-drive`，改由 Orca bot「Project Supervisor」監督到合併。前置需求：
+
+- Orca 有這個 bot，且已用上方的安裝指令部署。
+- `gh` 已登入；專案有 `origin`，預設分支是 `main`，並設有 CI。
+- constitution 與 spec 已 commit。
+
+在 bot 的對話中告訴它專案路徑，並要它監督這個專案。這就是授權：合併門檻全部通過時，它可以在這個專案 push、開 PR 與合併。
+
+bot 會做的事：
+
+1. 文件還沒進入 `main` 時，先用獨立的 PR 併入。
+2. 依編號一次做一份 spec：從最新的 `main` 開分支，完成後開一個以 `main` 為 base 的 PR，合併後才做下一份。
+3. 在專案旁的 clone `<資料夾名稱>-bot` 工作，不改動你的專案資料夾。
+4. 每小時總回報一次，全部合併後結案回報；介入都有紀錄。
+
+非紅線的問題 3 分鐘沒有回覆就採用推薦答案並記錄；同一個卡點最多自動修補 2 次。遇到下列紅線則停下來等你，不論多久：
+
+- 你未提交的改動會受影響。
+- 保護檔被改動、分支分岔、PR 衝突或疑似機密外洩。
+- 需要修改 spec 或 constitution。
+- checklist 有未勾選的項目，或 `plan-input.md` 有尚未套用、無法判讀的項目。
+- 用量無法自動恢復、連續失敗或修補 2 次仍失敗。
+
+合併門檻沒有通過的 PR 也會保留等你確認，例如高風險改動，或 bot 自行決定過需求取捨。
+部署的檔案與專用工作目錄的細節見 [orca/README.md](orca/README.md)。
 
 ## 部署工具的結束碼
 

@@ -152,10 +152,10 @@ description: "022-bot-supervision 的任務清單"
 
 ## Phase 7: Polish & Cross-Cutting Concerns
 
-- [ ] T040 [P] 依完成的行為改寫 `orca/project-supervisor/skills/sdd-watch/README.md`（繁體中文，含 clone 與紀錄的位置；contracts/bot-content.md）
-- [ ] T041 [P] 在 `orca/README.md` 的部署檔案表加入 `scripts/supervise.py`，在不會更動的檔案加入 `records/`，並說明專用工作目錄
-- [ ] T042 [P] 在 `README.md` 說明如何把專案交給 Project Supervisor、bot 會做什麼與何時停下來
-- [ ] T043 依 `specs/022-bot-supervision/quickstart.md` 執行 `uv run --with pytest pytest`，對照其情境表補齊缺少的測試並修正失敗（`tests/unit/test_supervise.py`、`tests/unit/test_supervise_git.py`、`tests/unit/test_orca_bot.py`、`supervise.py`、`check.py`）
+- [X] T040 [P] 依完成的行為改寫 `orca/project-supervisor/skills/sdd-watch/README.md`（繁體中文，含 clone 與紀錄的位置；contracts/bot-content.md）
+- [X] T041 [P] 在 `orca/README.md` 的部署檔案表加入 `scripts/supervise.py`，在不會更動的檔案加入 `records/`，並說明專用工作目錄
+- [X] T042 [P] 在 `README.md` 說明如何把專案交給 Project Supervisor、bot 會做什麼與何時停下來
+- [X] T043 依 `specs/022-bot-supervision/quickstart.md` 執行 `uv run --with pytest pytest`，對照其情境表補齊缺少的測試並修正失敗（`tests/unit/test_supervise.py`、`tests/unit/test_supervise_git.py`、`tests/unit/test_orca_bot.py`、`supervise.py`、`check.py`）
 
 ---
 
