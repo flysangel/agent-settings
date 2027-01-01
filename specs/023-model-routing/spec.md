@@ -57,6 +57,7 @@ agy 完成的步驟沒有通過驗收，bot 改由 Claude 接手，不再讓 agy
 **Acceptance Scenarios**:
 
 1. **Given** agy 執行的步驟驗收失敗，**When** bot 重新派工，**Then** 由 Claude 執行，並記錄原因。
+2. **Given** Claude 已接手 agy 失敗的步驟，**When** 再次失敗，**Then** 接手計為同一卡點的一次修補，不重新計數。
 
 ---
 
@@ -73,6 +74,8 @@ agy 完成的步驟沒有通過驗收，bot 改由 Claude 接手，不再讓 agy
 1. **Given** 還沒有通過實測，**When** bot 派工，**Then** 全部由 Claude 執行。
 2. **Given** 實測沒有通過，**When** bot 回報，**Then** 說明原因並維持只用 Claude。
 3. **Given** 實測通過，**When** 之後派工，**Then** 依切換規則選擇。
+4. **Given** 維護者沒有要求實測，**When** bot 派工，**Then** 不自行開始實測。
+5. **Given** 實測通過後更換了 agy 的模型，**When** bot 派工，**Then** 在重新實測通過之前只使用 Claude。
 
 ---
 
@@ -94,6 +97,7 @@ agy 完成的步驟沒有通過驗收，bot 改由 Claude 接手，不再讓 agy
 - 一份 implement 同時含有機械性與高風險的任務：以風險較高的為準，整個步驟交給同一個執行者。
 - 步驟執行中用量才變低：不中途更換，下一個步驟才重新判斷。
 - 無法判斷複雜度：視為高風險。
+- Gemini 用量用完：機械性與一般的 implement 改由 Claude 執行；Claude 也不足時等待重置。
 
 ## Requirements *(mandatory)*
 
@@ -120,14 +124,16 @@ agy 完成的步驟沒有通過驗收，bot 改由 Claude 接手，不再讓 agy
 
 - **FR-005**: 每次派工前 MUST 檢查 Claude 的剩餘用量，取 5 小時與每週兩者中較少的一個。
 - **FR-006**: 剩餘未滿 50% MUST 視為偏低，未滿 20% MUST 視為不足；查不到時 MUST 視為偏低。
-- **FR-007**: 偏低或不足時，一般的 implement MUST 改派給 agy 的 Gemini。
+- **FR-007**: 偏低或不足時，一般的 implement MUST 改派給 agy 的 Gemini；Gemini 用量用完時依 FR-016。
 - **FR-008**: 不足時，plan、對照檢查與高風險的 implement MUST 改用 agy 提供的 Claude Opus；兩邊都不足時 MUST 等待重置，
   且 MUST NOT 改派給 Gemini。
 
 **失敗與啟用**
 
-- **FR-009**: agy 執行的步驟失敗一次後，MUST 改由 Claude 接手同一步驟。
-- **FR-010**: 在 agy 實際完成一份機械性的 implement 並通過驗收之前，MUST 只使用 Claude。
+- **FR-009**: agy 執行的步驟失敗一次後，MUST 改由 Claude 接手同一步驟；接手 MUST 計入 `specs/022-bot-supervision` 同一卡點最多 2 次的修補上限，
+  MUST NOT 重新計數。
+- **FR-010**: 在 agy 實際完成一份機械性的 implement 並通過驗收之前，MUST 只使用 Claude；唯一的例外是實測本身。
+  實測 MUST 由維護者明確要求才開始，結果 MUST 記在 bot 端；更換 agy 的模型後 MUST 重新實測。
 - **FR-011**: 實測沒有通過時 MUST 維持只使用 Claude，並說明原因。
 
 **專案**
@@ -139,6 +145,10 @@ agy 完成的步驟沒有通過驗收，bot 改由 Claude 接手，不再讓 agy
 
 - **FR-014**: 不論選擇哪一個執行者，驗收標準與合併門檻 MUST 相同。
 - **FR-015**: 本功能在 Windows 與 Linux MUST 有相同的行為；可自動驗證的部分 MUST 有在兩個平台的 CI 上通過的自動測試。
+
+**Gemini 用量用完**
+
+- **FR-016**: Gemini 用量用完時，機械性與一般的 implement MUST 改由 Claude 執行；Claude 剩餘未滿 20% 時 MUST 等待重置。
 
 ### Key Entities
 

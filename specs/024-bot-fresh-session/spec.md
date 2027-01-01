@@ -48,23 +48,23 @@
 
 ### User Story 3 - session 不堆積，失敗的仍可查看 (Priority: P2)
 
-通過驗收的步驟，它的 session 立刻關閉。失敗或未結束的 session 停止執行但保留到 PR 合併，讓維護者能查看原因。
+通過驗收的步驟，它的 session 立刻關閉。失敗或未結束的 session 停止執行但保留到 PR 合併或關閉，讓維護者能查看原因。
 
 **Why this priority**: 每份 spec 至少有 4 個 session，不關閉就會堆積；但全部立刻關閉會讓失敗的原因無從查看。
 
-**Independent Test**: 讓一份 spec 的其中一個步驟失敗一次後完成，確認通過的 session 都已關閉、失敗的仍可查看，且 PR 合併後全部關閉。
+**Independent Test**: 讓一份 spec 的其中一個步驟失敗一次後完成，確認通過的 session 都已關閉、失敗的仍可查看，且 PR 合併或關閉後全部關閉。
 
 **Acceptance Scenarios**:
 
 1. **Given** 步驟通過驗收，**When** bot 登記結果，**Then** 立刻關閉該步驟的 session。
 2. **Given** 步驟失敗或未結束，**When** bot 處理，**Then** 停止該 session 的執行但保留它。
-3. **Given** 一份 spec 有保留的 session，**When** 它的 PR 合併，**Then** 關閉這些 session。
+3. **Given** 一份 spec 有保留的 session，**When** 它的 PR 合併或關閉，**Then** 關閉這些 session。
 
 ### Edge Cases
 
 - plan、tasks 或對照檢查用完 context：這些步驟沒有完成任何任務，視為沒有進展，計入同一卡點的上限。
 - 執行者說步驟已完成但驗收不符：視為失敗，保留該 session，重做時開新的。
-- PR 一直沒有合併：保留的 session 繼續保留，直到 PR 合併。
+- PR 一直沒有合併也沒有關閉：保留的 session 繼續保留，直到 PR 合併或關閉。
 
 ## Requirements *(mandatory)*
 
@@ -81,11 +81,12 @@
 
 - **FR-005**: 步驟中途用完 context 時，bot MUST 開新的 session 從未完成的任務接續，且 MUST NOT 重做已完成的任務。
 - **FR-006**: 該輪至少多完成一項任務時 MUST NOT 計為失敗；沒有任何進展時 MUST 計入同一卡點最多 2 次的上限，超過時 MUST 停下來等維護者。
+  有進展而接續時 MUST 由同一家執行，不適用 `specs/023-model-routing` 的失敗接手；該家用量用完時依它的用量規則。
 
 **結束後的處理**
 
 - **FR-007**: 步驟通過驗收後，bot MUST 立刻關閉它的 session。
-- **FR-008**: 步驟失敗或未結束時，bot MUST 停止該 session 的執行並保留它，在該 spec 的 PR 合併後 MUST 關閉。
+- **FR-008**: 步驟失敗或未結束時，bot MUST 停止該 session 的執行並保留它，在該 spec 的 PR 合併或關閉後 MUST 關閉。
 
 **共通**
 
@@ -104,10 +105,10 @@
 - **SC-001**: bot 監督期間，執行過兩個以上步驟的 session 數為 0。
 - **SC-002**: 接續時重做的已完成任務數為 0。
 - **SC-003**: 有進展卻因用完 context 而停下來等維護者的次數為 0。
-- **SC-004**: 一份 spec 的 PR 合併後，仍未關閉的該 spec session 數為 0。
-- **SC-005**: PR 合併前，維護者能查看的失敗或未結束 session 比例為 100%。
+- **SC-004**: 一份 spec 的 PR 合併或關閉後，仍未關閉的該 spec session 數為 0。
+- **SC-005**: PR 合併或關閉前，維護者能查看的失敗或未結束 session 比例為 100%。
 
 ## Assumptions
 
-- 依賴 `specs/022-bot-supervision`；同一卡點最多 2 次的上限與停下來等維護者的規則沿用該 spec。
+- 依賴 `specs/022-bot-supervision` 與 `specs/023-model-routing`；同一卡點最多 2 次的上限與停下來等維護者的規則沿用 `specs/022-bot-supervision`。
 - 只適用於 Orca bot 監督的工作。
