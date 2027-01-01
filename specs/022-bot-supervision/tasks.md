@@ -63,10 +63,10 @@ description: "022-bot-supervision 的任務清單"
 
 ### Tests for User Story 1
 
-- [ ] T009 [P] [US1] 在 `tests/unit/test_supervise_git.py` 加測試：`docs`（research R3，含 `needed: false`、`source-dirty`、`docs-conflict`）、`sync`、`deliver`（clone 內 `git push origin` 失敗而 `deliver` 成功、`remote-changed`、`diverged`、`pr-open`、不重複開 PR、已關閉的 PR、PR 說明的內容）、`merge`（squash、merge、rebase 三種，每一步中斷後重跑，分支清理完成且 `main` 最新）
-- [ ] T010 [P] [US1] 在 `tests/unit/test_supervise.py` 加測試：`status` 的各個 `action`（contracts/cli.md，提問、`wait`、`plan-input`、`checklists` 與 `final-report` 除外）、`dispatch`、`judge`、`confirm`，以及 `gate` 的每一項分別不通過、查不到、`pending`、`needed` 或 commit 已改變時都不合併（contracts/merge-gate.md，含文件 PR 的 `content`）
-- [ ] T011 [P] [US1] 在 `tests/unit/test_orca_bot.py` 更新與新增測試：受管理的檔案清單加入 `scripts/supervise.py`；有交付紀錄時執行者結束或等待輸入喚醒一次、超過 30 分鐘但有進展不喚醒、沒有進展喚醒一次、紀錄無法讀取第二次才喚醒、停止追蹤後不喚醒；沒有紀錄時維持原行為（contracts/cli.md「check.py 的喚醒條件」）；`SOUL.md` 與底稿的差異依 contracts/bot-content.md 更新（本階段只含 T019 的部分）；`SKILL.md` 含該契約「skills/sdd-watch」的第 1、2、3、6、7、9 項
-- [ ] T012 [P] [US1] 在 `tests/unit/test_claude_md.py` 加測試：Git 段第三條含 Project Supervisor 的例外與「執行步驟的 agent 一律不 push」，段落仍是三條（contracts/bot-content.md）
+- [X] T009 [P] [US1] 在 `tests/unit/test_supervise_git.py` 加測試：`docs`（research R3，含 `needed: false`、`source-dirty`、`docs-conflict`）、`sync`、`deliver`（clone 內 `git push origin` 失敗而 `deliver` 成功、`remote-changed`、`diverged`、`pr-open`、不重複開 PR、已關閉的 PR、PR 說明的內容）、`merge`（squash、merge、rebase 三種，每一步中斷後重跑，分支清理完成且 `main` 最新）
+- [X] T010 [P] [US1] 在 `tests/unit/test_supervise.py` 加測試：`status` 的各個 `action`（contracts/cli.md，提問、`wait`、`plan-input`、`checklists` 與 `final-report` 除外）、`dispatch`、`judge`、`confirm`，以及 `gate` 的每一項分別不通過、查不到、`pending`、`needed` 或 commit 已改變時都不合併（contracts/merge-gate.md，含文件 PR 的 `content`）
+- [X] T011 [P] [US1] 在 `tests/unit/test_orca_bot.py` 更新與新增測試：受管理的檔案清單加入 `scripts/supervise.py`；有交付紀錄時執行者結束或等待輸入喚醒一次、超過 30 分鐘但有進展不喚醒、沒有進展喚醒一次、紀錄無法讀取第二次才喚醒、停止追蹤後不喚醒；沒有紀錄時維持原行為（contracts/cli.md「check.py 的喚醒條件」）；`SOUL.md` 與底稿的差異依 contracts/bot-content.md 更新（本階段只含 T019 的部分）；`SKILL.md` 含該契約「skills/sdd-watch」的第 1、2、3、6、7、9 項
+- [X] T012 [P] [US1] 在 `tests/unit/test_claude_md.py` 加測試：Git 段第三條含 Project Supervisor 的例外與「執行步驟的 agent 一律不 push」，段落仍是三條（contracts/bot-content.md）
 
 ### Implementation for User Story 1
 

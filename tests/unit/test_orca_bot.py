@@ -1,13 +1,17 @@
-"""The bot content under orca/project-supervisor/. No test runs uv, git or gh, or needs the network."""
+"""The bot content under orca/project-supervisor/. No test runs uv, gh or orca, or needs the network; git runs only
+in the temporary clone of a supervised project."""
 
 from __future__ import annotations
 
 import importlib.util
 import json
 import re
+import shutil
 import subprocess
 import sys
+import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
@@ -62,7 +66,15 @@ class Watch:
         self.gh_exit = 0
         self.head = "a" * 40
         self.calls: list[tuple[tuple, dict]] = []
+        self.clone = None  # the clone of a supervised project; git really runs there
+        self.agents: object = []  # what orca lists
+        self.orca_problem: object = None  # "missing", an exit code, a str to print or an exception
+        self.real_run = subprocess.run
+        self.records = tmp_path / "records"
         monkeypatch.setattr(self.module, "STATE_FILE", self.state_file)
+        supervise = getattr(self.module, "supervise", None)
+        if supervise is not None:  # the tests never see the real records
+            monkeypatch.setattr(supervise, "RECORDS", self.records)
         monkeypatch.setattr(subprocess, "run", self.fake_run)
 
     @staticmethod
@@ -71,12 +83,51 @@ class Watch:
         return path
 
     def fake_run(self, cmd, **kwargs):
+        name = Path(cmd[0]).stem.lower()  # supervise.py passes the full path of the command
+        if name == "git" and "worktree" in cmd and "list" in cmd:
+            folder = Path(kwargs["cwd"]).resolve().as_posix()
+            answer, code = f"worktree {folder}\nHEAD {self.head}\nbranch refs/heads/main\n\n", 0
+        elif name == "git" and self.clone and Path(kwargs["cwd"]).resolve() == self.clone:
+            self.calls.append((tuple(cmd), kwargs))
+            return self.real_run(cmd, **kwargs)
+        elif name == "git":
+            answer, code = self.head + "\n", 0
+        elif name == "uv":
+            answer, code = self.status, 0
+        elif name == "gh":
+            answer, code = self.gh_answer(cmd), self.gh_exit
+        elif name == "orca":
+            answer, code = self.orca_answer()
+        else:
+            raise AssertionError(f"unexpected command {cmd}")
         self.calls.append((tuple(cmd), kwargs))
-        answer, code = {"uv": (self.status, 0), "git": (self.head + "\n", 0), "gh": (self.prs, self.gh_exit)}[cmd[0]]
         if isinstance(answer, Exception):
             raise answer
-        text = answer if isinstance(answer, str) else json.dumps(answer, ensure_ascii=False)
-        return subprocess.CompletedProcess(cmd, code, stdout=text, stderr="")
+        out = answer if isinstance(answer, str) else json.dumps(answer, ensure_ascii=False)
+        empty = ""
+        if not kwargs.get("text"):
+            out, empty = out.encode("utf-8"), b""
+        return subprocess.CompletedProcess(cmd, code, stdout=out, stderr=empty)
+
+    def gh_answer(self, cmd):
+        if not isinstance(self.prs, list):
+            return self.prs
+        if "view" in cmd:
+            return next((p for p in self.prs if str(p["number"]) in cmd or p.get("headRefName") in cmd), "")
+        if "--head" in cmd:
+            branch = cmd[cmd.index("--head") + 1]
+            return [p for p in self.prs if p.get("headRefName") == branch]
+        return self.prs
+
+    def orca_answer(self):
+        problem = self.orca_problem
+        if problem == "missing":
+            return FileNotFoundError("orca"), 0
+        if isinstance(problem, int):
+            return "", problem
+        if problem is not None:
+            return problem, 0
+        return {"ok": True, "result": {"agents": self.agents}}, 0
 
     def check(self, project=None) -> int:
         code = self.module.main([str(project or self.project)])
@@ -250,6 +301,261 @@ def test_the_state_file_is_ignored_by_git():
     assert "orca/project-supervisor/skills/sdd-watch/state.json" in lines
 
 
+# ---------------------------------------------------------------- a supervised project
+
+SPEC = "001-登入"
+SESSION = "session-1"
+TASKS = "- [x] T001 a\n- [ ] T002 b\n"
+
+
+class Supervised(Watch):
+    """A project with a record of a handover and a real git repository as its clone."""
+
+    def __init__(self, tmp_path, monkeypatch, capsys):
+        super().__init__(tmp_path, monkeypatch, capsys)
+        self.supervise = self.module.supervise
+        clone = self.project.parent / f"{self.project.name}-bot"
+        write_tree(clone, {f"specs/{SPEC}/spec.md": "# 登入\n"})
+        self.clone = clone.resolve()
+        self.git("init", "--quiet", "--initial-branch=main")
+        self.git("config", "agentsettings.source", str(self.project.resolve()))
+        # Not in the status of git, so a change of the tasks is nothing but a change of the tasks.
+        (self.clone / ".git" / "info").mkdir(exist_ok=True)
+        (self.clone / ".git" / "info" / "exclude").write_bytes(b"tasks.md\n")
+        (self.clone / "specs" / SPEC / "tasks.md").write_bytes(TASKS.encode("utf-8"))
+        self.git("add", "-A")
+        self.commit("start")
+
+        real_which, missing = shutil.which, self
+
+        def which(name, *args, **kwargs):
+            if Path(name).stem == "git":
+                return real_which(name, *args, **kwargs)
+            if name == "orca" and missing.orca_problem == "missing":
+                return None
+            return str(tmp_path / "bin" / name)
+
+        monkeypatch.setattr(self.supervise.shutil, "which", which)
+        drive = REPO_ROOT / "claude" / "skills" / "sdd-drive" / "scripts" / "sdd_drive.py"
+        monkeypatch.setattr(self.supervise, "drive_path", lambda: drive)
+
+        real_time, self.offset = time.time, 0.0
+        monkeypatch.setattr(self.module.time, "time", lambda: real_time() + self.offset)
+
+        self.events: list[dict] = []
+        self.path = self.supervise.record_path(self.project.resolve())
+        self.event("handover", source=str(self.project.resolve()), workspace=str(self.clone),
+                   commit=self.git("rev-parse", "HEAD"), specs=[SPEC])
+        self.agent("working")
+
+    def git(self, *args: str) -> str:
+        done = self.real_run(["git", *args], cwd=self.clone, check=True, capture_output=True)
+        return done.stdout.decode("utf-8").strip()
+
+    def commit(self, message: str) -> None:
+        self.git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false",
+                 "commit", "--quiet", "--allow-empty", "-m", message)
+
+    def event(self, kind: str, **fields) -> None:
+        self.events.append({"v": 1, "id": len(self.events) + 1, "at": ago(0), "type": kind, **fields})
+        self.records.mkdir(exist_ok=True)
+        lines = "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in self.events)
+        self.path.write_bytes(lines.encode("utf-8"))
+
+    def dispatch(self, step_id: int = 2) -> None:
+        self.event("dispatch", spec=SPEC, phase="tasks", step=step_id, agent="claude", model=None,
+                   session=SESSION, reason=None)
+
+    def deliver(self) -> None:
+        self.event("delivery", branch=SPEC, spec=SPEC, pr=7, head=self.git("rev-parse", "HEAD"))
+
+    def agent(self, state: str | None) -> None:
+        other = {"orcaSessionId": "another", "state": "done"}
+        self.agents = [other] if state is None else [other, {"orcaSessionId": SESSION, "state": state}]
+
+    def at(self, minutes: float) -> int:
+        """Look when this many minutes have passed since the start of the test."""
+        self.offset = minutes * 60
+        return self.check()
+
+    def ran(self, name: str) -> list[tuple[tuple, dict]]:
+        return [(cmd, kwargs) for cmd, kwargs in self.calls if Path(cmd[0]).stem.lower() == name]
+
+
+@pytest.fixture
+def supervised(tmp_path, monkeypatch, capsys):
+    return Supervised(tmp_path, monkeypatch, capsys)
+
+
+@pytest.mark.parametrize("state", ["done", "blocked", "waiting", None], ids=["done", "blocked", "waiting", "gone"])
+def test_a_worker_that_ended_or_waits_for_input_wakes_once(supervised, state):
+    supervised.dispatch()
+    supervised.status = step(ago(0))
+    supervised.agent(state)
+    assert [supervised.check() for _ in range(3)] == [WAKE, QUIET, QUIET]
+    supervised.age_last_wake(100)
+    assert supervised.check() == QUIET
+    assert any(cmd[1:] == ("agent", "list", "--json") for cmd, _ in supervised.ran("orca"))
+
+
+def test_a_working_worker_does_not_wake_and_its_next_end_wakes_again(supervised):
+    supervised.dispatch()
+    supervised.status = step(ago(0))
+    assert [supervised.check(), supervised.check()] == [QUIET, QUIET]
+    supervised.agent("waiting")
+    assert [supervised.check(), supervised.check()] == [WAKE, QUIET]
+    supervised.agent("working")
+    assert [supervised.check(), supervised.check()] == [QUIET, QUIET]
+    supervised.agent("waiting")
+    assert [supervised.check(), supervised.check()] == [WAKE, QUIET]
+
+
+@pytest.mark.parametrize("problem", [
+    "missing", 1, "not json", '{"ok": false}', subprocess.TimeoutExpired("orca", 45), "no-dispatch", "old-dispatch",
+], ids=["missing", "exit", "garbage", "not-ok", "timeout", "no-dispatch", "dispatch-of-an-earlier-step"])
+def test_an_unknown_worker_wakes_only_without_progress(supervised, problem):
+    if problem == "old-dispatch":
+        supervised.dispatch(step_id=1)
+    elif problem != "no-dispatch":
+        supervised.dispatch()
+    if problem in ("no-dispatch", "old-dispatch"):
+        supervised.agent(None)
+    else:
+        supervised.orca_problem = problem
+    supervised.status = step(ago(0))
+    assert [supervised.at(0), supervised.at(0), supervised.at(29)] == [QUIET, QUIET, QUIET]
+    assert [supervised.at(31), supervised.at(32)] == [WAKE, QUIET]
+    supervised.age_last_wake(100)
+    assert supervised.check() == QUIET
+
+
+def new_commit(supervised):
+    supervised.commit("progress")
+
+
+def new_file(supervised):
+    (supervised.clone / "新的.py").write_bytes(b"a\n")
+    supervised.status = {**supervised.status, "dirty": ["程式.py", "新的.py"]}
+
+
+def longer_file(supervised):
+    (supervised.clone / "程式.py").write_bytes(b"one\ntwo\n")
+
+
+def more_tasks(supervised):
+    (supervised.clone / "specs" / SPEC / "tasks.md").write_bytes(
+        TASKS.replace("[ ]", "[x]").encode("utf-8") + b"- [x] T003 c\n")
+
+
+@pytest.mark.parametrize("progress", [new_commit, new_file, longer_file, more_tasks])
+def test_a_long_step_with_progress_does_not_wake_until_the_progress_ends(supervised, progress):
+    supervised.dispatch()
+    (supervised.clone / "程式.py").write_bytes(b"one\n")
+    supervised.status = {**step(ago(0)), "dirty": ["程式.py"]}
+    assert supervised.at(0) == QUIET
+    progress(supervised)
+    assert [supervised.at(10), supervised.at(35)] == [QUIET, QUIET]  # older than 30 minutes, changed 25 ago
+    assert [supervised.at(45), supervised.at(46)] == [WAKE, QUIET]
+    supervised.age_last_wake(100)
+    assert supervised.check() == QUIET
+
+
+def test_running_tests_wake_once_after_30_minutes_from_their_start(supervised):
+    supervised.status = locked_by_tests(ago(0))
+    assert [supervised.at(0), supervised.at(29)] == [QUIET, QUIET]
+    assert [supervised.at(31), supervised.at(32)] == [WAKE, QUIET]
+    supervised.age_last_wake(100)
+    assert supervised.check() == QUIET
+    supervised.offset = 0
+    supervised.status = locked_by_tests(ago(31))  # another run, seen for the first time
+    assert [supervised.check(), supervised.check()] == [WAKE, QUIET]
+    assert supervised.ran("orca") == []
+
+
+def test_a_change_of_the_status_or_of_the_delivered_pr_wakes_on_the_second_look(supervised):
+    other = pr(number=8, headRefName="other", statusCheckRollup=[{"conclusion": "", "status": "IN_PROGRESS"}])
+    mine = pr(headRefName=SPEC, statusCheckRollup=[{"conclusion": "", "status": "IN_PROGRESS"}])
+    supervised.deliver()
+    supervised.prs = [mine, other]
+    assert [supervised.check() for _ in range(3)] == [QUIET, WAKE, QUIET]
+
+    supervised.prs = [mine, {**other, "statusCheckRollup": [{"conclusion": "FAILURE"}]}]
+    assert [supervised.check(), supervised.check()] == [QUIET, QUIET]
+
+    supervised.prs = [{**mine, "statusCheckRollup": [{"conclusion": "SUCCESS"}]}, supervised.prs[1]]
+    assert [supervised.check() for _ in range(3)] == [QUIET, WAKE, QUIET]
+
+    supervised.status = idle(next={"action": "start", "spec": SPEC, "phase": "implement"})
+    assert [supervised.check() for _ in range(3)] == [QUIET, WAKE, QUIET]
+    assert supervised.ran("orca") == []
+    assert all(Path(kwargs["cwd"]).resolve() == supervised.clone
+               for name in ("uv", "gh") for _, kwargs in supervised.ran(name))
+    assert supervised.ran("uv") and supervised.ran("gh")
+
+
+def test_a_damaged_record_wakes_once_on_the_second_look(supervised):
+    supervised.path.write_bytes(b"not a record\n")
+    assert [supervised.check() for _ in range(3)] == [QUIET, WAKE, QUIET]
+    supervised.age_last_wake(100)
+    assert supervised.check() == QUIET
+    assert supervised.path.read_bytes() == b"not a record\n"
+
+
+def test_a_stopped_project_never_wakes(supervised):
+    supervised.dispatch()
+    supervised.event("stop", reason="done")
+    supervised.agent("done")
+    for status in (idle(), step(ago(31)), locked_by_tests(ago(31)), "not json"):
+        supervised.status = status
+        assert [supervised.check(), supervised.check()] == [QUIET, QUIET]
+    assert supervised.ran("uv") == []
+
+
+def test_a_project_without_its_own_record_is_watched_as_before(supervised):
+    supervised.status = step(ago(31))
+    assert [supervised.check(supervised.other), supervised.check(supervised.other)] == [WAKE, QUIET]
+    assert supervised.ran("orca") == []
+    assert all(Path(kwargs["cwd"]).resolve() == supervised.other.resolve() for _, kwargs in supervised.calls)
+
+
+READING_GIT = {"cat-file", "config", "diff", "for-each-ref", "log", "ls-files", "ls-tree", "rev-list", "rev-parse",
+               "show", "status", "symbolic-ref", "worktree"}
+
+
+def test_the_project_and_the_clone_are_only_read(supervised):
+    supervised.dispatch()
+    supervised.deliver()
+    supervised.prs = [pr(headRefName=SPEC)]
+    (supervised.clone / "程式.py").write_bytes(b"one\n")
+
+    def everything():
+        return [snapshot(folder, with_mtime=True)
+                for folder in (supervised.project, supervised.clone, supervised.records)]
+
+    before = everything()
+    for status in (idle(), step(ago(0)), step(ago(31)), locked_by_tests(ago(0)), "not json"):
+        supervised.status = {**status, "dirty": ["程式.py"]} if isinstance(status, dict) else status
+        for state in ("working", "done"):
+            supervised.agent(state)
+            supervised.check()
+            supervised.check()
+    assert everything() == before
+    for cmd, kwargs in supervised.calls:
+        name, args = Path(cmd[0]).stem.lower(), list(cmd[1:])
+        assert kwargs["env"]["GIT_OPTIONAL_LOCKS"] == "0"
+        if name == "git":
+            while args[0].startswith("-"):
+                del args[:2 if args[0] in ("-c", "-C") else 1]
+            assert args[0] in READING_GIT, cmd
+            assert args[0] != "worktree" or args[1] == "list", cmd
+        elif name == "gh":
+            assert args[:2] in (["pr", "list"], ["pr", "view"], ["pr", "checks"]), cmd
+        elif name == "orca":
+            assert args == ["agent", "list", "--json"], cmd
+        else:
+            assert name == "uv" and args[0] == "run" and args[1].endswith("sdd_drive.py") and args[2:] == ["status"]
+
+
 # ---------------------------------------------------------------- the content of the repo
 
 BOT = REPO_ROOT / "orca" / "project-supervisor"
@@ -266,7 +572,8 @@ PRIVATE = {
 
 def test_the_bot_has_exactly_the_managed_files():
     names = ["README.md", "project-supervisor/SOUL.md"]
-    names += [f"project-supervisor/skills/sdd-watch/{name}" for name in ("README.md", "SKILL.md", "scripts/check.py")]
+    names += [f"project-supervisor/skills/sdd-watch/{name}" for name in (
+        "README.md", "SKILL.md", "scripts/check.py", "scripts/supervise.py")]
     assert sorted(CONTENT) == [f"orca/{name}" for name in names]
 
 
@@ -299,7 +606,15 @@ def test_the_rules_are_the_baseline_with_the_agreed_changes():
     assert "skills/sdd-watch/SKILL.md" in soul
     # Everything else is word for word the baseline: title, purpose, heading, take-over line and first item.
     changed = {line for line in baseline.splitlines() if line.strip()} - set(soul.splitlines())
-    assert len(changed) == 6  # the separator and the second title count as two
+    # 6 lines differ since 021 (the separator and the second title count as two); 022 rewrites these 6 as well.
+    rewritten = ("- **照 `sdd-drive` skill", "- **一個 Spec 一個 PR**", "- **保持工作區乾淨**", "4. 任務清單",
+                 "5. 若過程中", "確認無問題後")
+    for start in rewritten:
+        assert any(line.startswith(start) for line in changed), start
+    assert len(changed) == 12
+    for phrase in ("sdd_drive.py", "專用工作目錄", "依編號", "最新的 `main`", "不得 push", "高風險", "另一家",
+                   "需求取捨"):
+        assert phrase in soul, phrase
     headings = [line for line in soul.splitlines() if line.startswith("#")]
     assert [line for line in headings if line.startswith("# ")] == ["# Project Supervisor"]
     assert not any("never" in line.lower() for line in headings)
@@ -318,5 +633,31 @@ def test_the_skill_is_english_and_has_a_chinese_readme():
     assert re.search(r"[\u4e00-\u9fff]{4}", readme)
 
 
-def test_check_py_declares_no_dependencies():
-    assert "# dependencies = []\n" in CHECK_PY.read_text(encoding="utf-8")
+@pytest.mark.parametrize("needed", [
+    # 1 take over, 2 hand out a step
+    "handover", "*/3 * * * *", "--precheck-timeout 120", "--runs-in chat", "check.py", "orca agent launch",
+    "--agent claude", "--retry-launch", "dispatch",
+    # 3 accept a step, 6 uncommitted changes, 7 merge, 9 nothing to do
+    "SDD-REPORT", "finish", "abandon", "intervene", "gh pr merge", "git push", "NO_REPLY",
+])
+def test_the_skill_covers_the_steps_of_the_supervisor(needed):
+    assert needed in (SKILL / "SKILL.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("action", [
+    "worker-running", "worker-ended", "worker-unknown", "testing", "pr", "docs", "dirty", "deliver", "sync",
+    "not-handed-over-spec", "start", "test", "blocked",
+])
+def test_the_skill_says_what_to_do_for_each_action(action):
+    assert f"`{action}`" in (SKILL / "SKILL.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("command", ["gh pr merge", "git push"])
+def test_the_skill_forbids_merging_and_pushing_by_hand(command):
+    blocks = re.split(r"\n\s*\n", (SKILL / "SKILL.md").read_text(encoding="utf-8"))
+    assert any(command in block and re.search(r"\b(not|never)\b", block, re.IGNORECASE) for block in blocks)
+
+
+@pytest.mark.parametrize("name", ["check.py", "supervise.py"])
+def test_the_scripts_declare_no_dependencies(name):
+    assert "# dependencies = []\n" in (SKILL / "scripts" / name).read_text(encoding="utf-8")

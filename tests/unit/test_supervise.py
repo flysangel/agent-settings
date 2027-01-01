@@ -12,13 +12,14 @@ import hashlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from conftest import START_TIME, SUPERVISE_PY
+from conftest import START_TIME, SUPERVISE_PY, snapshot, write_tree
 
 # --------------------------------------------------------------------- helpers
 
@@ -322,3 +323,441 @@ def test_the_script_declares_no_dependencies_and_imports_only_the_standard_libra
             assert node.level == 0, f"relative import in line {node.lineno}"
             imported.add(node.module.split(".")[0])
     assert imported - sys.stdlib_module_names - {"__future__"} == set()
+
+
+# ---------------------------------------------------- helpers of the commands
+
+SPEC_CONDITIONS = ["complete", "tests", "ci", "platforms", "pull-request", "protected", "secrets", "leftovers",
+                   "acceptance", "risk", "decisions"]
+DOCS_CONDITIONS = ["ci", "platforms", "pull-request", "secrets", "content"]
+CONFIRMABLE = {"protected", "secrets", "leftovers", "acceptance", "risk", "decisions"}
+
+
+def unchanged_by(bot) -> tuple:
+    """Everything `status` must leave as it is: the maintainer's folder, the clone and the records."""
+    return snapshot(bot.source), snapshot(bot.workspace), snapshot(bot.records)
+
+
+def read_status(bot, action: str) -> dict:
+    before = unchanged_by(bot)
+    out = bot.ok("status")
+    assert unchanged_by(bot) == before, action
+    assert out["action"] == action, out
+    return out
+
+
+def next_step(status: dict) -> tuple:
+    return status["sdd_drive"]["next"]["spec"], status["sdd_drive"]["next"]["phase"]
+
+
+def commit_clone(bot, files: dict[str, str], message: str = "more") -> str:
+    """A commit in the clone on its current branch, not delivered."""
+    write_tree(bot.workspace, files)
+    bot.git("add", "-A")
+    bot.git("commit", "--quiet", "-m", message)
+    return bot.git("rev-parse", "HEAD")
+
+
+def push_branch(bot, branch: str) -> None:
+    """Move the branch on origin, and so the head of its pull request, to the one of the clone."""
+    bot.git("push", "--quiet", "--force", str(bot.origin), f"{branch}:refs/heads/{branch}")
+
+
+def gate(bot, target: str = "001-alpha") -> dict:
+    about = ["--docs"] if target == "docs" else ["--spec", target]
+    return bot.ok("gate", *about)
+
+
+def condition(bot, name: str, target: str = "001-alpha") -> dict:
+    (found,) = [c for c in gate(bot, target)["conditions"] if c["name"] == name]
+    return found
+
+
+def assert_not_merged(bot, expected: dict[str, str], target: str = "001-alpha") -> None:
+    """The conditions have these results, the gate does not pass and `merge` does not merge."""
+    out = gate(bot, target)
+    results = {c["name"]: c["result"] for c in out["conditions"]}
+    assert {name: results[name] for name in expected} == expected, out
+    assert out["passed"] is False
+    about = ["--docs"] if target == "docs" else ["--spec", target]
+    refused = bot.refused("gate", "merge", *about)
+    assert {c["name"]: c["result"] for c in refused["conditions"]} == results
+    assert bot.github.merges == 0
+
+
+def add_event(bot, kind: str, **fields) -> None:
+    """Write an event directly, for what the commands of later phases record."""
+    path = bot.record_file()
+    bot.module.append_events(path, bot.module.read_events(path), [{"type": kind, **fields}])
+
+
+def fields_of(event: dict) -> dict:
+    return {key: value for key, value in event.items() if key not in ("v", "id", "at")}
+
+
+# ---------------------------------------------------------- status (cli.md)
+
+def test_status_start_sync_not_handed_over_spec_and_docs(bot):
+    bot.ok("handover")
+    status = read_status(bot, "start")
+    assert next_step(status) == ("001-alpha", "implement")
+    assert status["sdd_drive"]["open_step"] is None
+    (row,) = status["specs"]
+    assert (row["spec"], row["handed_over"], row["merged"]) == ("001-alpha", True, False)
+
+    # main moved on origin and the spec has no branch yet. The new spec comes first and was not handed over.
+    bot.commit_source({"specs/000-early/spec.md": "# Feature Specification: early\n"}, push=True)
+    read_status(bot, "sync")
+    bot.ok("sync")
+    status = read_status(bot, "not-handed-over-spec")
+    assert next_step(status)[0] == "000-early"
+    assert {row["spec"]: row["handed_over"] for row in status["specs"]} == {"000-early": False, "001-alpha": True}
+
+    # Documents that are only in the commit of the maintainer come before everything else here.
+    bot.commit_source({".specify/memory/constitution.md": "# Constitution\n\nMore rules.\n"})
+    bot.ok("handover")
+    read_status(bot, "docs")
+
+
+def test_status_docs_while_main_has_no_spec(make_bot):
+    bot = make_bot({})
+    bot.commit_source(bot.spec_files("001-alpha", "spec"))
+    bot.ok("handover")
+    read_status(bot, "docs")  # although sdd-drive itself refuses with no-specs
+    # The branch exists now, but nothing of it is in main.
+    assert bot.ok("docs")["needed"] is True
+    read_status(bot, "docs")
+
+
+def test_status_test_and_blocked_for_a_finished_spec_that_was_not_handed_over(make_bot):
+    bot = make_bot({"001-alpha": "done"})
+    assert bot.ok("handover")["specs"] == []
+    status = read_status(bot, "test")  # a baseline spec is tested first
+    assert next_step(status) == ("001-alpha", "test")
+    assert [(row["spec"], row["handed_over"]) for row in status["specs"]] == [("001-alpha", False)]
+
+    write_tree(bot.workspace, {".specify/sdd-drive/foreign.txt": "not from sdd-drive\n"})
+    status = read_status(bot, "blocked")
+    assert status["sdd_drive"]["reason"] == "conflict"
+
+
+def test_dispatch_and_status_of_an_open_step_leftovers_dirty_and_testing(bot):
+    bot.ok("handover")
+    before = record_bytes(bot)
+    bot.refused("not-ready", "dispatch", "--step", "1", "--session", "s1")  # no open step
+    assert record_bytes(bot) == before
+
+    step = bot.start("001-alpha")
+    read_status(bot, "worker-unknown")  # nobody is recorded for the step
+    bot.refused("not-ready", "dispatch", "--step", str(step + 1), "--session", "s1")
+    assert record_bytes(bot) == before
+
+    event = bot.ok("dispatch", "--step", str(step), "--session", "s1")["event"]
+    assert fields_of(event) == {"type": "dispatch", "spec": "001-alpha", "phase": "implement", "step": step,
+                                "agent": "claude", "model": "sonnet", "session": "s1", "reason": "Work."}
+    assert bot.events("dispatch") == [event]
+    written = record_bytes(bot)
+    assert bot.ok("dispatch", "--step", str(step), "--session", "s1")["event"] == event
+    assert record_bytes(bot) == written
+
+    # An uncommitted change of a running step is not `dirty`.
+    write_tree(bot.workspace, {"src/half.txt": "half\n"})
+    states = [("working", "worker-running"), ("blocked", "worker-ended"), ("waiting", "worker-ended"),
+              ("done", "worker-ended"), ("something-new", "worker-unknown")]
+    for state, action in states:
+        bot.agents = {"other": "working", "s1": state}
+        status = read_status(bot, action)
+        if action != "worker-unknown":
+            assert status["worker"] == {"session": "s1", "state": state}, state
+    bot.agents = {"other": "working"}  # the session is not listed any more
+    read_status(bot, "worker-ended")
+    bot.agents = None  # `orca agent list` does not exist
+    read_status(bot, "worker-unknown")
+
+    # The form `orca agent launch` prints names the same session.
+    bot.ok("dispatch", "--step", str(step), "--session", "s9")
+    bot.ok("dispatch", "--step", str(step), "--session", "orca_session_id:s1")
+    bot.agents = {"s1": "working"}
+    read_status(bot, "worker-running")
+
+    # What the abandoned step left is continued; any other uncommitted change is not.
+    bot.drive("abandon", "--id", str(step))
+    bot.refused("not-ready", "dispatch", "--step", str(step), "--session", "s1")
+    assert next_step(read_status(bot, "start")) == ("001-alpha", "implement")
+    write_tree(bot.workspace, {"src/other.txt": "somebody else\n"})
+    read_status(bot, "dirty")
+    (bot.workspace / "src" / "other.txt").unlink()
+    read_status(bot, "start")
+
+    # sdd-drive is running the tests.
+    bot.drive_module.ensure_own_dir(bot.workspace)
+    own = bot.workspace / ".specify" / "sdd-drive"
+    running = {"agent": "claude", "spec": "001-alpha", "started_at": "2020-09-13T12:26:40Z"}
+    (own / "test-run.json").write_text(json.dumps(running), encoding="utf-8")
+    before = unchanged_by(bot)
+    with hold_lock(own / "lock"):  # the snapshots are outside: Windows cannot read a locked file
+        status = bot.ok("status")
+    assert status["action"] == "testing", status
+    assert unchanged_by(bot) == before
+
+
+def test_status_test_deliver_and_pr(bot):
+    bot.ok("handover")
+    step = bot.start("001-alpha")
+    tasks = bot.workspace / "specs" / "001-alpha" / "tasks.md"
+    tasks.write_bytes(tasks.read_bytes().replace(b"- [ ]", b"- [x]"))
+    commit_clone(bot, {"src/001-alpha.txt": "alpha\n"}, "implement")
+    bot.finish(step)
+    assert next_step(read_status(bot, "test")) == ("001-alpha", "test")
+    assert bot.drive("test", "--spec", "001-alpha", "--agent", "claude")["passed"]
+    bot.finish(bot.start("001-alpha", "check"), "--convergence", "converged")
+    read_status(bot, "deliver")
+
+    delivered = bot.ok("deliver", "--spec", "001-alpha")
+    status = read_status(bot, "pr")
+    pr = status["pr"]
+    assert (pr["number"], pr["branch"], pr["spec"], pr["head"], pr["state"], pr["url"]) == (
+        delivered["pr"], "001-alpha", "001-alpha", delivered["head"], "OPEN", delivered["url"])
+    assert status["gate"]["passed"] is False
+    assert sorted(c["name"] for c in status["gate"]["conditions"]) == sorted(SPEC_CONDITIONS)
+    bot.github.check(delivered["pr"])
+    bot.judge_all("001-alpha")
+    assert read_status(bot, "pr")["gate"]["passed"] is True
+    bot.github.offline = True
+    assert read_status(bot, "pr")["gate"]["passed"] is False
+    bot.github.offline = False
+
+    # A commit that was not delivered has to be delivered first.
+    commit_clone(bot, {"src/extra.txt": "extra\n"})
+    read_status(bot, "deliver")
+
+    # A repair task is appended while the pull request is open.
+    commit_clone(bot, {"specs/001-alpha/tasks.md": tasks.read_text(encoding="utf-8") + "- [ ] T003 Repair\n"})
+    assert next_step(read_status(bot, "start")) == ("001-alpha", "implement")
+    bot.complete("001-alpha", {"src/repair.txt": "repair\n"})
+    read_status(bot, "deliver")
+
+
+# ------------------------------------------------- judge, confirm (cli.md)
+
+def test_judge_and_confirm_record_events_bound_to_the_commit(bot):
+    about = ["--spec", "001-alpha"]
+    judge = ["judge", *about, "--item", "platforms", "--value", "pass", "--why", "read"]
+    bot.ok("handover")
+    head = bot.complete("001-alpha")
+    before = record_bytes(bot)
+    bot.refused("not-ready", *judge)
+    bot.refused("not-ready", "confirm", *about, "--condition", "leftovers", "--text", "yes")
+    assert record_bytes(bot) == before
+    # A false alarm of the secret check has to be confirmed before anything is pushed.
+    early = bot.ok("confirm", *about, "--condition", "secrets", "--text", "a sample")["event"]
+    assert fields_of(early) == {"type": "confirmation", "spec": "001-alpha", "condition": "secrets",
+                                "text": "a sample", "head": head}
+
+    bot.ok("deliver", *about)
+    before = record_bytes(bot)
+    for item, value in [("risk", "pass"), ("risk", "fail"), ("platforms", "low"), ("leftovers", "high"),
+                        ("acceptance", "low"), ("complete", "pass")]:
+        bot.refused("usage", "judge", *about, "--item", item, "--value", value, "--why", "read")
+    for name in ("ci", "tests", "complete", "platforms", "pull-request", "content"):
+        bot.refused("usage", "confirm", *about, "--condition", name, "--text", "yes")
+    assert record_bytes(bot) == before
+
+    for item in ("platforms", "leftovers", "acceptance", "risk"):
+        value = "low" if item == "risk" else "pass"
+        command = ["judge", *about, "--item", item, "--value", value, "--why", "看過差異"]
+        event = bot.ok(*command)["event"]
+        assert fields_of(event) == {"type": "judgement", "spec": "001-alpha", "item": item, "value": value,
+                                    "why": "看過差異", "head": head}
+        written = record_bytes(bot)
+        assert bot.ok(*command)["event"] == event
+        assert record_bytes(bot) == written
+    for name in sorted(CONFIRMABLE):
+        event = bot.ok("confirm", *about, "--condition", name, "--text", "可以")["event"]
+        assert fields_of(event) == {"type": "confirmation", "spec": "001-alpha", "condition": name, "text": "可以",
+                                    "head": head}
+        assert bot.events("confirmation")[-1] == event
+
+
+# ------------------------------------------------ the merge gate (merge-gate.md)
+
+def test_the_gate_refuses_every_condition_on_its_own(bot):
+    bot.ok("handover")
+    head = bot.complete("001-alpha")
+    number = bot.ok("deliver", "--spec", "001-alpha")["pr"]
+    pr = bot.github.prs[number]
+    bot.github.check(number)
+
+    judged = ("platforms", "leftovers", "acceptance", "risk")
+    assert_not_merged(bot, dict.fromkeys(judged, "needed"))
+    bot.judge_all("001-alpha")
+    out = gate(bot)
+    assert (out["passed"], out["pr"], out["head"]) == (True, number, head), out
+    assert sorted(c["name"] for c in out["conditions"]) == sorted(SPEC_CONDITIONS)
+    for found in out["conditions"]:
+        assert found["result"] == "pass" and "detail" in found, found
+        assert found["confirmable"] is (found["name"] in CONFIRMABLE), found
+
+    # complete and tests come from the records of sdd-drive.
+    state_file = bot.workspace / ".specify" / "sdd-drive" / "state.json"
+    good = state_file.read_bytes()
+
+    def with_records(change, expected: dict[str, str]) -> None:
+        state = json.loads(good.decode("utf-8"))
+        change(state)
+        state_file.write_text(json.dumps(state), encoding="utf-8")
+        assert_not_merged(bot, expected)
+        state_file.write_bytes(good)
+
+    with_records(lambda state: state["attempts"].pop(), {"complete": "fail"})  # the convergence check
+    with_records(lambda state: state["tests"][-1].update(exit_code=1), {"tests": "fail"})
+    with_records(lambda state: state["tests"][-1].update(head="0" * 40), {"tests": "fail"})
+    with_records(lambda state: state["tests"].clear(), {"tests": "fail"})
+
+    # ci
+    passing = list(pr["statusCheckRollup"])
+    pr["statusCheckRollup"] = []
+    for seconds, result in ((599, "pending"), (601, "fail")):
+        bot.time = START_TIME + seconds
+        assert_not_merged(bot, {"ci": result})
+    bot.time = START_TIME
+    cases = [([None], "pending"), (["SUCCESS", None], "pending"), (["FAILURE"], "fail"), (["CANCELLED"], "fail"),
+             (["FAILURE", None], "fail"), (["CANCELLED", None], "fail"), (["SKIPPED"], "fail")]
+    for conclusions, result in cases:
+        pr["statusCheckRollup"] = []
+        for index, conclusion in enumerate(conclusions):
+            bot.github.check(number, conclusion, f"job {index}")
+        assert_not_merged(bot, {"ci": result})
+    pr["statusCheckRollup"] = []
+    bot.github.check(number, "SUCCESS")
+    bot.github.check(number, "SKIPPED", "optional")
+    assert condition(bot, "ci")["result"] == "pass"
+    pr["statusCheckRollup"] = passing
+
+    # pull-request
+    changes = [({"isDraft": True}, "fail"), ({"baseRefName": "other"}, "fail"), ({"mergeable": "CONFLICTING"}, "fail"),
+               ({"reviewDecision": "CHANGES_REQUESTED"}, "fail"), ({"reviewDecision": "REVIEW_REQUIRED"}, "fail"),
+               ({"state": "CLOSED"}, "fail"), ({"mergeable": "UNKNOWN"}, "pending")]
+    for change, result in changes:
+        original = {key: pr[key] for key in change}
+        pr.update(change)
+        assert_not_merged(bot, {"pull-request": result})
+        pr.update(original)
+
+    # What cannot be looked up does not pass.
+    bot.github.offline = True
+    results = bot.conditions()
+    assert "pass" not in (results["ci"], results["pull-request"]), results
+    assert_not_merged(bot, {})
+    bot.github.offline = False
+    assert gate(bot)["passed"] is True
+
+    # the judgements; the maintainer can confirm all of them but platforms
+    for item in judged:
+        judge = ["judge", "--spec", "001-alpha", "--item", item, "--why", "看過差異", "--value"]
+        bot.ok(*judge, "high" if item == "risk" else "fail")
+        assert_not_merged(bot, {item: "fail"})
+        if item == "platforms":
+            bot.refused("usage", "confirm", "--spec", "001-alpha", "--condition", item, "--text", "yes")
+            bot.ok(*judge, "pass")
+        else:
+            bot.ok("confirm", "--spec", "001-alpha", "--condition", item, "--text", "可以")
+        assert condition(bot, item)["result"] == "pass", item
+
+    # decisions: only the choices about requirements wait for the maintainer.
+    intervention = {"spec": "001-alpha", "stage": "implement", "problem": "p", "options": ["a", "b"], "action": "a",
+                    "why": "w", "repair_task": None}
+    add_event(bot, "intervention", scope="technical", **intervention)
+    assert condition(bot, "decisions")["result"] == "pass"
+    add_event(bot, "intervention", scope="requirement", **intervention)
+    assert_not_merged(bot, {"decisions": "fail"})
+    bot.ok("confirm", "--spec", "001-alpha", "--condition", "decisions", "--text", "可以")
+    assert gate(bot)["passed"] is True
+
+    # A new commit: what was tested, judged and confirmed before is not what would be merged.
+    commit_clone(bot, {"src/later.txt": "later\n"})
+    results = bot.conditions()
+    assert results["complete"] == "pass", results
+    for name in ("tests", "pull-request", *judged, "decisions"):
+        assert results[name] != "pass", (name, results)
+    assert_not_merged(bot, {"complete": "pass"})
+
+
+def test_the_gate_protects_the_documents_and_the_files_of_spec_kit(bot):
+    bot.deliver_ready()
+    delivered = bot.git("rev-parse", "HEAD")
+
+    def change(path: str) -> dict:
+        bot.git("reset", "--quiet", "--hard", delivered)
+        commit_clone(bot, {path: f"changed: {path}\n"}, path)
+        push_branch(bot, "001-alpha")
+        return condition(bot, "protected")
+
+    protected = [
+        ".specify/memory/constitution.md",
+        "specs/001-alpha/spec.md",
+        "specs/002-beta/notes.md",
+        "specs/001-alpha/checklists/x.md",
+        "specs/001-alpha/plan-input.md",
+        ".specify/templates/x",
+        ".claude/skills/speckit-plan/SKILL.md",
+        ".agents/skills/speckit-tasks/SKILL.md",
+    ]
+    for path in protected:
+        found = change(path)
+        assert found["result"] == "fail" and path in json.dumps(found["detail"]), (path, found)
+        assert bot.run("merge", "--spec", "001-alpha").code != 0 and bot.github.merges == 0, path
+        bot.ok("confirm", "--spec", "001-alpha", "--condition", "protected", "--text", "可以")
+        assert condition(bot, "protected")["result"] == "pass", path
+    for path in ("specs/001-alpha/plan.md", "specs/001-alpha/research.md", "src/more.py"):
+        assert change(path)["result"] == "pass", path
+
+
+def test_the_gate_finds_added_secrets_without_showing_them(bot):
+    value = "ghp_" + "a" * 30
+    bot.commit_source({"old.txt": f"one\n{value}\n"}, push=True)
+    bot.ok("handover")
+    bot.complete("001-alpha", {"old.txt": "one\n"})  # taking such a line away is fine
+    bot.ok("deliver", "--spec", "001-alpha")
+    assert condition(bot, "secrets")["result"] == "pass"
+
+    commit_clone(bot, {"src/config.txt": "line\n" * 6 + value + "\n"})
+    push_branch(bot, "001-alpha")
+    out = gate(bot)
+    assert value not in json.dumps(out)
+    found = condition(bot, "secrets")
+    assert found["result"] == "fail", found
+    assert re.search(r"src/config\.txt\D{0,20}7(?!\d)", json.dumps(found["detail"])), found
+    result = bot.run("merge", "--spec", "001-alpha")
+    assert result.code != 0 and value.encode() not in result.raw and bot.github.merges == 0
+    bot.ok("confirm", "--spec", "001-alpha", "--condition", "secrets", "--text", "a sample")
+    assert condition(bot, "secrets")["result"] == "pass"
+
+
+def test_the_gate_of_the_documents(bot):
+    constitution = ".specify/memory/constitution.md"
+    bot.commit_source({constitution: "# Constitution\n\nMore rules.\n",
+                       **bot.spec_files("002-beta", "spec")})
+    bot.ok("handover")
+    branch = bot.ok("docs")["branch"]
+    number = bot.ok("deliver", "--docs")["pr"]
+    delivered = bot.git("rev-parse", branch)
+    bot.github.check(number)
+    assert_not_merged(bot, {"platforms": "needed", "content": "pass"}, "docs")
+    event = bot.ok("judge", "--docs", "--item", "platforms", "--value", "pass", "--why", "看過差異")["event"]
+    assert (event["spec"], event["head"]) == (None, delivered)
+    out = gate(bot, "docs")
+    assert out["passed"] is True, out
+    assert sorted(c["name"] for c in out["conditions"]) == sorted(DOCS_CONDITIONS)
+    assert not any(c["confirmable"] for c in out["conditions"] if c["name"] != "secrets")
+
+    for files in ({"app.txt": "another file\n"}, {constitution: "# Constitution\n\nOther rules.\n"}):
+        bot.git("switch", "--quiet", branch)
+        commit_clone(bot, files)
+        push_branch(bot, branch)
+        assert_not_merged(bot, {"content": "fail"}, "docs")
+        bot.refused("usage", "confirm", "--docs", "--condition", "content", "--text", "yes")
+        assert_not_merged(bot, {"content": "fail"}, "docs")
+        bot.git("reset", "--quiet", "--hard", delivered)
+        push_branch(bot, branch)
+        assert condition(bot, "content", "docs")["result"] == "pass"

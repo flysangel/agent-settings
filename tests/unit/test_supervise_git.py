@@ -8,7 +8,9 @@ import stat
 import subprocess
 from pathlib import Path
 
-from conftest import git_commit_all, git_run, snapshot, write_tree
+import pytest
+
+from conftest import TEST_COMMAND, Interrupted, git_commit_all, git_run, snapshot, write_tree
 
 
 def remove_tree(root: Path) -> None:
@@ -286,3 +288,458 @@ def test_stop_ends_supervision_until_the_next_handover(bot):
     assert [e["type"] for e in events] == ["handover", "stop", "handover"]
     assert [e["id"] for e in events] == sorted({e["id"] for e in events})
     bot.ok("stop", "--reason", "supervised again")
+
+
+# --------------------------------------------------------- helpers for docs, sync, deliver and merge
+
+CONSTITUTION = ".specify/memory/constitution.md"
+
+
+def push_other(bot, files: dict[str, str | bytes], branch: str = "main") -> str:
+    """Somebody else pushes a commit with these files to a branch of origin (made from main when it is new)."""
+    other = bot.tmp / "other"
+    if not other.exists():
+        git_run(bot.tmp, "clone", "--quiet", str(bot.origin), str(other))
+    git_run(other, "fetch", "--quiet", "--prune", "origin")
+    start = f"origin/{branch}" if bot.github.tip(branch) else "origin/main"
+    git_run(other, "switch", "--quiet", "--detach", start)
+    write_tree(other, files)
+    git_commit_all(other, "somebody else")
+    git_run(other, "push", "--quiet", "origin", f"HEAD:refs/heads/{branch}")
+    return bot.git("rev-parse", "HEAD", cwd=other)
+
+
+def documents(bot) -> dict[str, str | bytes]:
+    """Documents of a maintainer who wrote a second spec; one has CRLF and one is not UTF-8."""
+    template = (bot.source / ".specify" / "templates" / "spec-template.md").read_bytes()
+    return {
+        ".claude/skills/speckit-plan/SKILL.md": "---\nname: speckit-plan\n---\nchanged\n",
+        CONSTITUTION: "# Constitution\n\nChanged by the maintainer.\n",
+        ".specify/templates/spec-template.md": template + b"\nchanged\n",
+        "specs/002-new/checklists/requirements.md": b"- [x] not UTF-8: \xff\xfe\n",
+        "specs/002-new/plan-input.md": b"# Plan input\r\n\r\n- one\r\n",
+        "specs/002-new/spec.md": "# Feature Specification: 002-new 功能\n\n- **FR-001**: requirement\n",
+    }
+
+
+def tree_of(bot, revision: str, paths) -> str:
+    return bot.git("ls-tree", "-r", revision, "--", *sorted(paths))
+
+
+def local_branch(bot, name: str) -> str:
+    return bot.git("for-each-ref", "--format=%(objectname)", f"refs/heads/{name}")
+
+
+def fields(event: dict, *names: str) -> dict:
+    return {name: event[name] for name in names}
+
+
+def assert_cleaned_up(bot, spec: str) -> None:
+    """The state after a merge: the branch is gone on both sides and the clone is clean on the newest main."""
+    assert bot.github.tip(spec) is None
+    assert local_branch(bot, spec) == ""
+    assert bot.git("symbolic-ref", "--short", "HEAD") == "main"
+    assert bot.git("rev-parse", "HEAD") == bot.github.tip("main") == bot.git("rev-parse", "refs/remotes/origin/main")
+    assert bot.git("status", "--porcelain") == ""
+    assert (bot.workspace / "src" / f"{spec}.txt").is_file()
+
+
+# --------------------------------------------------------- docs
+
+def test_docs_branch_holds_exactly_the_documents(make_bot):
+    bot = make_bot({"001-alpha": "done"})
+    wanted = documents(bot)
+    commit = bot.commit_source({  # not pushed
+        **wanted,
+        "src/new.txt": "code\n",
+        "specs/002-new/plan.md": "# Implementation Plan: 002-new\n",
+        "specs/001-alpha/spec.md": "# Feature Specification: finished, changed\n",
+    })
+    bot.ok("handover")
+    main = bot.github.tip("main")
+
+    out = bot.ok("docs")
+
+    branch = f"docs/sdd-{commit[:8]}"
+    assert (out["needed"], out["branch"], out["files"]) == (True, branch, sorted(wanted))
+    assert bot.git("symbolic-ref", "--short", "HEAD") == branch
+    assert bot.git("status", "--porcelain", "--untracked-files=all") == ""
+    assert bot.git("rev-parse", "HEAD^") == main
+    assert sorted(bot.git("diff", "--name-only", "--no-renames", main, "HEAD").split("\n")) == sorted(wanted)
+    assert tree_of(bot, "HEAD", wanted) == tree_of(bot, commit, wanted)
+    tip = bot.git("rev-parse", "HEAD")
+
+    again = bot.ok("docs")
+
+    assert (again["needed"], again["branch"], again["files"]) == (True, branch, sorted(wanted))
+    assert bot.git("rev-parse", "HEAD") == tip
+    assert bot.git("status", "--porcelain", "--untracked-files=all") == ""
+
+
+def test_docs_nothing_to_bring_in_and_conflicts(bot):
+    def nothing_needed():
+        out = bot.ok("docs")
+        assert (out["needed"], out["branch"], out["files"]) == (False, None, [])
+        assert bot.git("symbolic-ref", "--short", "HEAD") == "main"
+        assert bot.git("for-each-ref", "refs/heads/docs/") == ""
+
+    def conflict():
+        bot.refused("docs-conflict", "docs")
+        assert bot.git("symbolic-ref", "--short", "HEAD") == "main"
+        assert bot.git("for-each-ref", "refs/heads/docs/") == ""
+        assert bot.git("status", "--porcelain") == ""
+
+    bot.ok("handover")
+    nothing_needed()
+    bot.commit_source({"app.txt": "only code\n"})
+    bot.ok("handover")
+    nothing_needed()
+    bot.commit_source({"specs/002-new/spec.md": "# Feature Specification: pushed\n"}, push=True)
+    bot.ok("handover")
+    nothing_needed()
+
+    mine = "# Constitution\n\nThe maintainer's version.\n"
+    bot.commit_source({CONSTITUTION: mine})
+    push_other(bot, {CONSTITUTION: "# Constitution\n\nAnother version.\n"})
+    bot.ok("handover")
+    conflict()
+
+    push_other(bot, {CONSTITUTION: mine})  # main now holds the same content
+    nothing_needed()
+
+    git_run(bot.source, "rm", "--quiet", ".claude/skills/speckit-tasks/SKILL.md")
+    git_commit_all(bot.source, "remove a document")
+    bot.ok("handover")
+    conflict()
+
+
+def test_docs_pull_request_brings_the_documents_to_main(bot):
+    wanted = documents(bot)
+    commit = bot.commit_source(wanted)
+    bot.ok("handover")
+    branch = bot.ok("docs")["branch"]
+    head = bot.git("rev-parse", "HEAD")
+
+    out = bot.ok("deliver", "--docs")
+
+    assert (out["created"], out["branch"], out["head"]) == (True, branch, head)
+    pr = bot.github.prs[out["pr"]]
+    assert (pr["baseRefName"], pr["headRefName"]) == ("main", branch)
+    for path in wanted:
+        assert path in pr["body"], path
+    (event,) = bot.events("delivery")
+    assert fields(event, "branch", "spec", "pr", "head") == {"branch": branch, "spec": None, "pr": out["pr"],
+                                                           "head": head}
+    assert set(bot.conditions("docs")) == {"ci", "platforms", "pull-request", "secrets", "content"}
+
+    bot.github.check(out["pr"])
+    bot.judge_all("docs")
+    assert set(bot.conditions("docs").values()) == {"pass"}
+    merged = bot.ok("merge", "--docs")
+
+    assert (merged["merged"], merged["pr"], merged["head"]) == (True, out["pr"], head)
+    assert merged["main"] == bot.github.tip("main") == bot.git("rev-parse", "HEAD")
+    assert bot.git("symbolic-ref", "--short", "HEAD") == "main"
+    assert bot.github.tip(branch) is None and local_branch(bot, branch) == ""
+    assert tree_of(bot, "HEAD", wanted) == tree_of(bot, commit, wanted)
+    assert bot.ok("docs")["needed"] is False
+
+
+# --------------------------------------------------------- sync
+
+def test_sync_follows_origin_only_when_nothing_would_be_lost(bot):
+    bot.ok("handover")
+
+    def synced():
+        tip = bot.github.tip("main")
+        out = bot.ok("sync")
+        assert (out["branch"], out["head"]) == ("main", tip)
+        assert bot.git("symbolic-ref", "--short", "HEAD") == "main"
+        assert bot.git("rev-parse", "HEAD") == tip
+
+    def refused(reason: str):
+        before = (bot.git("symbolic-ref", "--short", "HEAD"), bot.git("rev-parse", "HEAD"))
+        bot.refused(reason, "sync")
+        assert (bot.git("symbolic-ref", "--short", "HEAD"), bot.git("rev-parse", "HEAD")) == before
+
+    push_other(bot, {"moved.txt": "one\n"})
+    synced()
+
+    write_tree(bot.workspace, {"app.txt": "uncommitted\n"})
+    refused("busy")
+    assert (bot.workspace / "app.txt").read_bytes() == b"uncommitted\n"
+    write_tree(bot.workspace, {"app.txt": "app\n"})
+
+    step = bot.start("001-alpha")
+    refused("busy")
+    bot.drive("abandon", "--id", str(step))
+
+    write_tree(bot.workspace, {"src/half.txt": "half\n"})
+    git_commit_all(bot.workspace, "half done")
+    push_other(bot, {"moved.txt": "two\n"})
+    refused("busy")
+    bot.git("switch", "--quiet", "main")
+    synced()
+
+    write_tree(bot.workspace, {"own.txt": "own\n"})
+    git_commit_all(bot.workspace, "own commit on main")
+    refused("diverged")
+    bot.git("reset", "--quiet", "--hard", "origin/main")
+
+    bot.commit_source({CONSTITUTION: "# Constitution\n\nNew.\n"})
+    bot.ok("handover")
+    bot.ok("docs")
+    bot.ok("deliver", "--docs")
+    refused("pr-open")
+
+
+# --------------------------------------------------------- deliver
+
+def test_deliver_is_the_only_way_to_origin(bot):
+    bot.ok("handover")
+    bot.refused("not-ready", "deliver", "--spec", "001-alpha")  # not done
+    head = bot.complete("001-alpha")
+
+    bot.git("switch", "--quiet", "main")
+    bot.refused("not-ready", "deliver", "--spec", "001-alpha")  # another branch is checked out
+    bot.git("switch", "--quiet", "001-alpha")
+    write_tree(bot.workspace, {"app.txt": "uncommitted\n"})
+    bot.refused("busy", "deliver", "--spec", "001-alpha")
+    write_tree(bot.workspace, {"app.txt": "app\n"})
+
+    assert push_status(bot.workspace) != 0
+    assert bot.github.tip("001-alpha") is None
+    assert not bot.github.prs
+
+    out = bot.ok("deliver", "--spec", "001-alpha")
+
+    pr = bot.github.prs[out["pr"]]
+    assert (out["created"], out["branch"], out["head"], out["url"]) == (True, "001-alpha", head, pr["url"])
+    assert bot.github.tip("001-alpha") == head
+    assert bot.git("rev-parse", "refs/remotes/origin/001-alpha") == head
+    assert (pr["baseRefName"], pr["headRefName"]) == ("main", "001-alpha")
+    (event,) = bot.events("delivery")
+    assert fields(event, "branch", "spec", "pr", "head") == {"branch": "001-alpha", "spec": "001-alpha",
+                                                           "pr": out["pr"], "head": head}
+
+    assert pr["title"] == "001-alpha 功能"  # the heading of spec.md without "Feature Specification: "
+    assert "specs/001-alpha/spec.md" in pr["body"]
+    assert TEST_COMMAND in pr["body"]
+    assert any(word in pr["body"] for word in ("通過", "pass"))  # the result of the test
+    for folder in (bot.tmp, Path.home()):  # the project, the clone and HOME are all under these
+        for form in (str(folder), folder.as_posix()):
+            assert form not in pr["title"] + pr["body"]
+
+    again = bot.ok("deliver", "--spec", "001-alpha")
+
+    assert (again["created"], again["pr"], again["head"]) == (False, out["pr"], head)
+    assert len(bot.github.prs) == 1
+    assert len(bot.events("delivery")) == 1
+
+
+def test_deliver_refuses_what_it_did_not_deliver(bot):
+    bot.ok("handover")
+    bot.complete("001-alpha")
+
+    def refused(reason: str):
+        remote = bot.github.tip("001-alpha")
+        prs, events = len(bot.github.prs), len(bot.events("delivery"))
+        bot.refused(reason, "deliver", "--spec", "001-alpha")
+        assert bot.github.tip("001-alpha") == remote
+        assert (len(bot.github.prs), len(bot.events("delivery"))) == (prs, events)
+
+    push_other(bot, {"theirs.txt": "theirs\n"}, branch="001-alpha")  # before the first delivery
+    refused("remote-changed")
+    git_run(bot.origin, "update-ref", "-d", "refs/heads/001-alpha")
+    delivered = bot.ok("deliver", "--spec", "001-alpha")
+
+    push_other(bot, {"theirs.txt": "theirs\n"}, branch="001-alpha")  # after it
+    refused("remote-changed")
+    git_run(bot.origin, "update-ref", "refs/heads/001-alpha", delivered["head"])
+
+    bot.git("commit", "--quiet", "--amend", "-m", "rewritten")
+    refused("diverged")
+    bot.git("reset", "--quiet", "--hard", delivered["head"])
+
+    bot.github.prs[delivered["pr"]]["state"] = "CLOSED"
+    write_tree(bot.workspace, {"src/later.txt": "later\n"})
+    git_commit_all(bot.workspace, "later")
+    refused("pr-closed")
+
+
+def test_deliver_waits_for_the_other_pull_request(bot):
+    bot.commit_source({CONSTITUTION: "# Constitution\n\nNew.\n"})
+    bot.ok("handover")
+    bot.ok("docs")
+    bot.ok("deliver", "--docs")
+    bot.git("switch", "--quiet", "main")
+    bot.complete("001-alpha")
+
+    bot.refused("pr-open", "deliver", "--spec", "001-alpha")
+
+    assert bot.github.tip("001-alpha") is None
+    assert len(bot.github.prs) == 1
+    assert len(bot.events("delivery")) == 1
+
+
+# The names of the interrupted tests and their parameters must not hold a word that Bot.interrupt looks for: the
+# temporary folder is named after them and is an argument of some commands.
+@pytest.mark.parametrize("word", ["push", "create"])
+def test_interrupted_delivery_is_taken_up_again(bot, word):
+    bot.ok("handover")
+    head = bot.complete("001-alpha")
+    bot.interrupt(word, after=True)
+    with pytest.raises(Interrupted):
+        bot.run("deliver", "--spec", "001-alpha")
+
+    out = bot.ok("deliver", "--spec", "001-alpha")
+
+    assert out["head"] == head == bot.github.tip("001-alpha")
+    assert list(bot.github.prs) == [out["pr"]]
+    (event,) = bot.events("delivery")
+    assert (event["pr"], event["head"]) == (out["pr"], head)
+
+
+def test_deliver_checks_for_secrets_before_anything_leaves(bot):
+    token = "ghp_" + "Zq8FakeSame" * 2  # made up, and not written as one in this file
+    bot.ok("handover")
+    head = bot.complete("001-alpha", {"src/keys.txt": f"first line\n{token}\n"})
+
+    result = bot.run("deliver", "--spec", "001-alpha")
+
+    assert (result.code, result.out.get("reason")) == (1, "secret"), result.out
+    assert result.out["findings"] == [{"path": "src/keys.txt", "line": 2}]
+    assert token.encode() not in result.raw
+    assert token not in bot.record_file().read_text(encoding="utf-8")
+    assert bot.github.tip("001-alpha") is None
+    assert not bot.github.prs
+
+    bot.ok("confirm", "--spec", "001-alpha", "--condition", "secrets", "--text", "這是測試用的假值")
+    out = bot.ok("deliver", "--spec", "001-alpha")
+
+    assert bot.github.tip("001-alpha") == head
+    assert token not in bot.github.prs[out["pr"]]["body"]
+
+
+# --------------------------------------------------------- merge
+
+@pytest.mark.parametrize("method", ["MERGE", "SQUASH", "REBASE"])
+def test_merge_by_the_method_of_the_project(bot, method):
+    number = bot.deliver_ready()
+    head = bot.git("rev-parse", "HEAD")
+    bot.github.method = method
+    touch(bot.source / ".gitignore")
+    before = snapshot(bot.source, with_mtime=True)
+
+    out = bot.ok("merge", "--spec", "001-alpha")
+
+    assert (out["merged"], out["pr"], out["head"]) == (True, number, head)
+    assert out["main"] == bot.github.tip("main")
+    assert bot.github.prs[number]["state"] == "MERGED"
+    assert_cleaned_up(bot, "001-alpha")
+    (event,) = bot.events("merge")
+    assert fields(event, "pr", "spec", "head") == {"pr": number, "spec": "001-alpha", "head": head}
+    assert snapshot(bot.source, with_mtime=True) == before
+    (command,) = [args for args, _ in bot.calls if args[:3] == ["gh", "pr", "merge"]]
+    assert f"--{method.lower()}" in command
+    assert command[command.index("--match-head-commit") + 1] == head
+
+    again = bot.ok("merge", "--spec", "001-alpha")
+
+    assert fields(again, "merged", "pr", "head", "main") == fields(out, "merged", "pr", "head", "main")
+    assert bot.github.merges == 1
+    assert len(bot.events("merge")) == 1
+
+
+@pytest.mark.parametrize("after", [False, True])
+def test_interrupted_end_is_the_same(make_bot, after):
+    specs = ["001-alpha", "002-beta", "003-gamma", "004-delta"]
+    points = [  # one spec for each, so that the order of the steps does not matter
+        None,  # gh pr merge; other gh commands also hold both words, in the fields they ask for
+        "--force-with-lease",  # the deletion of the remote branch
+        "switch",
+        "update-ref",  # the deletion of the local branch
+    ]
+    bot = make_bot({spec: "tasks" for spec in specs})
+    bot.github.method = "SQUASH"
+    bot.ok("handover")
+
+    for done, (spec, word) in enumerate(zip(specs, points), start=1):
+        if done > 1:
+            bot.ok("sync")
+        head = bot.complete(spec)
+        number = bot.ok("deliver", "--spec", spec)["pr"]
+        bot.github.check(number)
+        bot.judge_all(spec)
+        if word is None:
+            bot._interrupt = (lambda args: args[:3] == ["gh", "pr", "merge"], after)
+        else:
+            bot.interrupt(word, after=after)
+        with pytest.raises(Interrupted):
+            bot.run("merge", "--spec", spec)
+
+        out = bot.ok("merge", "--spec", spec)
+
+        assert (out["merged"], out["pr"], out["head"]) == (True, number, head), word
+        assert out["main"] == bot.github.tip("main"), word
+        assert_cleaned_up(bot, spec)
+        assert bot.github.merges == done, word
+        events = bot.events("merge")
+        assert len(events) == done, word
+        assert fields(events[-1], "pr", "spec", "head") == {"pr": number, "spec": spec, "head": head}
+
+
+def test_merge_keeps_what_it_may_not_remove(bot):
+    number = bot.deliver_ready()
+    head = bot.git("rev-parse", "HEAD")
+    bot.github.prs[number]["statusCheckRollup"] = []
+    bot.github.check(number, "FAILURE")
+
+    out = bot.refused("gate", "merge", "--spec", "001-alpha")
+
+    assert {c["name"]: c["result"] for c in out["conditions"]}["ci"] == "fail"
+    assert bot.github.merges == 0
+    assert bot.github.tip("001-alpha") == head == local_branch(bot, "001-alpha")
+    assert not bot.events("merge")
+
+    bot.github.prs[number]["statusCheckRollup"] = []
+    bot.github.check(number)
+    bot._interrupt = (lambda args: args[:3] == ["gh", "pr", "merge"], True)
+    with pytest.raises(Interrupted):
+        bot.run("merge", "--spec", "001-alpha")
+    moved = push_other(bot, {"theirs.txt": "theirs\n"}, branch="001-alpha")  # after the merge
+
+    bot.refused("remote-changed", "merge", "--spec", "001-alpha")
+
+    assert bot.github.tip("001-alpha") == moved
+    assert not bot.events("merge")
+
+    git_run(bot.origin, "update-ref", "-d", "refs/heads/001-alpha")  # as GitHub does when it is set to
+    out = bot.ok("merge", "--spec", "001-alpha")
+
+    assert out["merged"] is True
+    assert bot.github.merges == 1
+    assert_cleaned_up(bot, "001-alpha")
+    assert len(bot.events("merge")) == 1
+
+
+def test_two_specs_one_after_the_other(make_bot):
+    bot = make_bot({"001-alpha": "tasks", "002-beta": "tasks"})
+    bot.deliver_ready("001-alpha")
+    first = bot.ok("merge", "--spec", "001-alpha")
+    assert bot.ok("sync")["head"] == first["main"]
+
+    head = bot.complete("002-beta")
+
+    assert bot.git("merge-base", "HEAD", "origin/main") == first["main"]
+    number = bot.ok("deliver", "--spec", "002-beta")["pr"]
+    assert bot.github.prs[number]["baseRefName"] == "main"
+    assert "src/001-alpha.txt" in bot.git("ls-tree", "-r", "--name-only", "002-beta").split("\n")
+
+    bot.github.merge(number, "squash")  # the maintainer merges it by hand, with nothing judged
+    out = bot.ok("merge", "--spec", "002-beta")
+
+    assert (out["merged"], out["pr"], out["head"]) == (True, number, head)
+    assert bot.github.merges == 2
+    assert_cleaned_up(bot, "002-beta")
+    assert [e["spec"] for e in bot.events("merge")] == ["001-alpha", "002-beta"]

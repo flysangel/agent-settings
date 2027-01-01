@@ -176,3 +176,21 @@ def test_no_line_says_the_sdd_skills_are_claude_only():
 
     assert "SDD skill 目前只在 Claude 提供" not in text
     assert "使用 agy 時請我改在 Claude 執行" not in text
+
+
+# ------------------------------------------- spec 022: bot 監督的 push 例外
+
+
+def test_git_push_rule_carries_the_supervisor_exception():
+    rules = section_rules("Git")
+
+    assert len(rules) == 3
+    requirement, expectation = rules[2]
+    assert requirement.startswith("只在我明確要求時才 push")
+    for phrase in ["例外", "Project Supervisor", "合併門檻", "執行步驟的 agent 一律不 push"]:
+        assert phrase in requirement
+    assert expectation is not None
+    assert "一般對話" in expectation
+    assert "只有 bot 會 push" in expectation
+    for requirement, _ in rules[:2]:
+        assert "push" not in requirement
