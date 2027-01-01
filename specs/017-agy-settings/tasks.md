@@ -165,3 +165,9 @@ T009–T014 各改一個檔案，T008 完成後同時執行
 ## Phase 9: Convergence
 
 - [X] T027 修正 `tools/deploy.py` 的移除規劃（`RemovePart.prepare`）：目前沒有檢查移除時要寫入的位置是否被擋住，Claude 部分全部移除後 agy 部分才失敗（結束碼 1）。已重現的情況：有備份的 `~/.gemini/config/plugins/agent-settings/plugin.json` 被換成資料夾（`remove` 與 `remove --replace`）、有備份時 `~/.gemini/config/plugins/agent-settings` 被換成檔案（`remove`）、有手動修改且 `~/.gemini/config/.agent-settings/discarded` 是檔案（`remove --replace`）；改為規劃每個部分時檢查要還原備份的位置與 `discarded/` 沒有被資料夾或檔案擋住，在任何異動之前以結束碼 1 停止並以 `~/.gemini/config/` 前綴指出擋住的路徑，沒有備份要還原的檔案維持現有行為，並在 `tests/unit/test_deploy_agy.py` 新增上述情況兩部分都沒有異動的測試 per FR-008 (partial)
+
+---
+
+## Phase 10: Convergence
+
+- [ ] T028 修正 `agy/plugins/agent-settings/hooks/block_push.py` 對 git 全域選項值的辨識（`VALUE`）：雙引號內有跳脫的引號，或 `$(...)` 內有巢狀的引號或 `$(...)`，且值含空白時，後面的 push 沒有被攔截。已以 `AGENT_SETTINGS_WORKER=1` 執行真實的 hook 指令重現（回覆 `{}`，同一指令在測試用的遠端 push 成功）：`git -c "x.y=\"a b\"" push`、`git -C "$(dirname "$PWD/a b")" push`、`git -C $(dirname $(echo $PWD/x)) push`；改為攔截這些寫法，維持不回溯（很長的輸入仍要很快判斷完）、契約「判斷 push」每一列與既有測試的結果不變（含 `bash -c "git -C \"my path\" push"` 與以 `\` 結尾的 Windows 路徑），並在 `tests/unit/test_agy_plugin.py` 的 `test_a_worker_cannot_push` 新增上述三種寫法 per FR-004 (partial)
