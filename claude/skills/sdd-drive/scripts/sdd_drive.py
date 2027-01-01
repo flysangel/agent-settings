@@ -6,26 +6,13 @@
 
 Usage:
     uv run sdd_drive.py status                                   prerequisites, state of every spec, next step
-    uv run sdd_drive.py brief    --spec <dir> --phase <phase>    print the work description for a child session
-    uv run sdd_drive.py run      --spec <dir> --phase <phase> --model <model> --reason <text> [--resume] [--fresh]
-                                 [--ignore-checklists]           prepare, start the driver, then wait like watch;
-                                                                 the flag starts implement although a checklist has
-                                                                 unchecked items (only when the maintainer said so)
-    uv run sdd_drive.py watch    [--minutes <n>]                 wait for the driver to finish or to start waiting
-    uv run sdd_drive.py cancel                                   ask the waiting driver not to resume
     uv run sdd_drive.py test     --spec <dir>                    run the spec's test command and record it
-    uv run sdd_drive.py finalize                                 record an attempt that ended without a result
     uv run sdd_drive.py keep-plan --spec <dir>                   record that the plan stays as it is although it did
                                                                  not get every item of plan-input.md
     uv run sdd_drive.py clear                                    reset this skill's records
 
-Only for the implement child session, which finds this file through SDD_DRIVE_SCRIPT:
-    uv run sdd_drive.py batch-start < candidates.json            choose the tasks of the next parallel batch
-    uv run sdd_drive.py batch-end [--done <ids>] [--failed <ids>] [--interrupted <ids>]
-                                                                 record the result of every task of the batch
-
-Run it from the root of the target project. Output is one JSON object on stdout (brief prints plain text).
-The internal command `_drive --token <uuid>` is started only by `run`. Nothing runs when this file is imported.
+Run it from the root of the target project. Output is one JSON object on stdout.
+Nothing runs when this file is imported.
 """
 
 from __future__ import annotations
@@ -33,16 +20,13 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
-import math
 import os
 import re
-import shutil
 import stat
 import subprocess
 import sys
 import tempfile
 import time
-import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -120,13 +104,8 @@ CONSTITUTION = ".specify/memory/constitution.md"
 SECRET_TEXT = "(not shown: looks like a secret)"
 SECRET_PATH = "(not shown)"
 SECRET_LINE = "(line not shown: looks like a secret)"
-AUTO_REASON = "Automatic resume after the usage limit reset."
 
 LAUNCH_SECONDS = 60
-DEFAULT_POLL = 30.0
-DEFAULT_MARGIN = 120.0
-DEFAULT_MINUTES = 110
-PROBE_SECONDS = 60
 
 OUTCOMES = ("launch-failed", "usage-limit", "api-error", "interrupted", "failed", "verify-failed", "succeeded", "gaps-found")
 FAILURE_OUTCOMES = ("failed", "verify-failed", "gaps-found")
@@ -137,7 +116,6 @@ DETAIL_CODES = (
     "check-no-tasks", "check-rewrote-tasks", "check-touched-files", "report-mismatch",
 )
 LIMIT_TYPES = ("five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet", "seven_day_overage_included", "overage", "unknown")
-WINDOW_TYPES = ("five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet")
 OVERAGE_STATUSES = ("allowed", "allowed_warning", "rejected")
 AUTO_RESUMES = ("waiting", "started", "cancelled", "skipped-changed", "lost", "not-waitable", "already-auto")
 CONVERGENCES = ("converged", "tasks-appended")
@@ -151,8 +129,6 @@ HEAD_FORM = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 TASK_ID = re.compile(r"^T\d{3,}$")
 SPEC_PREFIX = re.compile(r"^(?:\d{8}-\d{6}|\d{3,})-")  # the same prefixes as sdd-grill's spec_number
 TASK_LINE = re.compile(r"^\s*- \[( |x|X)\] (T\d{3,})\b")
-PARALLEL_LINE = re.compile(r"^\s*- \[(?: |x|X)\] T\d{3,}\s+\[P\](?=\s|$)")
-USAGE_TEXT = re.compile(r"usage limit|hit your limit|rate limit", re.IGNORECASE)
 PLACEHOLDER_COMMANDS = ("n/a", "none", "tbd")
 
 STATE_KEYS = ("tool", "schema", "attempts", "baseline", "baseline_reset", "launch", "driver", "tests")
@@ -166,48 +142,14 @@ DETAIL_KEYS = ("code", "paths", "text")
 LIMIT_KEYS = ("waitable", "types", "resets_at", "overage_status")
 LAUNCH_KEYS = ("token", "at")
 DRIVER_KEYS = ("token", "pid", "phase", "attempt", "waiting_until", "started_at")
-BATCHES_KEYS = ("tool", "schema", "runs", "batches")
-RUN_KEYS = ("attempt", "parallel_open", "unbatched")
-BATCH_KEYS = ("id", "attempt", "started_at", "ended_at", "remaining_percent", "cap", "head", "branch", "tasks_hash",
-              "tasks", "warnings")
-BATCH_TASK_KEYS = ("id", "model", "files", "result")
-HANDOVER_KEYS = ("tool", "schema", "runs")
-HANDOVER_RUN_KEYS = ("attempt", "items")
-PLAN_ITEM_KEYS = ("constraint", "text")
 PLAN_INPUTS_KEYS = ("tool", "schema", "specs")
 PLAN_INPUTS_SPEC_KEYS = ("applied", "kept")
-BATCH_RESULTS = ("done", "failed", "interrupted")
-BATCH_WARNINGS = ("head-moved", "branch-changed", "tasks-changed")
-BATCH_MODELS = ("inherit", "haiku", "sonnet", "opus")
-FAMILIES = ("haiku", "sonnet", "opus", "fable")  # weakest to strongest
-UNKNOWN_CAP = 2  # used when the remaining usage cannot be read
 TOOL_NAME = re.compile(r"^[A-Za-z0-9_.:*()\-]{1,128}$")
 
-REPORT_SCHEMA = {
-    "type": "object",
-    "additionalProperties": False,
-    "required": ["status", "summary"],
-    "properties": {
-        "status": {"enum": ["completed", "failed"]},
-        "convergence": {"enum": ["converged", "tasks-appended"]},
-        "summary": {"type": "string", "maxLength": 1000},
-        "failure": {
-            "type": "object",
-            "additionalProperties": False,
-            "required": ["kind", "step", "reason"],
-            "properties": {
-                "kind": {"enum": ["requirements", "blocked-task", "tests", "tooling", "other"]},
-                "step": {"type": "string", "maxLength": 200},
-                "reason": {"type": "string", "maxLength": 1000},
-            },
-        },
-        "tasks": {"type": "array", "items": {"type": "string", "pattern": "^T\\d{3,}$"}},
-    },
-}
 FAILURE_KINDS = ("requirements", "blocked-task", "tests", "tooling", "other")
 
 STATUS_KEYS = (
-    "speckit", "missing", "claude", "git", "branch", "own_dir", "running", "running_attempt", "driver", "last_attempt",
+    "speckit", "missing", "git", "branch", "own_dir", "running", "running_attempt", "driver", "last_attempt",
     "pending_finalize", "dirty", "leftovers", "specs", "plan_inputs", "next",
 )
 NEXT_KEYS = (
@@ -215,39 +157,22 @@ NEXT_KEYS = (
     "test_command", "covers", "hints", "checklists",
 )
 
-USAGE = (
-    "usage: sdd_drive.py status | brief --spec <dir> --phase <phase> | run --spec <dir> --phase <phase> --model <model> "
-    "--reason <text> [--resume] [--fresh] [--ignore-checklists] | watch [--minutes <n>] | cancel | test --spec <dir> | finalize | "
-    "keep-plan --spec <dir> | clear"
-    " | batch-start (candidates as JSON on stdin) | batch-end [--done <ids>] [--failed <ids>] [--interrupted <ids>]"
-)
+USAGE = "usage: sdd_drive.py status | test --spec <dir> | keep-plan --spec <dir> | clear"
 MESSAGES = {
     "dependency": "sdd-drive needs the sdd-grill skill installed next to it",
     "speckit-missing": "Spec Kit is not set up in this project; run /sdd-init first",
     "speckit-incomplete": "Spec Kit in this project lacks skills sdd-drive needs: {}",
     "no-specs": "there is no spec under specs/",
-    "claude-missing": "the claude command was not found; child sessions cannot be started",
     "conflict": ".specify/sdd-drive/ holds files sdd-drive did not create; nothing was read or written",
     "state-unreadable": "the records in .specify/sdd-drive/ are unreadable at {}",
     "running": "another sdd-drive run is in progress in this project",
-    "secret": "the reason looks like a secret; describe the choice without the value",
     "not-next": "{} is not the next step; run status again",
     "pending-finalize": "an attempt ended without a result; run finalize first",
     "dirty": "the working tree has uncommitted changes that sdd-drive did not leave behind",
-    "checklists-open": "the checklists of {} have unchecked items; the maintainer decides whether to continue",
     "branch-diverged": "branch {} exists and has diverged from the current HEAD",
     "no-test-command": "plan.md of {} has no usable test command on its **Testing**: line",
-    "nothing-to-finalize": "there is no attempt to finalize",
-    "not-waiting": "no driver is waiting for a usage limit to reset",
-    "no-driver": "no driver is running and there is no result to report; run status",
     "plan-input-invalid": "specs/{}/plan-input.md cannot be used; nothing was recorded",
     "os-error": "could not write or run git: {}",
-    "not-implementing": "no implement child session is running in this project",
-    "batch-input": "the input was refused: {}",
-    "batch-open": "the previous batch is still open; run batch-end first",
-    "batch-stopped": "a task of this attempt failed or the branch changed; no further batch may start",
-    "no-batch": "there is no open batch",
-    "batches-unreadable": "the records in .specify/sdd-drive/batches.json are unreadable at {}",
 }
 
 
@@ -268,8 +193,7 @@ def fail(reason: str, *args, code: int | None = None, **fields) -> Failure:
     message = MESSAGES[reason].format(*args) if args else MESSAGES[reason]
     if code is None:
         code = EXIT_STATE if reason in ("dependency", "speckit-missing", "speckit-incomplete", "no-specs",
-                                        "claude-missing", "state-unreadable",
-                                        "batches-unreadable") else EXIT_FAILED
+                                        "state-unreadable") else EXIT_FAILED
     return Failure(reason, message, code, **fields)
 
 
@@ -375,52 +299,6 @@ def run_cmd(args: list[str], root: Path, **kwargs) -> subprocess.CompletedProces
     if WINDOWS:
         kwargs.setdefault("creationflags", NO_WINDOW)
     return subprocess.run(args, cwd=root, capture_output=True, stdin=subprocess.DEVNULL, **kwargs)
-
-
-def timing() -> dict:
-    """Test-only timing (SDD_DRIVE_TEST_TIMING), validated in main."""
-    raw = os.environ.get("SDD_DRIVE_TEST_TIMING")
-    if not raw:
-        return {}
-    return json.loads(raw)
-
-
-def poll_seconds() -> float:
-    return float(timing().get("poll_seconds", DEFAULT_POLL))
-
-
-def margin_seconds() -> float:
-    return float(timing().get("margin_seconds", DEFAULT_MARGIN))
-
-
-def validate_environment() -> None:
-    raw = os.environ.get("SDD_DRIVE_CLAUDE")
-    if raw is not None:
-        try:
-            value = json.loads(raw)
-        except ValueError:
-            raise Usage
-        if not isinstance(value, list) or not value or not all(isinstance(v, str) and v for v in value):
-            raise Usage
-    raw = os.environ.get("SDD_DRIVE_TEST_TIMING")
-    if raw is not None:
-        try:
-            value = json.loads(raw)
-        except ValueError:
-            raise Usage
-        if not isinstance(value, dict) or set(value) != {"poll_seconds", "margin_seconds", "watch_seconds"}:
-            raise Usage
-        for item in value.values():
-            if isinstance(item, bool) or not isinstance(item, (int, float)) or item < 0:
-                raise Usage
-
-
-def claude_command() -> list[str] | None:
-    raw = os.environ.get("SDD_DRIVE_CLAUDE")
-    if raw is not None:
-        return json.loads(raw)
-    found = shutil.which("claude")
-    return [found] if found else None
 
 
 # ------------------------------------------------------------ own folder
@@ -598,7 +476,7 @@ def spec_name_ok(value) -> bool:
 
 
 def report_valid(report) -> bool:
-    """The child's structured output against REPORT_SCHEMA (and: failed needs failure)."""
+    """Whether a report has the recorded form (and: failed needs failure)."""
     if not isinstance(report, dict):
         return False
     allowed = ("status", "convergence", "summary", "failure", "tasks")
@@ -1366,16 +1244,12 @@ def compute_status(root: Path, state: dict, ctx: Context | None = None, own_lock
     last_finished = finished[-1] if finished else None
     last_attempt = attempt_summary(last_finished, ("spec", "phase", "outcome", "auto", "limit", "auto_resume",
                                                    "ended_at"))
-    if last_attempt is not None:
-        last_attempt.update(batch_report(root, last_finished))
-        last_attempt["plan_input"] = plan_input_report(root, last_finished)
     leftovers = False
     if dirty and nxt["action"] in ("resume", "finalize", "plan-input") and last is not None:
         leftovers = last["worktree"] is not None and last["worktree"] == worktree_fingerprint(root)
     return {
         "speckit": "ok",
         "missing": [],
-        "claude": "ok",
         "git": ctx.git,
         "branch": current_branch(root) if ctx.git else None,
         "own_dir": own_dir_state(root),
@@ -1392,431 +1266,9 @@ def compute_status(root: Path, state: dict, ctx: Context | None = None, own_lock
     }
 
 
-# ----------------------------------------------------------------- batches
-#
-# The parallel batches of the implement phase (spec 009). batches.json is separate from state.json because state.json
-# is written only by the holder of the lock, which is the driver while the child session runs batch-start and
-# batch-end. The driver writes batches.json only before the child starts and after it ends.
-
-
-def normalize_path(path: str) -> str:
-    """Forward slashes; no '.' segments, repeated or trailing slashes. Case is kept; conflicts() ignores it."""
-    path = path.replace("\\", "/")
-    parts = [part for part in path.split("/") if part not in ("", ".")]
-    return ("/" if path.startswith("/") else "") + "/".join(parts)
-
-
-def conflicts(first: str, second: str) -> bool:
-    """True when two normalized paths are the same or one is a parent folder of the other, ignoring case."""
-    a, b = first.lower(), second.lower()
-    return a == b or a.startswith(b + "/") or b.startswith(a + "/")
-
-
-def any_conflict(first: list[str], second: list[str]) -> bool:
-    return any(conflicts(a, b) for a in first for b in second)
-
-
-SPEC_TASKS = re.compile(r"^specs/[^/]+/tasks\.md$", re.IGNORECASE)
-
-
-def batch_path_ok(path: str) -> bool:
-    """A normalized project-relative path a task may change (the secret patterns are checked separately)."""
-    if not path or path.startswith("/") or re.match(r"^[A-Za-z]:", path) or ".." in path.split("/"):
-        return False
-    return not conflicts(path, ".specify") and not SPEC_TASKS.match(path)
-
-
-def task_marks(text: str) -> dict[str, tuple[bool, bool]]:
-    """Task ID -> (checked, marked [P] right after the ID)."""
-    result: dict[str, tuple[bool, bool]] = {}
-    for line in text.split("\n"):
-        match = TASK_LINE.match(line)
-        if match:
-            result.setdefault(match.group(2), (match.group(1) in "xX", PARALLEL_LINE.match(line) is not None))
-    return result
-
-
-def spec_task_marks(root: Path, spec: str) -> dict[str, tuple[bool, bool]]:
-    return task_marks(read_text(root / "specs" / spec / "tasks.md") or "")
-
-
-def empty_batches() -> dict:
-    return {"tool": "sdd-drive", "schema": 1, "runs": [], "batches": []}
-
-
-def validate_batch(batch, path: str) -> None:
-    _keys(batch, BATCH_KEYS, path)
-    _need(_is_int(batch["id"]) and batch["id"] > 0, path + ".id")
-    _need(_is_int(batch["attempt"]) and batch["attempt"] > 0, path + ".attempt")
-    _time(batch["started_at"], path + ".started_at")
-    _time(batch["ended_at"], path + ".ended_at", nullable=True)
-    remaining = batch["remaining_percent"]
-    _need(remaining is None or (isinstance(remaining, (int, float)) and not isinstance(remaining, bool)
-                                and 0 <= remaining <= 100), path + ".remaining_percent")
-    cap = batch["cap"]
-    _need(cap is None or (_is_int(cap) and cap > 0), path + ".cap")
-    _need(batch["head"] is None or (isinstance(batch["head"], str) and HEAD_FORM.match(batch["head"]) is not None),
-          path + ".head")
-    _need(batch["branch"] is None or isinstance(batch["branch"], str), path + ".branch")
-    _hash(batch["tasks_hash"], path + ".tasks_hash", nullable=False)
-    tasks = batch["tasks"]
-    _need(isinstance(tasks, list) and bool(tasks) and (cap is None or len(tasks) <= cap), path + ".tasks")
-    seen: list[str] = []
-    files: list[str] = []
-    for index, task in enumerate(tasks):
-        here = f"{path}.tasks[{index}]"
-        _keys(task, BATCH_TASK_KEYS, here)
-        _need(isinstance(task["id"], str) and TASK_ID.match(task["id"]) is not None and task["id"] not in seen,
-              here + ".id")
-        seen.append(task["id"])
-        _need(isinstance(task["model"], str) and task["model"] in BATCH_MODELS, here + ".model")
-        _need(isinstance(task["files"], list) and bool(task["files"]), here + ".files")
-        for number, item in enumerate(task["files"]):
-            _scanned(item, f"{here}.files[{number}]")
-            _need(normalize_path(item) == item and batch_path_ok(item), f"{here}.files[{number}]")
-        _need(not any_conflict(files, task["files"]), here + ".files")
-        files += task["files"]
-        _need(task["result"] is None if batch["ended_at"] is None else task["result"] in BATCH_RESULTS,
-              here + ".result")
-    warnings = batch["warnings"]
-    _need(isinstance(warnings, list) and all(w in BATCH_WARNINGS for w in warnings)
-          and len(set(warnings)) == len(warnings), path + ".warnings")
-
-
-def validate_batches(data) -> dict:
-    _keys(data, BATCHES_KEYS, "(top level)")
-    _need(data["tool"] == "sdd-drive", "tool")
-    _need(_is_int(data["schema"]) and data["schema"] == 1, "schema")
-    _need(isinstance(data["runs"], list), "runs")
-    seen: set[int] = set()
-    for index, run in enumerate(data["runs"]):
-        path = f"runs[{index}]"
-        _keys(run, RUN_KEYS, path)
-        _need(_is_int(run["attempt"]) and run["attempt"] > 0 and run["attempt"] not in seen, path + ".attempt")
-        seen.add(run["attempt"])
-        _need(run["parallel_open"] is not None, path + ".parallel_open")
-        _ids(run["parallel_open"], path + ".parallel_open")
-        _ids(run["unbatched"], path + ".unbatched")
-    _need(isinstance(data["batches"], list), "batches")
-    last_id = 0
-    for index, batch in enumerate(data["batches"]):
-        path = f"batches[{index}]"
-        validate_batch(batch, path)
-        _need(batch["id"] > last_id, path + ".id")
-        last_id = batch["id"]
-    _need(sum(1 for b in data["batches"] if b["ended_at"] is None) <= 1, "batches")
-    return data
-
-
-def batches_path(root: Path) -> Path:
-    return own_dir(root) / BATCHES_NAME
-
-
-def load_batches(root: Path) -> dict:
-    """The validated batch records, empty when there are none yet. Raises Unreadable."""
-    path = batches_path(root)
-    try:
-        raw = shared(path.read_bytes)
-    except FileNotFoundError:
-        return empty_batches()
-    except OSError:
-        raise Unreadable("(file)")
-    try:
-        data = json.loads(raw.decode("utf-8"))
-    except ValueError:
-        raise Unreadable("(file)")
-    return validate_batches(data)
-
-
-def save_batches(root: Path, data: dict) -> None:
-    ensure_own_dir(root)
-    validate_batches(json.loads(dumps(data)))
-    atomic_write(batches_path(root), dumps(data))
-
-
-def close_batches(data: dict) -> None:
-    """Close every open batch; a task without a result was interrupted."""
-    for batch in data["batches"]:
-        if batch["ended_at"] is None:
-            batch["ended_at"] = utc_now()
-            for task in batch["tasks"]:
-                task["result"] = "interrupted"
-
-
-def begin_batch_run(root: Path, attempt: dict) -> None:
-    """Driver, before an implement child: close what earlier attempts left open and note the open [P] tasks."""
-    try:
-        data = load_batches(root)
-    except Unreadable:
-        return  # never overwritten; the child runs all the same and batch-start reports it
-    # Records of this or a later attempt can only belong to a state.json that no longer exists.
-    data["runs"] = [r for r in data["runs"] if r["attempt"] < attempt["id"]]
-    data["batches"] = [b for b in data["batches"] if b["attempt"] < attempt["id"]]
-    close_batches(data)
-    marks = spec_task_marks(root, attempt["spec"])
-    parallel_open = [i for i, (done, parallel) in marks.items() if parallel and not done]
-    data["runs"].append({"attempt": attempt["id"], "parallel_open": parallel_open, "unbatched": None})
-    save_batches(root, data)
-
-
-def end_batch_run(root: Path, attempt: dict) -> None:
-    """Driver, after an implement child: close its open batch and list the [P] tasks done outside any batch."""
-    try:
-        data = load_batches(root)
-    except Unreadable:
-        return
-    close_batches(data)
-    marks = spec_task_marks(root, attempt["spec"])
-    batched = {t["id"] for b in data["batches"] if b["attempt"] == attempt["id"] for t in b["tasks"]}
-    for run in data["runs"]:
-        if run["attempt"] == attempt["id"]:
-            run["unbatched"] = [i for i in run["parallel_open"] if i not in batched and marks.get(i, (False,))[0]]
-    save_batches(root, data)
-
-
-def batch_report(root: Path, attempt: dict | None) -> dict:
-    """The batches and unbatched fields of an attempt in the output of run, watch, status and finalize."""
-    if attempt is None or attempt["phase"] != "implement":
-        return {"batches": [], "unbatched": None}
-    try:
-        data = load_batches(root)
-    except Unreadable:
-        return {"batches": None, "unbatched": None}
-    batches = [{"id": b["id"], "remaining_percent": b["remaining_percent"], "cap": b["cap"],
-                "tasks": [{key: t[key] for key in ("id", "model", "result")} for t in b["tasks"]],
-                "warnings": b["warnings"]}
-               for b in data["batches"] if b["attempt"] == attempt["id"]]
-    run = next((r for r in data["runs"] if r["attempt"] == attempt["id"]), None)
-    return {"batches": batches, "unbatched": run["unbatched"] if run else None}
-
-
-PROBE_ARGS = ("-p", "--model", "haiku", "--output-format", "stream-json", "--verbose", "--no-session-persistence",
-              "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--system-prompt", "Reply OK.")
-
-
-def remaining_from_stream(raw: bytes) -> float | None:
-    """The unused percentage of the 5-hour window from the last event that reports it; None when unknown."""
-    window = None
-    for line in raw.splitlines():
-        try:
-            item = json.loads(line.decode("utf-8", "replace"))
-        except ValueError:
-            continue
-        if not isinstance(item, dict) or item.get("type") != "rate_limit_event":
-            continue
-        info = item.get("rate_limit_info")
-        windows = info.get("unifiedWindows") if isinstance(info, dict) else None
-        if isinstance(windows, dict) and isinstance(windows.get("five_hour"), dict):
-            window = windows["five_hour"]
-    if window is None:
-        return None
-    if window.get("status") == "rejected":
-        return 0.0
-    used = window.get("utilization")
-    if isinstance(used, bool) or not isinstance(used, (int, float)) or not math.isfinite(used) or used < 0:
-        return None
-    return min(100.0, max(0.0, round(100 - used * 100, 6)))
-
-
-def probe_remaining(root: Path) -> float | None:
-    """Ask for the current usage with a minimal claude call. Any failure means unknown, never an error."""
-    command = claude_command()
-    if command is None:
-        return None
-    kwargs: dict = {"creationflags": NO_WINDOW} if WINDOWS else {}
-    try:
-        # A file instead of a pipe: a grandchild that outlives the timeout cannot keep this process waiting.
-        with tempfile.TemporaryFile() as output:
-            subprocess.run([*command, *PROBE_ARGS], cwd=root, input=b"Reply OK", stdout=output,
-                           stderr=subprocess.DEVNULL, timeout=PROBE_SECONDS, **kwargs)
-            output.seek(0)
-            return remaining_from_stream(output.read())
-    except (OSError, subprocess.SubprocessError):
-        return None
-
-
-def batch_cap(remaining: float | None) -> int | None:
-    """How many tasks may run at once; None means no limit."""
-    if remaining is None:
-        return UNKNOWN_CAP
-    if remaining >= 80:
-        return None
-    if remaining >= 50:
-        return 5
-    if remaining >= 30:
-        return 2
-    return 1
-
-
-def model_family(model: str) -> str | None:
-    found = [family for family in FAMILIES if family in model.lower()]
-    return found[0] if len(found) == 1 else None
-
-
-def batch_input(detail: str, tasks: list[str]) -> Failure:
-    return fail("batch-input", detail, detail=detail, tasks=list(dict.fromkeys(tasks)))
-
-
-def implement_attempt(root: Path) -> dict:
-    """The implement attempt whose child session is running now; the spec and the model always come from it."""
-    state = read_records(root)
-    driver = state["driver"]
-    if driver is not None and driver["phase"] in ("running", "resuming") and lock_held(root):
-        for attempt in state["attempts"]:
-            if attempt["id"] == driver["attempt"] and attempt["phase"] == "implement" and attempt["outcome"] is None:
-                return attempt
-    raise fail("not-implementing")
-
-
-def read_batches(root: Path) -> dict:
-    try:
-        return load_batches(root)
-    except Unreadable as error:
-        raise fail("batches-unreadable", error.path, detail=error.path)
-
-
-def open_batch(data: dict, attempt: dict) -> dict | None:
-    return next((b for b in data["batches"] if b["ended_at"] is None and b["attempt"] == attempt["id"]), None)
-
-
-def must_stop(batch: dict) -> bool:
-    return "branch-changed" in batch["warnings"] or any(t["result"] == "failed" for t in batch["tasks"])
-
-
-def ready_for_batch(root: Path) -> tuple[dict, dict]:
-    """(attempt, batch records) when a new batch may start now."""
-    attempt = implement_attempt(root)
-    data = read_batches(root)
-    if open_batch(data, attempt) is not None:
-        raise fail("batch-open")
-    if any(must_stop(b) for b in data["batches"] if b["attempt"] == attempt["id"]):
-        raise fail("batch-stopped")
-    return attempt, data
-
-
-def parse_candidates(raw: bytes) -> list[dict]:
-    try:
-        data = json.loads(raw.decode("utf-8-sig"))
-    except ValueError:
-        raise batch_input("bad-json", [])
-    tasks = data.get("tasks") if isinstance(data, dict) and set(data) == {"tasks"} else None
-    if not isinstance(tasks, list) or not tasks:
-        raise batch_input("bad-json", [])
-    for task in tasks:
-        if (not isinstance(task, dict) or set(task) != {"id", "model", "files"} or not isinstance(task["id"], str)
-                or not TASK_ID.match(task["id"]) or not isinstance(task["model"], str)
-                or not isinstance(task["files"], list) or not all(isinstance(f, str) for f in task["files"])):
-            raise batch_input("bad-json", [])
-    return tasks
-
-
-def check_candidates(root: Path, attempt: dict, tasks: list[dict]) -> list[dict]:
-    """The candidates with normalized files and models; raises for the first problem, naming every task that has it."""
-    marks = spec_task_marks(root, attempt["spec"])
-    ids = [t["id"] for t in tasks]
-    spec_tasks = [f"specs/{spec}/tasks.md" for spec in spec_dirs(root)]
-    family = model_family(attempt["model"])
-    result = [dict(t, files=list(dict.fromkeys(normalize_path(f) for f in t["files"]))) for t in tasks]
-
-    def bad_files(task: dict) -> bool:
-        files = task["files"]
-        return not files or any_conflict(files, spec_tasks) or any(not batch_path_ok(f) or secret(f) for f in files)
-
-    def too_strong(task: dict) -> bool:
-        if task["model"] == "inherit":
-            return False
-        return family is None or FAMILIES.index(task["model"]) > FAMILIES.index(family)
-
-    for detail, wrong in (
-        ("duplicate", lambda t: ids.count(t["id"]) > 1),
-        ("unknown-task", lambda t: t["id"] not in marks),
-        ("already-done", lambda t: marks[t["id"]][0]),
-        ("not-parallel", lambda t: not marks[t["id"]][1]),
-        ("bad-files", bad_files),
-        ("bad-model", lambda t: t["model"] not in BATCH_MODELS),
-        ("model-too-strong", too_strong),
-    ):
-        found = [t["id"] for t in result if wrong(t)]
-        if found:
-            raise batch_input(detail, found)
-    for task in result:
-        if task["model"] == family:
-            task["model"] = "inherit"
-    return result
-
-
-def choose_tasks(tasks: list[dict], cap: int | None) -> tuple[list[dict], list[dict]]:
-    """In the given order: (tasks to launch, tasks left for a later batch and why)."""
-    launch: list[dict] = []
-    deferred: list[dict] = []
-    for task in tasks:
-        if any(any_conflict(task["files"], other["files"]) for other in launch):
-            deferred.append({"id": task["id"], "why": "file-conflict"})
-        elif cap is not None and len(launch) >= cap:
-            deferred.append({"id": task["id"], "why": "cap"})
-        else:
-            launch.append({key: task[key] for key in ("id", "model", "files")})
-    return launch, deferred
-
-
-def command_batch_start(io: Io, options: dict) -> int:
-    root = io.root
-    attempt, _ = ready_for_batch(root)
-    candidates = parse_candidates(io.stdin.read())
-    check_candidates(root, attempt, candidates)
-    remaining = probe_remaining(root)
-    # The probe takes seconds: look again, so that two calls at once or a child that just ended cannot add a batch.
-    attempt, data = ready_for_batch(root)
-    tasks = check_candidates(root, attempt, candidates)
-    cap = batch_cap(remaining)
-    launch, deferred = choose_tasks(tasks, cap)
-    close_batches(data)  # only batches of earlier attempts can be open here
-    git = is_git(root)
-    number = data["batches"][-1]["id"] + 1 if data["batches"] else 1
-    data["batches"].append({
-        "id": number, "attempt": attempt["id"], "started_at": utc_now(), "ended_at": None,
-        "remaining_percent": remaining, "cap": cap, "head": head(root) if git else None,
-        "branch": current_branch(root) if git else None, "tasks_hash": tasks_hash(root, attempt["spec"]),
-        "tasks": [dict(t, result=None) for t in launch], "warnings": [],
-    })
-    save_batches(root, data)
-    return io.emit({"batch": number, "remaining_percent": remaining, "cap": cap, "launch": launch,
-                    "deferred": deferred})
-
-
-def command_batch_end(io: Io, options: dict) -> int:
-    root = io.root
-    attempt = implement_attempt(root)
-    data = read_batches(root)
-    batch = open_batch(data, attempt)
-    if batch is None:
-        raise fail("no-batch")
-    given = {result: options.get("--" + result, []) for result in BATCH_RESULTS}
-    named = [task_id for ids in given.values() for task_id in ids]
-    members = [t["id"] for t in batch["tasks"]]
-    for detail, wrong in (("duplicate", [i for i in named if named.count(i) > 1]),
-                          ("unknown-task", [i for i in named if i not in members]),
-                          ("missing-result", [i for i in members if i not in named])):
-        if wrong:
-            raise batch_input(detail, wrong)
-    for task in batch["tasks"]:
-        task["result"] = next(result for result, ids in given.items() if task["id"] in ids)
-    git = is_git(root)
-    now = (head(root) if git else None, current_branch(root) if git else None, tasks_hash(root, attempt["spec"]))
-    before = (batch["head"], batch["branch"], batch["tasks_hash"])
-    batch["warnings"] = [name for name, old, new in zip(BATCH_WARNINGS, before, now) if old != new]
-    batch["ended_at"] = utc_now()
-    save_batches(root, data)
-    results = {result: [t["id"] for t in batch["tasks"] if t["result"] == result] for result in BATCH_RESULTS}
-    return io.emit({"batch": batch["id"], **results, "warnings": batch["warnings"],
-                    "next": "stop" if must_stop(batch) else "continue"})
-
-
 # -------------------------------------------------------------- plan input
 #
-# The items of specs/<name>/plan-input.md (spec 014). What the plan child of each attempt was given is kept in
-# plan-handover.json: state.json holds none of the content and its fields are checked strictly, and the file itself may
-# have changed by the time watch reports. Only the driver, which holds the lock, writes it, before the child starts.
+# The items of specs/<name>/plan-input.md (spec 014).
 
 
 def plan_items(root: Path, spec: str) -> list[dict]:
@@ -1827,73 +1279,6 @@ def plan_items(root: Path, spec: str) -> list[dict]:
 
 def plan_input_exists(root: Path, spec: str) -> bool:
     return os.path.lexists(root / "specs" / spec / G().PLAN_INPUT_NAME)
-
-
-def handover_path(root: Path) -> Path:
-    return own_dir(root) / HANDOVER_NAME
-
-
-def validate_handover(data) -> dict:
-    _keys(data, HANDOVER_KEYS, "(top level)")
-    _need(data["tool"] == "sdd-drive", "tool")
-    _need(_is_int(data["schema"]) and data["schema"] == 1, "schema")
-    _need(isinstance(data["runs"], list), "runs")
-    last_id = 0
-    for index, run in enumerate(data["runs"]):
-        path = f"runs[{index}]"
-        _keys(run, HANDOVER_RUN_KEYS, path)
-        _need(_is_int(run["attempt"]) and run["attempt"] > last_id, path + ".attempt")
-        last_id = run["attempt"]
-        _need(isinstance(run["items"], list), path + ".items")
-        for number, item in enumerate(run["items"]):
-            here = f"{path}.items[{number}]"
-            _keys(item, PLAN_ITEM_KEYS, here)
-            _need(isinstance(item["constraint"], bool), here + ".constraint")
-            _scanned(item["text"], here + ".text")
-    return data
-
-
-def load_handover(root: Path) -> dict:
-    """The validated record, empty when there is none yet. Raises Unreadable."""
-    try:
-        raw = shared(handover_path(root).read_bytes)
-    except FileNotFoundError:
-        return {"tool": "sdd-drive", "schema": 1, "runs": []}
-    except OSError:
-        raise Unreadable("(file)")
-    try:
-        data = json.loads(raw.decode("utf-8"))
-    except ValueError:
-        raise Unreadable("(file)")
-    return validate_handover(data)
-
-
-def begin_plan_run(root: Path, attempt: dict, items: list[dict]) -> None:
-    """Driver, before a plan child: note the items it is given. Only the attempts of this driver are kept."""
-    if not items and not handover_path(root).exists():
-        return
-    runs = []
-    if attempt["auto"]:
-        try:
-            runs = [r for r in load_handover(root)["runs"] if r["attempt"] < attempt["id"]]
-        except Unreadable:
-            pass  # only a report of the last run: replaced
-    runs.append({"attempt": attempt["id"], "items": items})
-    data = {"tool": "sdd-drive", "schema": 1, "runs": runs}
-    ensure_own_dir(root)
-    validate_handover(json.loads(dumps(data)))
-    atomic_write(handover_path(root), dumps(data))
-
-
-def plan_input_report(root: Path, attempt: dict) -> list[dict] | None:
-    """The plan_input field of an attempt: null for other phases, and when the record is unreadable."""
-    if attempt["phase"] != "plan":
-        return None
-    try:
-        runs = load_handover(root)["runs"]
-    except Unreadable:
-        return None
-    return next((r["items"] for r in runs if r["attempt"] == attempt["id"]), [])
 
 
 # Which items each plan got, and which ones the maintainer decided to leave out, are kept in plan-inputs.json as hashes
@@ -2057,8 +1442,6 @@ def prerequisites(root: Path, need_specs: bool = False) -> dict:
         raise fail("speckit-incomplete", ", ".join(missing), speckit="incomplete", missing=missing)
     if need_specs and not spec_dirs(root):
         raise fail("no-specs")
-    if claude_command() is None:
-        raise fail("claude-missing", claude="missing")
     return read_records(root)
 
 
@@ -2184,95 +1567,6 @@ BRIEF_PLAN_INPUT_RESUME = """\
    item; correct them where they do not.
 """
 
-BRIEF_BATCHES = """\
-## Parallel tasks
-
-Only you check tasks off{and_commit}; the subagents never do. A task is parallel only when [P] comes right after its ID.
-Before you start any unchecked task, first check the current state of its files: part of it may already be done.
-
-1. Tasks without [P]: do them yourself, one after the other, never at the same time as any other task.
-2. Unchecked tasks with [P] whose dependencies are all done and that belong to the phase of tasks.md you are working on
-   (in the order `speckit-implement` gives): you MUST run them in batches, even when there is only one such task.
-   a. Send the candidates, most important first:
-
-      uv run "$SDD_DRIVE_SCRIPT" batch-start <<'JSON'
-      {{"tasks": [
-        {{"id": "T004", "model": "haiku", "files": ["src/a.py", "tests/test_a.py"]}},
-        {{"id": "T005", "model": "inherit", "files": ["src/b.py"]}}
-      ]}}
-      JSON
-
-      "files" MUST list every file the task will create, change or delete, including test files.
-   b. The output's "launch" is this batch. In one single message, make one Agent call for every task in "launch", with
-      subagent_type: "sdd-task", run_in_background: false and the "model" from "launch" (leave model out when it is
-      "inherit"). You MUST NOT start a task that is not in "launch", and while the batch runs you MUST NOT start any
-      other subagent.
-   c. Give each subagent the task ID and its full text, the files it may change, the paths of the design documents it
-      needs, and the tests to run (only the tests of its own files).
-   d. When all of them have ended, check the work of every task, then report every task of the batch exactly once:
-      uv run "$SDD_DRIVE_SCRIPT" batch-end --done T004 --failed T005 --interrupted T006
-      (comma-separated IDs; leave out the options you do not need). A task that did not finish because of an API error
-      or a usage limit, or that never started, is interrupted, not failed.
-   e. {after_batch}
-   f. When "next" is "continue", call batch-start again for the next batch. Call it for every batch; never reuse an
-      earlier limit.
-3. When "next" is "stop", do not start any task, parallel or not.
-   {after_stop}
-   Then report status failed: "tasks" lists the failed task IDs, and "summary" lists both the tasks that were done and
-   the tasks that failed.{branch_changed}
-4. When the same task is interrupted a second time, report status failed with failure kind "tooling".
-5. Models: use a weaker model (haiku, sonnet) for mechanical tasks and "inherit" for tasks that need design judgement.
-   You MUST NOT use a model stronger than your own.
-6. .specify/sdd-drive/batches.json is changed only by these two commands; never edit it.
-7. When a command prints a "reason": for "batch-input", correct the input ("detail" and "tasks" say what is wrong) and
-   try again; for "batch-stopped", follow point 3; for anything else, report status failed with failure kind "tooling".
-   You MUST NOT skip the commands and run tasks in parallel on your own.
-"""
-
-BRIEF_BATCHES_GIT = {
-    "and_commit": " and commit",
-    "after_batch": "Check off the tasks that are done, then commit the files of those tasks together with tasks.md.",
-    "after_stop": """Check off the tasks that are done and commit them as usual. Put the changes that failed or
-   interrupted tasks left behind in a separate commit whose message says the work is unfinished and names the task IDs.""",
-    "branch_changed": """
-   Exception: when "warnings" contains "branch-changed", do not commit anything; report status failed with failure
-   kind "tooling" at once.""",
-}
-BRIEF_BATCHES_NO_GIT = {
-    "and_commit": "",
-    "after_batch": "Check off the tasks that are done.",
-    "after_stop": "Check off the tasks that are done.",
-    "branch_changed": "",
-}
-
-TASK_AGENT = {
-    "description": "Does one task of an sdd-drive batch. Used only for the tasks that batch-start returned.",
-    "disallowedTools": ["Agent", "Workflow", "Skill", "AskUserQuestion", "Bash(git push*)"],
-    "prompt": """\
-You do exactly one task of a software project for a coordinating session. Other agents are working on other tasks in the
-same folder at the same time.
-
-- Do only the task you were assigned. First check the current state of its files: part of it may already be done.
-- Change only the files you were assigned. When the task needs any other file changed, stop and report the failure.
-- You MUST NOT change tasks.md, spec.md or plan.md of any spec, or any file under .specify/.
-- You MUST NOT run any git command that changes state (add, commit, switch, checkout, branch, stash, reset, restore,
-  merge, rebase, clean, push and the like). The coordinating session commits. This rule takes precedence over every
-  commit and branch rule in any CLAUDE.md.
-- Run only the tests of your own files, never the whole test suite.
-- Do not ask questions; nobody will answer. Never write secret values (keys, tokens, passwords) anywhere.
-- End with a short summary. The last line MUST be exactly one of:
-RESULT: done
-RESULT: failed - <reason>
-""",
-}
-
-
-def agents_json() -> str:
-    """The --agents value. The escapes keep cmd.exe from acting on < > & when claude is a .cmd file on Windows."""
-    text = json.dumps({"sdd-task": TASK_AGENT}, separators=(",", ":"))
-    return text.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
-
-
 BRIEF_GIT = {
     "plan": None, "tasks": None, "implement": None,
     "check": """\
@@ -2335,8 +1629,6 @@ def brief_text(root: Path, spec: str, phase: str, resume: bool = False) -> str:
     if phase == "plan" and plan_items(root, spec):
         delete = BRIEF_PLAN_INPUT_DELETE_GIT if git else BRIEF_PLAN_INPUT_DELETE_NO_GIT
         parts.append(BRIEF_PLAN_INPUT.format(delete=delete, **values) + (BRIEF_PLAN_INPUT_RESUME if resume else ""))
-    if phase == "implement":
-        parts.append(BRIEF_BATCHES.format(**(BRIEF_BATCHES_GIT if git else BRIEF_BATCHES_NO_GIT)))
     if not git:
         parts.append(BRIEF_NO_GIT)
     else:
@@ -2353,19 +1645,11 @@ def brief_text(root: Path, spec: str, phase: str, resume: bool = False) -> str:
 
 SPEC_ARGS = {
     "status": ((), ()),
-    "brief": (("--spec", "--phase"), ()),
-    "run": (("--spec", "--phase", "--model", "--reason"), ()),
-    "watch": ((), ("--minutes",)),
-    "cancel": ((), ()),
     "test": (("--spec",), ()),
-    "finalize": ((), ()),
     "keep-plan": (("--spec",), ()),
     "clear": ((), ()),
-    "batch-start": ((), ()),
-    "batch-end": ((), ("--done", "--failed", "--interrupted")),
-    "_drive": (("--token",), ()),
 }
-FLAGS = {"run": ("--resume", "--fresh", "--ignore-checklists")}
+FLAGS: dict[str, tuple[str, ...]] = {}
 
 
 def parse_args(argv: list[str]) -> tuple[str, dict]:
@@ -2394,31 +1678,7 @@ def parse_args(argv: list[str]) -> tuple[str, dict]:
             raise Usage
     if any(name not in options for name in required):
         raise Usage
-    if "--phase" in options and options["--phase"] not in PHASES:
-        raise Usage
     if "--spec" in options and not spec_name_ok(options["--spec"]):
-        raise Usage
-    if "--model" in options and not MODEL.match(options["--model"]):
-        raise Usage
-    if "--reason" in options:
-        reason = options["--reason"]
-        if not reason.strip() or len(reason) > 300 or "\n" in reason or "\r" in reason:
-            raise Usage
-    if "--minutes" in options:
-        try:
-            minutes = int(options["--minutes"])
-        except ValueError:
-            raise Usage
-        if not 1 <= minutes <= 115:
-            raise Usage
-        options["--minutes"] = minutes
-    for name in ("--done", "--failed", "--interrupted"):
-        if name in options:
-            ids = [item.strip() for item in options[name].split(",") if item.strip()]
-            if not all(TASK_ID.match(item) for item in ids):
-                raise Usage
-            options[name] = ids
-    if "--token" in options and not UUID_FORM.match(options["--token"]):
         raise Usage
     return command, options
 
@@ -2465,8 +1725,6 @@ def command_status(io: Io, options: dict) -> int:
     try:
         state = prerequisites(root, need_specs=True)
     except Failure as error:
-        base["claude"] = "missing" if error.reason == "claude-missing" else (
-            "ok" if error.reason in ("conflict", "state-unreadable") else None)
         if error.reason in ("conflict", "state-unreadable"):
             base["own_dir"] = own_dir_state(root)
         if error.reason == "state-unreadable":
@@ -2474,22 +1732,11 @@ def command_status(io: Io, options: dict) -> int:
         error.fields.pop("speckit", None)
         error.fields.pop("missing", None)
         error.fields.pop("detail", None)
-        error.fields.pop("claude", None)
         return io.failure(error, base)
     return io.emit(compute_status(root, state))
 
 
-# ------------------------------------------------------------------- brief
-
-
-def command_brief(io: Io, options: dict) -> int:
-    spec = options["--spec"]
-    if spec not in spec_dirs(io.root):
-        raise Usage
-    return io.text(brief_text(io.root, spec, options["--phase"]))
-
-
-# --------------------------------------------------------------------- run
+# ---------------------------------------------------------------- attempts
 
 
 def new_attempt(state: dict, spec: str, phase: str, session_id: str, resume: bool, model: str, reason: str,
@@ -2519,425 +1766,7 @@ def check_dirty(status: dict) -> None:
         raise fail("dirty", dirty=status["dirty"])
 
 
-def command_run(io: Io, options: dict) -> int:
-    root = io.root
-    spec, phase = options["--spec"], options["--phase"]
-    model, reason = options["--model"], options["--reason"]
-    resume, fresh = options["--resume"], options["--fresh"]
-    if secret(reason):
-        raise fail("secret")
-    state = prerequisites(root)
-    lock = Lock(root)
-    if launch_recent(state) or not lock.try_acquire():
-        raise fail("running")
-    try:
-        state = read_records(root)
-        if launch_recent(state):
-            raise fail("running")
-        ctx = Context(root, state)
-        status = check_ready(root, state, ctx)
-        nxt = status["next"]
-        label = f"{spec} {phase}"
-        if nxt["action"] not in ("run", "resume") or nxt["spec"] != spec or nxt["phase"] != phase:
-            raise fail("not-next", label)
-        if nxt["action"] == "resume" and not resume:
-            raise fail("not-next", label)
-        if nxt["action"] != "resume" and resume:
-            raise fail("not-next", label)
-        if fresh and not resume:
-            raise fail("not-next", label)
-        check_dirty(status)
-        if nxt["checklists"] and not options["--ignore-checklists"]:
-            raise fail("checklists-open", spec, spec=spec, checklists=nxt["checklists"])
-        if ctx.git:
-            prepare_branch(root, spec)
-        set_feature_directory(root, spec)
-        cancel = own_dir(root) / CANCEL_NAME
-        if cancel.exists():
-            cancel.unlink()
-        continuing = resume and not fresh
-        session_id = nxt["session_id"] if continuing else str(uuid.uuid4())
-        attempt = new_attempt(state, spec, phase, session_id, continuing, model, reason, auto=False)
-        token = str(uuid.uuid4())
-        state["launch"] = {"token": token, "at": utc_now()}
-        save_state(root, state)
-        first_id = attempt["id"]
-        launched = start_driver(root, token)
-        if not launched:
-            state = load_state(root)
-            state["launch"] = None
-            for item in state["attempts"]:
-                if item["id"] == first_id:
-                    item["outcome"] = "launch-failed"
-                    item["ended_at"] = utc_now()
-                    item["detail"] = make_detail("launch", text="the driver process could not be started")
-            save_state(root, state)
-    finally:
-        lock.release()
-    return watch_loop(io, options.get("--minutes", DEFAULT_MINUTES), first_id=first_id)
-
-
-DRIVER_STARTER = r"""
-import os, subprocess, sys
-kwargs = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "close_fds": True}
-if os.name == "nt":
-    flags = 0x00000008 | 0x00000200
-    try:
-        subprocess.Popen(sys.argv[1:], creationflags=flags | 0x01000000, **kwargs)
-    except OSError:
-        subprocess.Popen(sys.argv[1:], creationflags=flags, **kwargs)
-else:
-    subprocess.Popen(sys.argv[1:], start_new_session=True, **kwargs)
-"""
-
-
-def start_driver(root: Path, token: str) -> bool:
-    """Two-step start: a short-lived middle process starts the driver and exits, so the driver is detached."""
-    args = [sys.executable, "-c", DRIVER_STARTER, sys.executable, os.path.abspath(__file__), "_drive", "--token", token]
-    kwargs: dict = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL,
-                    "cwd": root}
-    try:
-        if WINDOWS:
-            flags = 0x00000008 | 0x00000200
-            try:
-                middle = subprocess.Popen(args, creationflags=flags | 0x01000000, **kwargs)
-            except OSError:
-                middle = subprocess.Popen(args, creationflags=flags, **kwargs)
-        else:
-            middle = subprocess.Popen(args, start_new_session=True, **kwargs)
-        return middle.wait(timeout=60) == 0
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-
-
-# ------------------------------------------------------------------ driver
-
-
-def update_state(root: Path, change) -> dict:
-    state = load_state(root)
-    change(state)
-    save_state(root, state)
-    return state
-
-
-def find_attempt(state: dict, attempt_id: int) -> dict:
-    return next(a for a in state["attempts"] if a["id"] == attempt_id)
-
-
-def command_drive(io: Io, options: dict) -> int:
-    root = io.root
-    token = options["--token"]
-    lock = Lock(root)
-    if not lock.acquire(LAUNCH_SECONDS):
-        return EXIT_FAILED
-    try:
-        state = load_state(root)
-        if state is None or state["launch"] is None or state["launch"]["token"] != token:
-            return EXIT_FAILED
-        attempt_id = state["attempts"][-1]["id"]
-        state["launch"] = None
-        state["driver"] = {"token": token, "pid": os.getpid(), "phase": "running", "attempt": attempt_id,
-                           "waiting_until": None, "started_at": utc_now()}
-        save_state(root, state)
-        drive_loop(root, attempt_id)
-    finally:
-        try:
-            state = load_state(root)
-            if state is not None and state["driver"] is not None and state["driver"]["token"] == token:
-                state["driver"] = None
-                save_state(root, state)
-        finally:
-            lock.release()
-    return EXIT_OK
-
-
-def plan_inputs_wait(root: Path) -> bool:
-    """A plan-input.md now needs the maintainer; run refused to start with one, so it changed since."""
-    try:
-        return bool(Context(root, load_state(root)).plan_inputs())
-    except Failure:
-        return True  # plan-inputs.json became unreadable; the next status reports it
-
-
-def drive_loop(root: Path, attempt_id: int) -> None:
-    while True:
-        run_child(root, attempt_id)
-        state = load_state(root)
-        attempt = find_attempt(state, attempt_id)
-        if attempt["outcome"] != "usage-limit":
-            return
-        limit = attempt["limit"]
-        if not limit["waitable"]:
-            update_state(root, lambda s: find_attempt(s, attempt_id).update(auto_resume="not-waitable"))
-            return
-        if attempt["auto"]:
-            update_state(root, lambda s: find_attempt(s, attempt_id).update(auto_resume="already-auto"))
-            return
-        until = max(parse_ts(limit["resets_at"]), now_ts()) + margin_seconds()
-        until_text = format_ts(until + 0.999)
-
-        def start_wait(s):
-            find_attempt(s, attempt_id)["auto_resume"] = "waiting"
-            s["driver"]["phase"] = "waiting"
-            s["driver"]["waiting_until"] = until_text
-
-        update_state(root, start_wait)
-        cancel = own_dir(root) / CANCEL_NAME
-        outcome = None
-        while True:
-            if cancel.exists():
-                outcome = "cancelled"
-                break
-            if now_ts() >= parse_ts(until_text):
-                break
-            time.sleep(min(poll_seconds(), max(0.01, parse_ts(until_text) - now_ts())))
-        if outcome is None and (worktree_fingerprint(root) != attempt["worktree"] or plan_inputs_wait(root)):
-            outcome = "skipped-changed"
-        if outcome is None and cancel.exists():
-            outcome = "cancelled"
-        if outcome is not None:
-            if outcome == "cancelled":
-                try:
-                    cancel.unlink()
-                except OSError:
-                    pass
-
-            def stop_wait(s, outcome=outcome):
-                find_attempt(s, attempt_id)["auto_resume"] = outcome
-                s["driver"]["phase"] = "running"
-                s["driver"]["waiting_until"] = None
-
-            update_state(root, stop_wait)
-            return
-        holder: dict = {}
-
-        def resume(s):
-            old = find_attempt(s, attempt_id)
-            old["auto_resume"] = "started"
-            fresh = new_attempt(s, old["spec"], old["phase"], old["session_id"], True, old["model"], AUTO_REASON, True)
-            s["driver"]["phase"] = "resuming"
-            s["driver"]["waiting_until"] = None
-            s["driver"]["attempt"] = fresh["id"]
-            holder["id"] = fresh["id"]
-
-        update_state(root, resume)
-        attempt_id = holder["id"]
-
-
-def child_args(command: list[str], attempt: dict) -> list[str]:
-    session = ["--resume", attempt["session_id"]] if attempt["resume"] else ["--session-id", attempt["session_id"]]
-    agents = ["--agents", agents_json()] if attempt["phase"] == "implement" else []
-    return [
-        *command, "-p", "--output-format", "stream-json", "--verbose", "--model", attempt["model"], *session,
-        "--json-schema", json.dumps(REPORT_SCHEMA, separators=(",", ":")), *agents,
-        "--permission-mode", "acceptEdits", "--permission-prompts", "none",
-        "--allowedTools", "Bash", "Skill", "--disallowedTools", "AskUserQuestion", "Bash(git push*)",
-    ]
-
-
-def child_env(attempt: dict) -> dict | None:
-    """The environment of the child; None (inherit it unchanged) except for implement."""
-    if attempt["phase"] != "implement":
-        return None
-    env = dict(os.environ)
-    env["SDD_DRIVE_SCRIPT"] = os.path.abspath(__file__)
-    # Either of these could override the model chosen for each task.
-    for name in ("CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL_FORCE"):
-        env.pop(name, None)
-    return env
-
-
-def read_stream(stream) -> tuple[dict | None, list[dict]]:
-    """Keep only the result object and the rejected rate-limit information."""
-    result = None
-    limits: list[dict] = []
-    for raw in stream:
-        try:
-            item = json.loads(raw.decode("utf-8", "replace"))
-        except ValueError:
-            continue
-        if not isinstance(item, dict):
-            continue
-        kind = item.get("type")
-        if kind == "rate_limit_event":
-            info = item.get("rate_limit_info")
-            if isinstance(info, dict) and info.get("status") == "rejected":
-                limits.append(info)
-        elif kind == "assistant":
-            for holder in (item, item.get("message") if isinstance(item.get("message"), dict) else {}):
-                params = holder.get("api_error_params")
-                if isinstance(params, dict) and isinstance(params.get("rate_limit_info"), dict):
-                    limits.append(dict(params["rate_limit_info"], status="rejected"))
-        elif kind == "result":
-            result = item
-    return result, limits
-
-
-def compute_limit(infos: list[dict], started_at: str) -> dict:
-    """D17 / E10: waitable only when a rejected time window has a reset time; anything unclear is not waitable."""
-    types: list[str] = []
-    resets: list[float] = []
-    veto = False
-    overage_status = None
-
-    def add(kind):
-        name = kind if kind in LIMIT_TYPES else "unknown"
-        if name not in types:
-            types.append(name)
-
-    def number(value):
-        return isinstance(value, (int, float)) and not isinstance(value, bool)
-
-    for info in infos:
-        if info.get("overageStatus") in OVERAGE_STATUSES:
-            overage_status = info["overageStatus"]
-        if info.get("dailyCapPaused") is True:
-            veto = True
-        kind = info.get("rateLimitType")
-        windows = info.get("unifiedWindows")
-        rejected = []
-        if isinstance(windows, dict):
-            rejected = [(n, w) for n, w in windows.items() if isinstance(w, dict) and w.get("status") == "rejected"]
-        if rejected:
-            if isinstance(kind, str) and kind not in WINDOW_TYPES:
-                add(kind)
-            for name, window in rejected:
-                add(name)
-                if name in WINDOW_TYPES and number(window.get("resetsAt")):
-                    resets.append(float(window["resetsAt"]))
-                else:
-                    veto = True
-        elif isinstance(kind, str):
-            add(kind)
-            if kind in WINDOW_TYPES and number(info.get("resetsAt")):
-                resets.append(float(info["resetsAt"]))
-        else:
-            add("unknown")
-    if not types:
-        types = ["unknown"]
-    types.sort(key=LIMIT_TYPES.index)
-    waitable = bool(resets) and not veto
-    resets_at = None
-    if waitable:
-        latest = max(resets)
-        if latest < parse_ts(started_at):
-            waitable = False
-        else:
-            resets_at = format_ts(latest)
-    return {"waitable": waitable, "types": types, "resets_at": resets_at, "overage_status": overage_status}
-
-
-def denials(result: dict) -> list[str]:
-    names: list[str] = []
-    for item in result.get("permission_denials") or []:
-        name = item.get("tool_name") if isinstance(item, dict) else None
-        if isinstance(name, str) and TOOL_NAME.match(name) and name not in names:
-            names.append(name)
-    return names
-
-
-def run_child(root: Path, attempt_id: int) -> None:
-    state = load_state(root)
-    attempt = find_attempt(state, attempt_id)
-    spec, phase = attempt["spec"], attempt["phase"]
-    git = is_git(root)
-    tasks_file = root / "specs" / spec / "tasks.md"
-    before = {
-        "protected": protected_hashes(root),
-        "refs": remote_refs(root) if git else "",
-        "tasks": read_text(tasks_file) if phase == "check" else None,
-        "head": head(root) if git else None,
-        "branch": current_branch(root) if git else None,
-        "tree": tree_hashes(root, git) if phase == "check" else None,
-        "plan_input": plan_items(root, spec) if phase == "plan" else None,  # what this attempt is given
-    }
-    earlier = [a for a in state["attempts"] if a["spec"] == spec and a["phase"] == phase and a["id"] < attempt_id]
-    continuing = attempt["resume"] or bool(earlier and earlier[-1]["outcome"] in RESUMABLE)  # --resume or --fresh
-    prompt = brief_text(root, spec, phase, resume=continuing)
-    command = claude_command() or ["claude"]
-    if phase == "plan":
-        begin_plan_run(root, attempt, before["plan_input"])
-        forget_plan(root, spec)
-    if phase == "implement":
-        begin_batch_run(root, attempt)
-    record: dict = {}
-    try:
-        kwargs: dict = {"cwd": root, "stdin": subprocess.PIPE, "stdout": subprocess.PIPE, "stderr": subprocess.DEVNULL,
-                        "env": child_env(attempt)}
-        if WINDOWS:
-            kwargs["creationflags"] = NO_WINDOW
-        child = subprocess.Popen(child_args(command, attempt), **kwargs)
-    except OSError as error:
-        record = {"outcome": "launch-failed", "detail": make_detail("launch", text=str(error.strerror or error))}
-    else:
-        try:
-            child.stdin.write(prompt.encode("utf-8"))
-            child.stdin.close()
-        except OSError:
-            pass
-        result, limits = read_stream(child.stdout)
-        child.wait()
-        record = classify(root, attempt, result, limits, child.returncode, before, git)
-    if phase == "implement":
-        end_batch_run(root, attempt)
-    if phase == "plan" and (record.get("report") or {}).get("status") == "completed" and plan_generated(root, spec):
-        # Even when a later check failed (for example uncommitted changes): the plan did get the items.
-        record_applied(root, spec, before["plan_input"])
-    record.setdefault("worktree", worktree_fingerprint(root))
-    record.setdefault("tasks_hash", tasks_hash(root, spec))
-
-    def write(s):
-        target = find_attempt(s, attempt_id)
-        target.update(record)
-        target["ended_at"] = utc_now()
-        apply_secrets(target)
-
-    update_state(root, write)
-
-
-def classify(root: Path, attempt: dict, result: dict | None, limits: list[dict], code: int, before: dict,
-             git: bool) -> dict:
-    """D4: the outcome of one child session, then the checks of D7, D9, D10 and D22."""
-    resume = attempt["resume"]
-    record: dict = {}
-    if isinstance(result, dict):
-        used = result.get("modelUsage")
-        if isinstance(used, dict):
-            record["model_used"] = [m for m in used if isinstance(m, str) and MODEL.match(m)]
-        record["permission_denials"] = denials(result)
-    if result is None:
-        record["outcome"] = "interrupted"
-        record["detail"] = make_detail("resume-failed" if resume and code != 0 else "no-result")
-        return record
-    text = result.get("result") if isinstance(result.get("result"), str) else None
-    if result.get("is_error") is True:
-        if resume and result.get("num_turns") == 0:
-            record["outcome"] = "api-error"
-            record["detail"] = make_detail("resume-failed", text=text)
-        elif result.get("api_error_status") == 429 or (text and USAGE_TEXT.search(text)):
-            record["outcome"] = "usage-limit"
-            record["detail"] = make_detail("usage-limit", text=text)
-            record["limit"] = compute_limit(limits, attempt["started_at"])
-        else:
-            record["outcome"] = "api-error"
-            subtype = result.get("subtype")
-            record["detail"] = make_detail("api-error", text=text or (subtype if isinstance(subtype, str) else None))
-        return record
-    report = result.get("structured_output")
-    if not report_valid(report):
-        record["outcome"] = "interrupted"
-        record["detail"] = make_detail("no-report")
-        return record
-    record["report"] = report
-    if report["status"] == "failed":
-        record["outcome"] = "failed"
-        record["detail"] = make_detail("child-failed")
-        return record
-    if attempt["phase"] == "check":
-        record.update(verify_check(root, attempt, report, before, git))
-    else:
-        record.update(verify_phase(root, attempt, before, git))
-    return record
+# ------------------------------------------------------------ verification
 
 
 def recorded_task_ids(root: Path, spec: str) -> list[str] | None:
@@ -3071,22 +1900,6 @@ def verify_check(root: Path, attempt: dict, report: dict, before: dict, git: boo
     return record
 
 
-# ------------------------------------------------------------------- watch
-
-
-def chain(state: dict, first_id: int | None = None) -> list[dict]:
-    """The attempts of one driver: from first_id, or the last attempt and the ones it automatically resumed."""
-    attempts = state["attempts"]
-    if not attempts:
-        return []
-    if first_id is not None:
-        return [a for a in attempts if a["id"] >= first_id]
-    index = len(attempts) - 1
-    while index > 0 and attempts[index]["auto"]:
-        index -= 1
-    return attempts[index:]
-
-
 FINDING = re.compile(r"^- \[ \] (T\d{3,})\s+(.*)$")
 FINDING_TAIL = re.compile(r"^(.*?)\s+per\s+(.+?)\s+\((missing|partial|contradicts|unrequested)\)\s*$")
 
@@ -3111,123 +1924,6 @@ def findings(root: Path, attempt: dict) -> tuple[list[dict] | None, int | None]:
                 item["source_ref"] = clean_text(item["source_ref"][:300])
             items.append(item)
     return items[:50], len(items)
-
-
-def attempt_view(root: Path, attempt: dict) -> dict:
-    report = attempt["report"] or {}
-    failure = None
-    if attempt["outcome"] == "failed" and "failure" in report:
-        failure = dict(report["failure"])
-        failure["tasks"] = list(report.get("tasks") or [])
-    duration = None
-    if attempt["ended_at"]:
-        duration = int(parse_ts(attempt["ended_at"]) - parse_ts(attempt["started_at"]))
-    items, total = findings(root, attempt)
-    detail = attempt["detail"]
-    return {
-        "spec": attempt["spec"],
-        "phase": attempt["phase"],
-        "outcome": attempt["outcome"],
-        "auto": attempt["auto"],
-        "counts_as_failure": attempt["outcome"] in FAILURE_OUTCOMES,
-        "model": attempt["model"],
-        "model_used": attempt["model_used"],
-        "reason": attempt["reason"],
-        "session_id": attempt["session_id"],
-        "resume": attempt["resume"],
-        "resume_failed": detail is not None and detail["code"] == "resume-failed",
-        "duration_seconds": duration,
-        "summary": report.get("summary"),
-        "failure": failure,
-        "detail": detail,
-        "limit": attempt["limit"],
-        "convergence": attempt["convergence"],
-        "findings": items,
-        "findings_total": total,
-        "auto_resume": attempt["auto_resume"],
-        "permission_denials": attempt["permission_denials"],
-        **batch_report(root, attempt),
-        "plan_input": plan_input_report(root, attempt),
-    }
-
-
-def watch_output(root: Path, state: dict, status: str, attempts: list[dict], waiting_until: str | None) -> dict:
-    spec = attempts[-1]["spec"] if attempts else None
-    state_after, failures = None, {}
-    if spec is not None and (root / "specs" / spec).is_dir():
-        row = Context(root, state).spec_state(spec)
-        state_after = {key: row[key] for key in ("state", "next_phase", "tasks_total", "tasks_open")}
-        failures = row["failures"]
-    return {
-        "status": status,
-        "attempts": [attempt_view(root, a) for a in attempts],
-        "waiting_until": waiting_until,
-        "state_after": state_after,
-        "failures": failures,
-    }
-
-
-def watch_limit_seconds(minutes: int) -> float:
-    test = timing()
-    if test:
-        return float(test["watch_seconds"])
-    return minutes * 60.0
-
-
-def command_watch(io: Io, options: dict) -> int:
-    read_records(io.root)
-    return watch_loop(io, options.get("--minutes", DEFAULT_MINUTES))
-
-
-def watch_loop(io: Io, minutes: int, first_id: int | None = None) -> int:
-    """Wait for the driver to finish, to start waiting during this watch, or for the time limit (read only)."""
-    root = io.root
-    deadline = time.monotonic() + watch_limit_seconds(minutes)
-    interval = min(2.0, max(0.05, poll_seconds() / 4))
-    state = read_records(root)
-    driver = state["driver"]
-    reported_wait = (driver["attempt"], driver["waiting_until"]) if driver and driver["phase"] == "waiting" else None
-    if first_id is None and driver is None and state["launch"] is None and not lock_held(root):
-        attempts = chain(state)
-        if not attempts:
-            raise fail("no-driver")
-        return io.emit(watch_output(root, state, "finished", attempts, None))
-    while True:
-        state = read_records(root)
-        attempts = chain(state, first_id)
-        driver = state["driver"]
-        launch = state["launch"]
-        held = lock_held(root)
-        if driver is None and launch is None and not held:
-            return io.emit(watch_output(root, state, "finished", attempts, None))
-        if launch is not None and not held and not launch_recent(state):
-            return io.emit(watch_output(root, state, "launch-failed", attempts, None))
-        if driver is not None and not held and launch is None:
-            # The driver disappeared without clearing its record; status will ask for finalize.
-            return io.emit(watch_output(root, state, "finished", attempts, None))
-        if driver is not None and driver["phase"] == "waiting":
-            key = (driver["attempt"], driver["waiting_until"])
-            if key != reported_wait:
-                return io.emit(watch_output(root, state, "waiting", attempts, driver["waiting_until"]))
-        if time.monotonic() >= deadline:
-            if driver is not None and driver["phase"] == "waiting":
-                return io.emit(watch_output(root, state, "waiting", attempts, driver["waiting_until"]))
-            return io.emit(watch_output(root, state, "running", attempts, None))
-        time.sleep(interval)
-
-
-# ------------------------------------------------------------------ cancel
-
-
-def command_cancel(io: Io, options: dict) -> int:
-    state = read_records(io.root)
-    driver = state["driver"]
-    if driver is None or driver["phase"] != "waiting" or not lock_held(io.root):
-        raise fail("not-waiting")
-    path = own_dir(io.root) / CANCEL_NAME
-    if not path.exists():
-        atomic_write(path, b"")
-    return io.emit({"cancel_requested": True, "waiting_until": driver["waiting_until"]})
 
 
 # -------------------------------------------------------------------- test
@@ -3287,50 +1983,6 @@ def command_test(io: Io, options: dict) -> int:
                     "output_tail": tail})
 
 
-# ---------------------------------------------------------------- finalize
-
-
-def command_finalize(io: Io, options: dict) -> int:
-    root = io.root
-    state = read_records(root)
-    lock = Lock(root)
-    if launch_recent(state) or not lock.try_acquire():
-        raise fail("running")
-    try:
-        state = read_records(root)
-        if launch_recent(state):
-            raise fail("running")
-        attempts = state["attempts"]
-        last = attempts[-1] if attempts else None
-        if not ((last is not None and last["outcome"] is None) or state["driver"] is not None
-                or state["launch"] is not None):
-            raise fail("nothing-to-finalize")
-        if last is not None and last["outcome"] is None:
-            last["outcome"] = "interrupted"
-            last["ended_at"] = utc_now()
-            last["detail"] = make_detail("no-result")
-            last["worktree"] = worktree_fingerprint(root)
-            last["tasks_hash"] = tasks_hash(root, last["spec"])
-        for attempt in attempts:
-            if attempt["auto_resume"] == "waiting":
-                attempt["auto_resume"] = "lost"
-        state["launch"] = None
-        state["driver"] = None
-        save_state(root, state)
-    finally:
-        lock.release()
-    output = {"spec": None, "phase": None, "model": None, "started_at": None, "outcome": None, "auto_resume": None,
-              "state_after": None}
-    if last is not None:
-        output.update({key: last[key] for key in ("spec", "phase", "model", "started_at", "outcome", "auto_resume")})
-        if (root / "specs" / last["spec"]).is_dir():
-            row = Context(root, state).spec_state(last["spec"])
-            output["state_after"] = {key: row[key] for key in ("state", "next_phase", "tasks_total", "tasks_open")}
-    output.update(batch_report(root, last))
-    output["plan_input"] = plan_input_report(root, last) if last is not None else None
-    return io.emit(output)
-
-
 # ------------------------------------------------------------------- clear
 
 
@@ -3350,8 +2002,8 @@ def command_clear(io: Io, options: dict) -> int:
     try:
         folder = own_dir(root)
         # First: attempt numbers start again after the reset, so old records would belong to the wrong attempts.
-        for path in (batches_path(root), handover_path(root)):
-            shared(lambda path=path: path.unlink(missing_ok=True))
+        for name in (BATCHES_NAME, HANDOVER_NAME):
+            shared(lambda name=name: (folder / name).unlink(missing_ok=True))
         try:
             load_plan_inputs(root)  # holds decisions of the maintainer, not failures: kept while it can be read
         except Unreadable:
@@ -3371,9 +2023,7 @@ def command_clear(io: Io, options: dict) -> int:
 # -------------------------------------------------------------------- main
 
 HANDLERS = {
-    "status": command_status, "brief": command_brief, "run": command_run, "watch": command_watch,
-    "cancel": command_cancel, "test": command_test, "finalize": command_finalize, "clear": command_clear,
-    "keep-plan": command_keep_plan, "batch-start": command_batch_start, "batch-end": command_batch_end, "_drive": command_drive,
+    "status": command_status, "test": command_test, "keep-plan": command_keep_plan, "clear": command_clear,
 }
 
 
@@ -3385,7 +2035,6 @@ def main(argv: list[str] | None = None, root: Path | None = None, stdout=None, s
             stderr if stderr is not None else sys.stderr.buffer,
             stdin if stdin is not None else getattr(sys.stdin, "buffer", None))
     try:
-        validate_environment()
         command, options = parse_args(argv)
     except Usage:
         return io.emit({"error": USAGE, "reason": "usage"}, EXIT_FAILED)
@@ -3396,12 +2045,8 @@ def main(argv: list[str] | None = None, root: Path | None = None, stdout=None, s
     except Usage:
         return io.emit({"error": USAGE, "reason": "usage"}, EXIT_FAILED)
     except Failure as error:
-        if command == "_drive":
-            return EXIT_FAILED
         return io.failure(error)
     except OSError as error:
-        if command == "_drive":
-            return EXIT_FAILED
         return io.emit({"error": MESSAGES["os-error"].format(error.strerror or error), "reason": "os-error"},
                        EXIT_FAILED)
 
