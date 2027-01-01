@@ -850,7 +850,7 @@ def test_deliver_checks_for_secrets_before_anything_leaves(bot):
     assert bot.github.tip("001-alpha") is None
     assert not bot.github.prs
 
-    bot.ok("confirm", "--spec", "001-alpha", "--condition", "secrets", "--text", "這是測試用的假值")
+    bot.confirm("secrets", text="這是測試用的假值")
     out = bot.ok("deliver", "--spec", "001-alpha")
 
     assert bot.github.tip("001-alpha") == head
@@ -884,7 +884,7 @@ def test_a_secret_that_a_later_commit_removes_is_still_found(bot):
     assert (secrets["result"], secrets["detail"]) == ("fail", "src/keys.txt:2")
     assert token.encode() not in gate.raw
 
-    bot.ok("confirm", "--spec", "001-alpha", "--condition", "secrets", "--text", "這是測試用的假值")
+    bot.confirm("secrets", text="這是測試用的假值")
     assert bot.conditions()["secrets"] == "pass"
     bot.ok("deliver", "--spec", "001-alpha")
 

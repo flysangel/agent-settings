@@ -212,12 +212,12 @@ EVENT_FIELDS = {
     "handover": ("source", "workspace", "commit", "specs"),
     "dispatch": ("spec", "phase", "step", "started_at", "agent", "model", "session", "reason"),
     "delivery": ("branch", "spec", "pr", "head", "files"),
-    "question": ("kind", "spec", "stage", "background", "options", "recommended", "scope"),
+    "question": ("kind", "spec", "stage", "background", "options", "recommended", "scope", "covers"),
     "answer": ("question", "text"),
     "adoption": ("question", "option", "why"),
     "intervention": ("spec", "stage", "problem", "options", "action", "why", "scope", "repair_task"),
     "judgement": ("spec", "item", "value", "why", "head"),
-    "confirmation": ("spec", "condition", "text", "head"),
+    "confirmation": ("spec", "condition", "question", "text", "head"),
     "wait": ("until", "reason"),
     "merge": ("pr", "spec", "head", "commit"),
     "report": ("kind",),
@@ -577,32 +577,57 @@ RED_LINE_NOTE = "這件事只有你能決定，我會等你回覆。"
 DECISION_NOTE = "3 分鐘內沒有回覆時，我會採用建議的選項並記錄。"
 
 
-def question_text(event: dict) -> str:
+def question_text(event: dict, events: list[dict]) -> str:
     lines = [f"[{event['spec']}] {event['background']}" if event["spec"] else event["background"], ""]
+    decisions = (event["covers"] or {}).get("decisions")
+    if decisions:
+        questions = {e["id"]: e for e in of_type(events, "question")}
+        lines += ["這次確認涵蓋我自行決定的需求：",
+                  *(f"- {describe_intervention(e) if e['type'] == 'intervention' else describe_adoption(e, questions)}"
+                    for e in of_type(events, "adoption", "intervention") if e["id"] in decisions), ""]
     lines += [f"{number}. {option}{'（建議）' if number == event['recommended'] else ''}"
               for number, option in enumerate(event["options"], 1)]
     return "\n".join([*lines, "", DECISION_NOTE if event["kind"] == "decision" else RED_LINE_NOTE])
 
 
+def facts_of(work: Work, kind: str, spec: str | None) -> dict | None:
+    """What the maintainer is asked about, as it is now: an answer covers this and nothing that comes later."""
+    if spec and kind == "merge-confirmation":
+        return {"decisions": [e["id"] for e in own_decisions(work.events, spec)]}
+    if spec and kind == "spec-change":
+        return {"files": {}}
+    return None
+
+
 def command_ask(work: Work, options) -> dict:
-    if options.kind in ABOUT_A_SPEC and options.spec not in work.handover["specs"]:
+    handover = work.handover
+    if options.kind in ABOUT_A_SPEC and options.spec not in handover["specs"]:
         raise Failure("usage", "this kind of question needs --spec with a spec that was handed over")
     if options.stage and options.kind != "usage-or-repeated-failure":
         raise Failure("usage", "--stage belongs to a question about a repeated failure")
-    work.handover
     work.check(options.background, *options.option)
     about = {"kind": options.kind, "spec": options.spec, "stage": options.stage, "background": options.background}
     event = last_with(pending_questions(work.events), "question", **about)
     if event is None:
         event = work.add("question", **about, options=options.option, recommended=options.recommended,
-                         scope=options.scope)
-    return {"event": event, "text": question_text(event)}
+                         scope=options.scope, covers=facts_of(work, options.kind, options.spec))
+    return {"event": event, "text": question_text(event, work.events)}
 
 
 def question_of(work: Work, options) -> dict:
     question = last_with(work.events, "question", id=options.question)
     if question is None:
         raise Failure("usage", "there is no question with this number")
+    return question
+
+
+def answered_question(work: Work, number: int, spec: str | None, kind: str) -> dict:
+    """A question of this kind about this spec that the maintainer has answered."""
+    question = last_with(work.events, "question", id=number)
+    if question is None or (question["spec"], question["kind"]) != (spec, kind):
+        raise Failure("usage", f"--question has to be a question of the kind {kind} about the same")
+    if not last_with(work.events, "answer", question=number):
+        raise Failure("not-ready", "the maintainer has not answered this question")
     return question
 
 
@@ -1002,6 +1027,8 @@ def command_sync(work: Work, options) -> dict:
 # ------------------------------------------------------------------ the merge gate
 
 CONFIRMABLE = ("protected", "secrets", "leftovers", "acceptance", "risk", "decisions")
+# The kind of question that asks the maintainer about a condition; merge-confirmation for the others.
+CONFIRMED_BY = {"protected": "protected-or-diverged", "secrets": "protected-or-diverged"}
 NO_GITHUB = ("pending", "GitHub gave no answer")
 
 
@@ -1103,9 +1130,18 @@ def own_decisions(events: list[dict], spec: str) -> list[dict]:
 
 
 def still_confirms(events: list[dict], confirmation: dict) -> bool:
-    """The maintainer can only have agreed to the decisions made before the confirmation."""
-    return confirmation["condition"] != "decisions" or all(
-        e["id"] < confirmation["id"] for e in own_decisions(events, confirmation["spec"]))
+    """The maintainer can only have agreed to what the question told."""
+    if confirmation["condition"] != "decisions":
+        return True
+    covers = last_with(events, "question", id=confirmation["question"])["covers"]
+    return {e["id"] for e in own_decisions(events, confirmation["spec"])} <= set(covers["decisions"])
+
+
+def confirmation_of(work: Work, spec: str | None, condition: str, tip: str | None) -> dict | None:
+    """The latest confirmation of a condition that holds for this commit."""
+    found = [e for e in of_type(work.events, "confirmation")
+             if (e["spec"], e["condition"], e["head"]) == (spec, condition, tip) and still_confirms(work.events, e)]
+    return found[-1] if found else None
 
 
 def evaluate_gate(work: Work, delivery: dict, pull: dict | None, sdd: dict) -> dict:
@@ -1145,8 +1181,7 @@ def evaluate_gate(work: Work, delivery: dict, pull: dict | None, sdd: dict) -> d
         results["decisions"] = ("fail", "events " + ", ".join(str(e["id"]) for e in own)) if own else ("pass", "")
     conditions = []
     for name, (result, detail) in results.items():
-        confirmed = last_with(work.events, "confirmation", spec=spec, condition=name, head=tip)
-        if result != "pass" and name in CONFIRMABLE and tip and confirmed and still_confirms(work.events, confirmed):
+        if result != "pass" and name in CONFIRMABLE and tip and confirmation_of(work, spec, name, tip):
             result, detail = "pass", f"confirmed by the maintainer; before: {detail}"
         conditions.append({"name": name, "result": result, "detail": detail, "confirmable": name in CONFIRMABLE})
     return {"passed": all(c["result"] == "pass" for c in conditions), "pr": delivery["pr"], "head": tip,
@@ -1183,17 +1218,15 @@ def command_confirm(work: Work, options) -> dict:
     clone = work.need_workspace()
     if options.docs and options.condition != "secrets":
         raise Failure("usage", "this condition does not belong to the pull request of the documents")
+    question = answered_question(work, options.question, options.spec, CONFIRMED_BY.get(options.condition, "merge-confirmation"))
     branch = options.spec or docs_branch(work)
     if options.condition != "secrets":  # deliver looks for secrets before there is a pull request
         delivery_of(work, options.spec)
     head = branch_tip(clone, branch)
     if head is None:
         raise Failure("not-ready", "there is no such branch in the clone")
-    fields = {"spec": options.spec, "condition": options.condition, "text": options.text, "head": head}
-    last = last_with(work.events, "confirmation", **fields)
-    if last is not None and not still_confirms(work.events, last):
-        return {"event": work.add("confirmation", **fields)}  # the same words, about more decisions
-    return {"event": work.add_once("confirmation", ("spec", "condition"), **fields)}
+    return {"event": work.add_once("confirmation", ("spec", "condition"), spec=options.spec, condition=options.condition,
+                                   question=question["id"], text=options.text, head=head)}
 
 
 # ------------------------------------------------------------------ deliver
@@ -1233,8 +1266,8 @@ def describe_spec(work: Work, spec: str, tip: str) -> tuple[str, str]:
         bullets("介入", [describe_intervention(e) for e in of_type(events, "intervention") if e["spec"] == spec]),
         bullets("採用的推薦答案", [describe_adoption(e, questions) for e, _ in decisions_about(events, spec)
                             if e["type"] == "adoption"]),
-        bullets("維護者確認的項目", [f"{e['condition']}：{flat(e['text'])}" for e in of_type(events, "confirmation")
-                             if (e["spec"], e["head"]) == (spec, tip) and still_confirms(events, e)]),
+        bullets("維護者確認的項目", [f"{name}：{flat(e['text'])}" for name in CONFIRMABLE
+                             if (e := confirmation_of(work, spec, name, tip))]),
     ])
 
 
@@ -1285,7 +1318,7 @@ def command_deliver(work: Work, options) -> dict:
         if known and not is_ancestor(clone, known["head"], tip):
             raise Failure("diverged", "the branch does not contain the commit delivered before")
         found = delivered_secrets(clone, tip)
-        if found and not last_with(work.events, "confirmation", spec=spec, condition="secrets", head=tip):
+        if found and not confirmation_of(work, spec, "secrets", tip):
             raise Failure("secret", findings=found)
         if remote != tip:
             if not push(clone, f"{tip}:refs/heads/{branch}"):
@@ -1607,7 +1640,7 @@ def report_text(work: Work, kind: str, sdd: dict) -> str:
         bullets("逾時後採用的推薦答案", [describe_adoption(e, questions) for e in of_type(events, "adoption")]),
     ]
     pending = pending_questions(work.events)
-    parts.append("## 需要你決定\n\n" + ("\n\n".join(question_text(e) for e in pending) if pending else "- 無") + "\n")
+    parts.append("## 需要你決定\n\n" + ("\n\n".join(question_text(e, work.events) for e in pending) if pending else "- 無") + "\n")
     return "\n".join(parts)
 
 
@@ -1702,6 +1735,7 @@ def make_parser() -> Parser:
     target(sub)
     sub.add_argument("--condition", required=True,
                      choices=("protected", "secrets", "leftovers", "acceptance", "risk", "decisions"))
+    sub.add_argument("--question", required=True, type=positive)
     text(sub, "--text")
     sub = command("ask")
     sub.add_argument("--kind", required=True, choices=KINDS)

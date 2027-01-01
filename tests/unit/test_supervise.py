@@ -34,7 +34,7 @@ AFTER_HANDOVER = [
     ("deliver", "--spec", "001-alpha"),
     ("deliver", "--docs"),
     ("judge", "--spec", "001-alpha", "--item", "platforms", "--value", "pass", "--why", "read"),
-    ("confirm", "--spec", "001-alpha", "--condition", "secrets", "--text", "yes"),
+    ("confirm", "--spec", "001-alpha", "--condition", "secrets", "--question", "1", "--text", "yes"),
     ("gate", "--spec", "001-alpha"),
     ("merge", "--spec", "001-alpha"),
     ("ask", "--kind", "decision", "--spec", "001-alpha", "--background", "which", "--option", "a", "--option", "b",
@@ -546,14 +546,15 @@ def test_judge_and_confirm_record_events_bound_to_the_commit(bot):
     judge = ["judge", *about, "--item", "platforms", "--value", "pass", "--why", "read"]
     bot.ok("handover")
     head = bot.complete("001-alpha")
+    question = bot.answered("merge-confirmation")
     before = record_bytes(bot)
     bot.refused("not-ready", *judge)
-    bot.refused("not-ready", "confirm", *about, "--condition", "leftovers", "--text", "yes")
+    bot.refused("not-ready", *bot.confirm_args("leftovers", question))
     assert record_bytes(bot) == before
     # A false alarm of the secret check has to be confirmed before anything is pushed.
-    early = bot.ok("confirm", *about, "--condition", "secrets", "--text", "a sample")["event"]
+    early = bot.confirm("secrets", text="a sample")
     assert fields_of(early) == {"type": "confirmation", "spec": "001-alpha", "condition": "secrets",
-                                "text": "a sample", "head": head}
+                                "question": bot.events("question")[-1]["id"], "text": "a sample", "head": head}
 
     bot.ok("deliver", *about)
     before = record_bytes(bot)
@@ -561,7 +562,7 @@ def test_judge_and_confirm_record_events_bound_to_the_commit(bot):
                         ("acceptance", "low"), ("complete", "pass")]:
         bot.refused("usage", "judge", *about, "--item", item, "--value", value, "--why", "read")
     for name in ("ci", "tests", "complete", "platforms", "pull-request", "content"):
-        bot.refused("usage", "confirm", *about, "--condition", name, "--text", "yes")
+        bot.refused("usage", *bot.confirm_args(name, question))
     assert record_bytes(bot) == before
 
     for item in ("platforms", "leftovers", "acceptance", "risk"):
@@ -574,9 +575,9 @@ def test_judge_and_confirm_record_events_bound_to_the_commit(bot):
         assert bot.ok(*command)["event"] == event
         assert record_bytes(bot) == written
     for name in sorted(CONFIRMABLE):
-        event = bot.ok("confirm", *about, "--condition", name, "--text", "可以")["event"]
+        event = bot.confirm(name)
         assert fields_of(event) == {"type": "confirmation", "spec": "001-alpha", "condition": name, "text": "可以",
-                                    "head": head}
+                                    "question": bot.events("question")[-1]["id"], "head": head}
         assert bot.events("confirmation")[-1] == event
 
 
@@ -659,10 +660,10 @@ def test_the_gate_refuses_every_condition_on_its_own(bot):
         bot.ok(*judge, "high" if item == "risk" else "fail")
         assert_not_merged(bot, {item: "fail"})
         if item == "platforms":
-            bot.refused("usage", "confirm", "--spec", "001-alpha", "--condition", item, "--text", "yes")
+            bot.refused("usage", *bot.confirm_args(item, bot.answered("merge-confirmation")))
             bot.ok(*judge, "pass")
         else:
-            bot.ok("confirm", "--spec", "001-alpha", "--condition", item, "--text", "可以")
+            bot.confirm(item)
         assert condition(bot, item)["result"] == "pass", item
 
     # decisions: only the choices about requirements wait for the maintainer.
@@ -672,7 +673,7 @@ def test_the_gate_refuses_every_condition_on_its_own(bot):
     assert condition(bot, "decisions")["result"] == "pass"
     add_event(bot, "intervention", scope="requirement", **intervention)
     assert_not_merged(bot, {"decisions": "fail"})
-    bot.ok("confirm", "--spec", "001-alpha", "--condition", "decisions", "--text", "可以")
+    bot.confirm("decisions")
     assert gate(bot)["passed"] is True
 
     # A new commit: what was tested, judged and confirmed before is not what would be merged.
@@ -708,7 +709,7 @@ def test_the_gate_protects_the_documents_and_the_files_of_spec_kit(bot):
         found = change(path)
         assert found["result"] == "fail" and path in json.dumps(found["detail"]), (path, found)
         assert bot.run("merge", "--spec", "001-alpha").code != 0 and bot.github.merges == 0, path
-        bot.ok("confirm", "--spec", "001-alpha", "--condition", "protected", "--text", "可以")
+        bot.confirm("protected")
         assert condition(bot, "protected")["result"] == "pass", path
     for path in ("specs/001-alpha/plan.md", "specs/001-alpha/research.md", "src/more.py"):
         assert change(path)["result"] == "pass", path
@@ -731,7 +732,7 @@ def test_the_gate_finds_added_secrets_without_showing_them(bot):
     assert re.search(r"src/config\.txt\D{0,20}7(?!\d)", json.dumps(found["detail"])), found
     result = bot.run("merge", "--spec", "001-alpha")
     assert result.code != 0 and value.encode() not in result.raw and bot.github.merges == 0
-    bot.ok("confirm", "--spec", "001-alpha", "--condition", "secrets", "--text", "a sample")
+    bot.confirm("secrets", text="a sample")
     assert condition(bot, "secrets")["result"] == "pass"
 
 
@@ -757,7 +758,7 @@ def test_the_gate_of_the_documents(bot):
         commit_clone(bot, files)
         push_branch(bot, branch)
         assert_not_merged(bot, {"content": "fail"}, "docs")
-        bot.refused("usage", "confirm", "--docs", "--condition", "content", "--text", "yes")
+        bot.refused("usage", *bot.confirm_args("content", bot.answered("merge-confirmation", None), "docs"))
         assert_not_merged(bot, {"content": "fail"}, "docs")
         bot.git("reset", "--quiet", "--hard", delivered)
         push_branch(bot, branch)
@@ -822,7 +823,7 @@ def test_ask_validates_its_arguments_and_writes_the_text_for_the_maintainer(bot)
         event, text = out["event"], out["text"]
         assert fields_of(event) == {"type": "question", "kind": kind, "spec": spec, "background": background,
                                     "options": ["保留快取", "每次重讀"], "recommended": 2, "scope": scope,
-                                    "stage": None}
+                                    "stage": None, "covers": None}
         assert bot.events("question")[-1] == event
         assert background in text
         (other,) = [line for line in text.splitlines() if "保留快取" in line]
@@ -1038,7 +1039,7 @@ def test_a_requirement_the_bot_decided_needs_the_maintainer_before_the_merge(bot
         technical = question == bot.events("question")[0]["id"]
         assert bot.conditions()["decisions"] == ("pass" if technical else "fail")
     bot.refused("gate", "merge", "--spec", "001-alpha")
-    bot.ok("confirm", "--spec", "001-alpha", "--condition", "decisions", "--text", "同意")
+    bot.confirm("decisions", text="同意")
     assert bot.conditions()["decisions"] == "pass"
     assert bot.ok("merge", "--spec", "001-alpha")["pr"] == number
 
@@ -1062,7 +1063,7 @@ def test_a_decision_counts_for_its_spec_from_before_the_documents_were_merged(ma
     bot.deliver_ready()
     assert bot.conditions()["decisions"] == "fail"
     bot.refused("gate", "merge", "--spec", "001-alpha")
-    bot.ok("confirm", "--spec", "001-alpha", "--condition", "decisions", "--text", "同意")
+    bot.confirm("decisions", text="同意")
     bot.ok("merge", "--spec", "001-alpha")
 
     number = bot.deliver_ready("002-beta")
@@ -1086,25 +1087,73 @@ def test_every_decision_names_a_spec_that_was_handed_over(bot):
     lambda bot: intervene(bot, scope="requirement"),
 ], ids=["adoption", "intervention"])
 def test_a_confirmation_of_the_decisions_covers_only_earlier_ones(bot, decide):
-    confirm = ["confirm", "--spec", "001-alpha", "--condition", "decisions", "--text", "同意"]
     bot.deliver_ready()
     adopt(bot, "要不要支援空白？", scope="requirement")
-    first = bot.ok(*confirm)["event"]
+    first = bot.confirm("decisions", text="同意")
+    again = bot.confirm_args("decisions", first["question"], text="同意")
     intervene(bot, "ci")  # a technical one changes nothing
     assert bot.conditions()["decisions"] == "pass"
     written = record_bytes(bot)
-    assert bot.ok(*confirm)["event"] == first and record_bytes(bot) == written
+    assert bot.ok(*again)["event"] == first and record_bytes(bot) == written
 
     decide(bot)
+    assert bot.ok(*again)["event"] == first  # what was asked before does not cover it
     assert_not_merged(bot, {"decisions": "fail"})
     bot.ok("deliver", "--spec", "001-alpha")
     assert "decisions：同意" not in bot.github.prs[1]["body"]
-    second = bot.ok(*confirm)["event"]
-    assert second["id"] > first["id"] and fields_of(second) == fields_of(first)
+    second = bot.confirm("decisions", text="同意")
+    assert second["id"] > first["id"] and second["question"] > first["question"]
     assert bot.conditions()["decisions"] == "pass"
     bot.ok("deliver", "--spec", "001-alpha")
     assert bot.github.prs[1]["body"].count("decisions：同意") == 1
     bot.ok("merge", "--spec", "001-alpha")
+
+
+def test_a_confirmation_covers_what_the_maintainer_was_told(bot):
+    """A decision made while the question was waiting is not part of it, whenever the answer comes."""
+    bot.deliver_ready()
+    adopt(bot, "要不要支援空白？", scope="requirement")
+    adopt(bot, "要用哪個函式庫？")  # a technical one is not asked about
+    out = bot.ok(*ask_args("merge-confirmation"))
+    question, first = out["event"], bot.events("adoption")[0]
+    assert question["covers"] == {"decisions": [first["id"]]}
+    assert "要不要支援空白？" in out["text"] and "要用哪個函式庫？" not in out["text"]
+    adopt(bot, "要不要支援換行？", scope="requirement")
+    intervene(bot, "ci", scope="requirement")
+    assert "要不要支援換行？" not in bot.ok(*ask_args("merge-confirmation"))["text"]  # the same, still waiting
+    bot.ok("answer", "--question", question["id"], "--text", "同意")
+    bot.ok(*bot.confirm_args("decisions", question["id"]))
+    assert bot.conditions()["decisions"] == "fail"
+    bot.refused("gate", "merge", "--spec", "001-alpha")
+
+    out = bot.ok(*ask_args("merge-confirmation"))
+    for words in ("要不要支援空白？", "採用：乙", "要不要支援換行？", "測試失敗"):
+        assert words in out["text"], words
+    assert out["text"] in bot.ok("report", "--hourly")["text"]
+    bot.ok("answer", "--question", out["event"]["id"], "--text", "同意")
+    bot.ok(*bot.confirm_args("decisions", out["event"]["id"]))
+    bot.ok("merge", "--spec", "001-alpha")
+
+
+def test_a_confirmation_needs_an_answered_question_about_it(bot):
+    bot.deliver_ready()
+    good = bot.answered("merge-confirmation")
+    unanswered = bot.ask("merge-confirmation", background="還沒有回覆？")
+    wrong = {
+        "no such question": ("usage", "risk", 999),
+        "not a question": ("usage", "risk", 1),
+        "another kind": ("usage", "risk", bot.answered("protected-or-diverged")),
+        "the kind of the others": ("usage", "protected", good),
+        "no spec": ("usage", "risk", bot.answered("merge-confirmation", None)),
+        "not answered": ("not-ready", "risk", unanswered),
+    }
+    before = record_bytes(bot)
+    for name, (reason, condition_name, question) in wrong.items():
+        result = bot.run(*bot.confirm_args(condition_name, question))
+        assert result.out.get("reason") == reason, (name, result.out)
+    bot.refused("usage", "confirm", "--spec", "001-alpha", "--condition", "risk", "--text", "可以")
+    assert record_bytes(bot) == before
+    bot.ok(*bot.confirm_args("risk", good))
 
 
 def test_the_pull_request_lists_the_adoptions_about_its_spec(make_bot):
@@ -1116,7 +1165,7 @@ def test_the_pull_request_lists_the_adoptions_about_its_spec(make_bot):
     first = bot.deliver_ready()
     body = bot.github.prs[first]["body"]
     assert body.count("要不要支援空白？") == body.count("要先做哪一項？") == 1 and "另一份的格式？" not in body
-    bot.ok("confirm", "--spec", "001-alpha", "--condition", "decisions", "--text", "同意")
+    bot.confirm("decisions", text="同意")
     bot.ok("merge", "--spec", "001-alpha")
 
     body = bot.github.prs[bot.deliver_ready("002-beta")]["body"]

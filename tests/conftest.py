@@ -1161,6 +1161,23 @@ class Bot:
         return self.ok("ask", "--kind", kind, *about, "--background", background, "--option", "甲", "--option", "乙",
                        "--recommended", "2", "--scope", scope)["event"]["id"]
 
+    def answered(self, kind: str, spec: str | None = "001-alpha", text: str = "可以") -> int:
+        """A question of this kind that the maintainer has answered; its event ID."""
+        question = self.ask(kind, spec, background=f"{kind} 要怎麼處理？")
+        self.ok("answer", "--question", question, "--text", text)
+        return question
+
+    def confirm_args(self, condition: str, question: int, target: str = "001-alpha", text: str = "可以") -> list:
+        about = ["--docs"] if target == "docs" else ["--spec", target]
+        return ["confirm", *about, "--condition", condition, "--question", question, "--text", text]
+
+    def confirm(self, condition: str, target: str = "001-alpha", text: str = "可以") -> dict:
+        """The maintainer is asked about a condition of the gate and agrees; the event."""
+        kind = {"protected": "protected-or-diverged", "secrets": "protected-or-diverged",
+                "spec-version": "spec-change"}.get(condition, "merge-confirmation")
+        question = self.answered(kind, None if target == "docs" else target, text)
+        return self.ok(*self.confirm_args(condition, question, target, text))["event"]
+
     # the projects
 
     def git(self, *args: str, cwd: Path | None = None) -> str:
