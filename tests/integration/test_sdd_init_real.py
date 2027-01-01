@@ -230,8 +230,21 @@ def test_spec_kit_scripts_run_in_a_clone_made_with_autocrlf(project, env, tmp_pa
     assert "is already initialized. Nothing changed." in again.stdout
 
 
-def test_remove_right_after_init_restores_the_project(project, env):
+@pytest.mark.parametrize(
+    "own_files",
+    [
+        # Without files of the maintainer, every agent directory is emptied and has to go.
+        {},
+        # The maintainer's own agy skill keeps .agents/skills/ and has to survive.
+        {".agents/skills/mine/SKILL.md": b"---\nname: mine\n---\nmine\n"},
+    ],
+    ids=["no-own-files", "own-agy-skill"],
+)
+def test_remove_right_after_init_restores_the_project(project, env, own_files):
     (project / "README.md").write_bytes(b"# demo\n")
+    for path, content in own_files.items():
+        (project / path).parent.mkdir(parents=True)
+        (project / path).write_bytes(content)
     git(project, env, "add", "-A")
     git(project, env, "commit", "--quiet", "-m", "first")
     before = snap(project, with_mtime=True)
@@ -240,17 +253,29 @@ def test_remove_right_after_init_restores_the_project(project, env):
 
     done = run_sdd_init(project, env, "init")
     assert done.returncode == 0, done.stderr
-    assert (project / RECORD).is_file()
+    record = json.loads((project / RECORD).read_bytes().decode("utf-8"))
+    recorded = sorted(e["path"] for e in record["entries"])
+    # Both agents really were brought in, so removing has something to take back for each.
+    skills = skill_names(project, ".claude")
+    assert skills
+    assert skill_names(project, ".agents") == skills
+    of_both = {f"{folder}/skills/{name}/SKILL.md" for folder in (".claude", ".agents") for name in skills}
+    of_both |= {CLAUDE_MANIFEST, AGY_MANIFEST}
+    assert of_both <= set(recorded)
+    assert not set(own_files) & set(recorded)
 
     removed = run_sdd_init(project, env, "remove")
 
     assert removed.returncode == 0, removed.stderr
     out = removed.stdout.splitlines()
-    deleted = [l for l in out if l.startswith("deleted ")]
+    deleted = [l.split()[1] for l in out if l.startswith("deleted ")]
+    assert sorted(deleted) == recorded
     assert out[-1] == f"Spec Kit removed: {len(deleted)} deleted, 0 kept because they were modified."
+    # Every file and directory, with content and mtime: nothing is left over and nothing is gone.
     assert snap(project, with_mtime=True) == before
     assert status(project) == before_status
     assert git_run(project, "ls-files", "-s") == before_index
-    for folder in (".specify", ".claude", ".agents"):
+    for folder in (".specify", ".claude"):
         assert not (project / folder).exists(), folder
+    assert (project / ".agents").exists() == bool(own_files)
 

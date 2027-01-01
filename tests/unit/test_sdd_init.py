@@ -383,7 +383,9 @@ BAD_PATH_RECORDS = {
     "claude root": with_path(".claude/settings.json"),
     "other agy skill": with_path(".agents/skills/mine/SKILL.md"),
     "agents root": with_path(".agents/rules.md"),
+    "agents instructions": with_path(".agents/AGENTS.md"),
     "created dir": {**valid_record_dict(), "created_dirs": ["specs"]},
+    "created agy dir": {**valid_record_dict(), "created_dirs": [".agents/rules"]},
 }
 
 
@@ -993,7 +995,7 @@ def test_remove_right_after_init_restores_the_project(runner, make_project):
     assert out[-1] == f"Spec Kit removed: {len(ALL_CREATED)} deleted, 0 kept because they were modified."
     assert len(out) == len(ALL_CREATED) + len(OFFICIAL_SH) + 1
     assert snap(root, with_mtime=True) == before
-    assert not (root / ".specify").exists() and not (root / ".claude").exists()
+    assert not any((root / name).exists() for name in (".specify", ".claude", ".agents"))
     assert status(root) == before_status
     assert git_run(root, "ls-files", "-s") == before_index
     assert commit_count(root) == 1
@@ -1026,17 +1028,31 @@ def test_remove_keeps_modified_files_and_everything_it_did_not_create(runner, ma
     crlf.write_bytes(crlf.read_bytes().replace(b"\n", b"\r\n"))
     gone = ".claude/skills/speckit-specify/SKILL.md"
     (root / gone).unlink()
-    write_tree(root, {"specs/001-demo/spec.md": "my spec\n", ".specify/feature.json": "{}\n"})
+    agy = ".agents/skills/speckit-plan/SKILL.md"
+    (root / agy).write_bytes(b"my agy skill\n")
+    write_tree(
+        root,
+        {
+            "specs/001-demo/spec.md": "my spec\n",
+            ".specify/feature.json": "{}\n",
+            ".agents/skills/mine/SKILL.md": "mine\n",
+        },
+    )
 
     code, out, err = runner.run(root, "remove")
 
     assert code == 0
-    assert of(out, "kept") == [line("kept", ".specify/memory/constitution.md (modified since init)")]
+    assert of(out, "kept") == [
+        line("kept", f"{p} (modified since init)") for p in (agy, ".specify/memory/constitution.md")
+    ]
     assert constitution.read_bytes() == kept_bytes
-    deleted = [p for p in ALL_CREATED if p not in (skipped, gone, ".specify/memory/constitution.md")]
+    assert (root / agy).read_bytes() == b"my agy skill\n"
+    deleted = [p for p in ALL_CREATED if p not in (skipped, gone, agy, ".specify/memory/constitution.md")]
     assert of(out, "deleted") == [line("deleted", p) for p in deleted]
     assert gone not in "\n".join(out) and err == ""
-    assert out[-2] == f"Spec Kit removed: {len(deleted)} deleted, 1 kept because they were modified."
+    assert "skills/mine" not in "\n".join(out)
+    assert (root / ".agents/skills/mine/SKILL.md").read_bytes() == b"mine\n"
+    assert out[-2] == f"Spec Kit removed: {len(deleted)} deleted, 2 kept because they were modified."
     assert out[-1].startswith("Git: the repository created by sdd-init")
     assert not crlf.exists()
     assert (root / skipped).read_bytes() == b"MINE"
@@ -1044,6 +1060,12 @@ def test_remove_keeps_modified_files_and_everything_it_did_not_create(runner, ma
     assert (root / ".specify/feature.json").read_bytes() == b"{}\n"
     assert not (root / RECORD).exists()
     assert set(snap(root)) == {
+        ".agents/",
+        ".agents/skills/",
+        ".agents/skills/mine/",
+        ".agents/skills/mine/SKILL.md",
+        ".agents/skills/speckit-plan/",
+        ".agents/skills/speckit-plan/SKILL.md",
         ".specify/",
         ".specify/feature.json",
         ".specify/memory/",
@@ -1121,7 +1143,8 @@ def test_remove_with_an_unreadable_record_removes_nothing_and_exits_0(runner, ma
 def test_remove_refuses_records_with_paths_outside_spec_kit(runner, sdd_init, make_project, name):
     root = make_project(git=False)
     write_fake_official_output(root)
-    write_tree(root, {"specs/x.md": "keep\n"})
+    write_tree(root, {"specs/x.md": "keep\n", ".agents/skills/mine/SKILL.md": "mine\n", ".agents/AGENTS.md": "mine\n"})
+    (root / ".agents/rules").mkdir()
     write_tree(root.parent, {"x": "keep\n"})
     data = json.loads(json.dumps(BAD_PATH_RECORDS[name]))
     # Give every entry the hash of the file it points at, so only the path rule protects it.
@@ -1137,6 +1160,10 @@ def test_remove_refuses_records_with_paths_outside_spec_kit(runner, sdd_init, ma
     assert code == 1
     assert out == [NOTHING_REMOVED]
     assert ".specify/sdd-init.json" in err
+    assert err.splitlines()[-1] == (
+        "error: sdd-init only removes files under .specify/, .claude/skills/speckit-*/ "
+        "and .agents/skills/speckit-*/, so it refused."
+    )
     assert snap(root, with_mtime=True) == before
     assert (root.parent / "x").read_bytes() == b"keep\n"
 
@@ -1929,7 +1956,10 @@ def test_existing_agy_skills_are_skipped_and_survive_remove(runner, make_project
     after = snap(root, with_mtime=True)
     assert {k: after[k] for k in before} == before
 
-    assert runner.run(root, "remove")[0] == 0
+    code, out, err = runner.run(root, "remove")
+
+    assert code == 0 and err == ""
+    assert existing not in "\n".join(out) and "skills/mine" not in "\n".join(out)
     assert snap(root, with_mtime=True) == before
 
 

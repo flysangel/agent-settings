@@ -1374,7 +1374,7 @@ def cmd_remove() -> int:
         print(NOTHING_REMOVED)
         error(f"{RECORD_PATH} is not a record this version of sdd-init can use: {exc.reason}.")
         if exc.kind == "paths":
-            error("error: sdd-init only removes files under .specify/ and .claude/skills/speckit-*/, so it refused.")
+            error(f"error: sdd-init only removes files under {FILE_SCOPE}, so it refused.")
             return EXIT_FAILED
         return EXIT_OK
     if record is None:

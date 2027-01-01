@@ -102,12 +102,12 @@ description: "Spec Kit 同時導入 Claude 與 agy 的任務清單"
 
 ### Tests for User Story 3
 
-- [ ] T026 [P] [US3] 在 `tests/unit/test_sdd_init.py` 加入移除測試：兩家都刪除；改過的 agy 檔案列為 `kept`；維護者自己的 `.agents/skills/` 內容保留且不出現在輸出；空的 `.agents` 目錄刪除；超出範圍的紀錄拒絕且訊息列出 `.agents/skills/speckit-*/`
-- [ ] T027 [P] [US3] 在 `tests/integration/test_sdd_init_real.py` 用真實官方工具驗證導入兩家後移除，專案回到導入前的檔案狀態
+- [X] T026 [P] [US3] 在 `tests/unit/test_sdd_init.py` 加入移除測試：兩家都刪除；改過的 agy 檔案列為 `kept`；維護者自己的 `.agents/skills/` 內容保留且不出現在輸出；空的 `.agents` 目錄刪除；超出範圍的紀錄拒絕且訊息列出 `.agents/skills/speckit-*/`
+- [X] T027 [P] [US3] 在 `tests/integration/test_sdd_init_real.py` 用真實官方工具驗證導入兩家後移除，專案回到導入前的檔案狀態
 
 ### Implementation for User Story 3
 
-- [ ] T028 [P] [US3] 在 `claude/skills/sdd-init/scripts/sdd_init.py` 更新 `cmd_remove` 拒絕超出範圍紀錄的訊息，並修正移除流程中未涵蓋 `.agents/` 的部分（data-model.md「移除」）
+- [X] T028 [P] [US3] 在 `claude/skills/sdd-init/scripts/sdd_init.py` 更新 `cmd_remove` 拒絕超出範圍紀錄的訊息，並修正移除流程中未涵蓋 `.agents/` 的部分（data-model.md「移除」）
 
 **Checkpoint**: 三個 user story 皆可單獨驗收
 
