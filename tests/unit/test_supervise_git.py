@@ -790,3 +790,47 @@ def test_a_repair_that_was_interrupted_is_not_added_twice(bot):
     assert len(bot.events("intervention")) == 1
     assert (bot.workspace / "specs" / "001-alpha" / "tasks.md").read_text(encoding="utf-8").count("修正換行") == 1
     assert repair(bot, "修正換行")["task"] == "T004"  # the same problem again is a new task
+
+
+# ------------------------------------------------------------ the whole way
+
+
+def test_the_actions_lead_from_the_handover_to_the_final_report(make_bot):
+    """Following only the action of status, without any input of the maintainer."""
+    bot = make_bot({"001-alpha": "tasks", "002-beta": "tasks"})
+    bot.commit_source({".specify/memory/constitution.md": "# Constitution\n\nNew rule.\n"})
+    (bot.source / "app.txt").write_bytes(b"the maintainer is working here\n")
+    before = snapshot(bot.source, with_mtime=True)
+    bot.ok("handover")
+
+    actions = []
+    for _ in range(20):
+        status = bot.ok("status")
+        action, spec = status["action"], (status["sdd_drive"]["next"] or {}).get("spec")
+        actions.append(action)
+        if action == "docs":
+            bot.ok("docs")
+            bot.ok("deliver", "--docs")
+        elif action == "start":
+            # Never the next spec before the previous one is merged.
+            assert all(row["merged"] for row in status["specs"] if row["spec"] < spec)
+            bot.complete(spec)
+        elif action == "deliver":
+            bot.ok("deliver", "--spec", bot.git("branch", "--show-current"))
+        elif action == "pr":
+            target = status["pr"]["spec"] or "docs"
+            about = ["--docs"] if target == "docs" else ["--spec", target]
+            bot.refused("pr-open", "sync")
+            bot.refused("gate", "merge", *about)
+            bot.github.check(status["pr"]["number"])
+            bot.judge_all(target)
+            bot.ok("merge", *about)
+        else:
+            break
+    assert actions == ["docs", "pr", "start", "deliver", "pr", "start", "deliver", "pr", "final-report"]
+    assert [(pr["baseRefName"], pr["state"]) for pr in bot.github.prs.values()] == [("main", "MERGED")] * 3
+    assert bot.git("rev-parse", "main") == bot.github.tip("main")
+    assert bot.git("branch", "--format=%(refname:short)") == "main"
+    assert snapshot(bot.source, with_mtime=True) == before
+    bot.ok("report", "--final")
+    bot.ok("report", "--final", "--sent")
