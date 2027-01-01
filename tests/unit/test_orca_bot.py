@@ -5,10 +5,12 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -18,6 +20,8 @@ import pytest
 from conftest import REPO_ROOT, git_run, snapshot, write_tree
 
 CHECK_PY = REPO_ROOT / "orca" / "project-supervisor" / "skills" / "sdd-watch" / "scripts" / "check.py"
+
+REAL_WHICH = shutil.which
 
 WAKE = 0
 QUIET = 1
@@ -75,6 +79,7 @@ class Watch:
         supervise = getattr(self.module, "supervise", None)
         if supervise is not None:  # the tests never see the real records
             monkeypatch.setattr(supervise, "RECORDS", self.records)
+            monkeypatch.setattr(supervise.shutil, "which", lambda name, *args, **kwargs: name)  # all are fakes here
         monkeypatch.setattr(subprocess, "run", self.fake_run)
 
     @staticmethod
@@ -257,6 +262,65 @@ def test_no_temporary_file_is_left(watch, monkeypatch):
     assert snapshot(watch.state_file.parent) == before
 
 
+def test_two_checks_at_once_keep_what_the_other_wrote(watch, monkeypatch):
+    """The other one starts after the first has read state.json and before it writes."""
+    load, others = watch.module.load_state, []
+
+    def load_while_another_runs():
+        state = load()
+        if not others:
+            others.append(threading.Thread(target=watch.module.main, args=([str(watch.other)],)))
+            others[0].start()
+            others[0].join(0.3)
+        return state
+
+    monkeypatch.setattr(watch.module, "load_state", load_while_another_runs)
+    assert watch.module.main([str(watch.project)]) == QUIET
+    others[0].join()
+    assert set(watch.state()) == {str(watch.project.resolve()), str(watch.other.resolve())}
+
+
+def test_a_check_that_cannot_have_the_state_stays_quiet(watch, monkeypatch):
+    watch.check()
+    before = watch.state_file.read_bytes()
+    monkeypatch.setattr(watch.module.supervise, "LOCK_SECONDS", 0.1)
+    with watch.module.supervise.Lock(watch.records / "state.lock"):
+        assert watch.check() == QUIET  # this look would wake
+    assert watch.state_file.read_bytes() == before
+    assert watch.check() == WAKE
+
+
+# ---------------------------------------------------------------- starting commands
+
+
+def test_a_command_that_is_only_a_cmd_file_is_started_by_its_full_name(watch, monkeypatch):
+    found = "C:/tools/gh.cmd"
+    started = []
+    with monkeypatch.context() as patch:
+        patch.setattr(watch.module.supervise.shutil, "which", lambda name, *args, **kwargs: found)
+        patch.setattr(watch.module.supervise.os, "name", "nt")
+        patch.setattr(subprocess, "run", lambda cmd, **kwargs: started.append((cmd, kwargs))
+                      or subprocess.CompletedProcess(cmd, 0, "中文\n".encode("utf-8"), b""))
+        answer = watch.module.run(watch.project, "gh", "pr", "list")
+    assert answer == (0, "中文\n")
+    ((cmd, kwargs),) = started
+    assert cmd == [found, "pr", "list"] and "shell" not in kwargs
+    assert kwargs["creationflags"] == 0x08000000 and kwargs["timeout"] == 45
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows has .cmd files")
+def test_a_real_cmd_file_runs_on_windows(tmp_path, monkeypatch):
+    spec = importlib.util.spec_from_file_location("sdd_watch_check", CHECK_PY)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    (folder / "only-cmd.cmd").write_bytes(b"@echo off\r\necho got %1\r\n")
+    monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
+    code, out = module.run(tmp_path, "only-cmd", "one")
+    assert (code, out.strip()) == (0, "got one")
+
+
 # ---------------------------------------------------------------- the project and the command line
 
 
@@ -268,11 +332,12 @@ def test_the_project_is_only_read(watch):
         watch.check()
     assert snapshot(watch.project, with_mtime=True) == before
     for cmd, kwargs in watch.calls:
+        cmd = (Path(cmd[0]).stem.lower(), *cmd[1:])
         assert cmd[:2] == ("uv", "run") and cmd[2].endswith("sdd_drive.py") and cmd[3:] == ("status",) \
             or cmd == ("git", "rev-parse", "HEAD") or cmd[:3] == ("gh", "pr", "list")
         assert kwargs["cwd"] == watch.project.resolve()
         assert kwargs["env"]["GIT_OPTIONAL_LOCKS"] == "0"
-        assert (kwargs["encoding"], kwargs["errors"]) == ("utf-8", "replace")
+        assert kwargs["timeout"] == 45
 
 
 def test_the_output_is_ascii(watch):
@@ -328,7 +393,7 @@ class Supervised(Watch):
         self.git("add", "-A")
         self.commit("start")
 
-        real_which, missing = shutil.which, self
+        real_which, missing = REAL_WHICH, self
 
         def which(name, *args, **kwargs):
             if Path(name).stem == "git":
@@ -518,6 +583,18 @@ def test_the_answer_of_github_about_conflicts_wakes_only_for_a_delivered_pr(supe
     assert [supervised.check(supervised.other) for _ in range(3)] == [QUIET, QUIET, QUIET]
 
 
+@pytest.mark.parametrize("checks", [[{"conclusion": "SUCCESS"}], [{"conclusion": "SKIPPED"}, {"conclusion": "NEUTRAL"}]],
+                         ids=["passed", "all-skipped"])
+def test_the_first_checks_of_a_delivered_pr_are_a_change(supervised, checks):
+    supervised.deliver()
+    supervised.prs = [pr(headRefName=SPEC, statusCheckRollup=[])]
+    for project in (supervised.project, supervised.other):  # the other one was not handed over
+        assert [supervised.check(project) for _ in range(3)] == [QUIET, WAKE, QUIET]
+    supervised.prs = [pr(headRefName=SPEC, statusCheckRollup=checks)]
+    assert [supervised.check() for _ in range(3)] == [QUIET, WAKE, QUIET]
+    assert [supervised.check(supervised.other) for _ in range(3)] == [QUIET, QUIET, QUIET]  # as before
+
+
 def test_a_damaged_record_wakes_once_on_the_second_look(supervised):
     supervised.path.write_bytes(b"not a record\n")
     assert [supervised.check() for _ in range(3)] == [QUIET, WAKE, QUIET]
@@ -602,6 +679,8 @@ def test_the_project_and_the_clone_are_only_read(supervised):
     supervised.deliver()
     supervised.prs = [pr(headRefName=SPEC)]
     (supervised.clone / "程式.py").write_bytes(b"one\n")
+
+    supervised.records.joinpath("state.lock").touch()  # the lock for state.json belongs to the bot
 
     def everything():
         return [snapshot(folder, with_mtime=True)

@@ -58,20 +58,18 @@ class Look(NamedTuple):
     due: list[str] | None = None  # the deadlines that have passed, when one of them has not woken yet
 
 
-def run(project: Path, *cmd: str) -> subprocess.CompletedProcess:
-    # Without optional locks git does not refresh the index of the project.
-    return subprocess.run(
-        cmd, cwd=project, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=45,
-        env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
-    )
+def run(project: Path, *cmd: str) -> tuple[int, str]:
+    """(exit code, output), started like every process of supervise.py."""
+    done = supervise.run(list(cmd), project, timeout=45)
+    return done.returncode, done.stdout.decode("utf-8", "replace")
 
 
 def head(project: Path) -> str | None:
     try:
-        done = run(project, "git", "rev-parse", "HEAD")
+        code, out = run(project, "git", "rev-parse", "HEAD")
     except (OSError, subprocess.SubprocessError):
         return None
-    return done.stdout.strip() if done.returncode == 0 else None
+    return out.strip() if code == 0 else None
 
 
 def pull_requests(project: Path, number: int | None = None) -> list | None:
@@ -80,12 +78,12 @@ def pull_requests(project: Path, number: int | None = None) -> list | None:
     fields = "number,mergeable,reviewDecision,statusCheckRollup"
     try:
         if number is None:
-            done = run(project, "gh", "pr", "list", "--json", fields)
+            code, out = run(project, "gh", "pr", "list", "--json", fields)
         else:
-            done = run(project, "gh", "pr", "view", str(number), "--json", f"{fields},state")
-        if done.returncode != 0:
+            code, out = run(project, "gh", "pr", "view", str(number), "--json", f"{fields},state")
+        if code != 0:
             return None
-        found = json.loads(done.stdout)
+        found = json.loads(out)
         result = []
         for pr in found if number is None else [found]:
             checks = [c.get("conclusion") or c.get("state") or "PENDING" for c in pr["statusCheckRollup"] or []]
@@ -95,6 +93,8 @@ def pull_requests(project: Path, number: int | None = None) -> list | None:
                 bucket = "ok"
             else:
                 bucket = "failed"
+            if number is not None and bucket == "ok" and "SUCCESS" not in checks:
+                bucket = "skipped" if checks else "none"  # the gate does not take these for a pass
             result.append([pr["number"], bucket, pr["mergeable"] == "CONFLICTING", pr["reviewDecision"]])
             if number is not None:
                 # The list holds only open ones. While GitHub has not worked out mergeable, the gate is pending.
@@ -153,7 +153,7 @@ def look_at(folder: Path, events: list[dict] | None = None) -> Look:
     """Look at a project, or with events at the clone of a supervised one."""
     drive = Path.home() / ".claude/skills/sdd-drive/scripts/sdd_drive.py"
     try:
-        status = json.loads(run(folder, "uv", "run", str(drive), "status").stdout)
+        status = json.loads(run(folder, "uv", "run", str(drive), "status")[1])
         if not isinstance(status, dict):
             raise ValueError("not an object")
     except (ValueError, OSError, subprocess.SubprocessError) as error:
@@ -262,8 +262,18 @@ def main(argv: list[str] | None = None) -> int:
         print("usage: check.py <project path>", file=sys.stderr)
         return 1
     project = Path(args[0]).resolve()
-    look = observe(project)
-    state = load_state()  # after the slow part: the check of another project may have written meanwhile
+    look = observe(project)  # the slow part, without the lock
+    try:
+        with supervise.Lock(supervise.RECORDS / "state.lock"):  # the checks of other projects write the same file
+            return settle(project, look)
+    except supervise.Failure:
+        print("quiet", "busy")  # the next check sees the same
+        return 1
+
+
+def settle(project: Path, look: Look) -> int:
+    """Compare what was found with the state, and write that."""
+    state = load_state()
     saved = state.setdefault(str(project), {})
     if look.due is not None:
         known = woken_deadlines(saved, look.due)
