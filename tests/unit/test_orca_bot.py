@@ -1028,6 +1028,60 @@ def test_the_skill_covers_the_new_conditions_of_the_gate():
     assert "--condition secrets --question <id>" in secret
 
 
+def test_the_skill_tells_the_two_choices_for_a_spec_under_way_apart():
+    section = skill_section("**A changed spec.**")
+    rows = {line.split("|")[1].strip(): line for line in section.splitlines() if line.startswith("| ")}
+    wanted, unwanted = rows["not in `unwanted`"], rows["in `unwanted`"]
+    assert "`redo`" in wanted and "`confirm`" in wanted and "`drop`" not in wanted
+    assert "`drop`" in unwanted and "`confirm`" in unwanted and "`redo`" not in unwanted
+    assert "recommend to give it up" in unwanted
+    words = " ".join(section.split())
+    assert "supervise drop --spec <spec> --question <id>" in words
+    assert "`pr-open`: ask the maintainer to close the pull request, never close it yourself" in words
+
+
+@pytest.mark.parametrize("command", ["supervise drop", "--condition pushed"])
+def test_the_skill_uses_these_only_after_the_maintainer_chose(command):
+    """In the same list item or table row."""
+    text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+    parts = [part for part in re.split(r"\n(?=- |\| |\n)", text) if command in part]
+    assert parts
+    for part in parts:
+        assert re.search(r"Only after the\s+maintainer explicitly", part), part
+
+
+def test_the_skill_judges_the_platforms_after_ci():
+    text = " ".join((SKILL / "SKILL.md").read_text(encoding="utf-8").split())
+    gate = skill_section("## The gate")
+    assert "before you wait for a `pending` one" not in text
+    assert "`platforms` is `pending` until `ci` has passed" in " ".join(gate.split())
+    (row,) = [line for line in text.split(" | ") if line.startswith("Only after CI has passed for this commit")]
+    assert "every platform" in row
+
+
+def test_the_skill_covers_closed_pull_requests_and_withdrawn_documents():
+    gate = skill_section("## The gate")
+    (row,) = [line for line in gate.splitlines() if line.startswith("| `content` `fail` |")]
+    for words in ("`docs-conflict`", "hand over again", "close the pull request"):
+        assert words in row, words
+    closed = " ".join(skill_section("**The pull request is no longer open**").split())
+    assert closed.index("`CLOSED`") < closed.index("- The documents") < closed.index("- A spec")
+    text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+    (row,) = [line for line in text.splitlines() if line.startswith("| `not-handed-over-spec` |")]
+    for words in ("finished it in their own branch", "merged into `main` first", "supervise handover"):
+        assert words in row, words
+    confirming = " ".join(skill_section("**Confirming.**").split())
+    assert "another commit since" in confirming and "`not-ready`; ask again" in confirming
+
+
+def test_the_rules_stop_for_a_spec_that_is_not_needed_any_more():
+    soul = (BOT / "SOUL.md").read_text(encoding="utf-8")
+    red_lines = soul.split("不可越界的紅線", 1)[1].split("記錄灰色地帶", 1)[0]
+    (line,) = [line for line in red_lines.splitlines() if "進行中的 Spec" in line]
+    for words in ("撤回", "自行完成", "繼續或放下", "由管理者關閉"):
+        assert words in line, words
+
+
 def test_the_rules_stop_for_a_spec_that_is_changed_during_the_work():
     soul = (BOT / "SOUL.md").read_text(encoding="utf-8")
     red_lines = soul.split("不可越界的紅線", 1)[1].split("記錄灰色地帶", 1)[0]

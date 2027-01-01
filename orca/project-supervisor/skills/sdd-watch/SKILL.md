@@ -74,12 +74,12 @@ When the round ends and there is nothing to tell the maintainer, answer `NO_REPL
 | `waiting` | The maintainer has to answer `questions`, or the time of a `supervise wait` has not come. Change nothing, do not ask again, and end the round, however long it takes. When the conversation has their answer: "Asking". |
 | `spec-changed` | "A changed spec". |
 | `pr` | "The gate", with the `gate` of this output. |
-| `docs` | Run `supervise docs`. With `needed: true`, run `supervise deliver --docs`. |
+| `docs` | Run `supervise docs`. With `needed: true`, run `supervise deliver --docs`; otherwise go on. |
 | `dirty` | "Leftovers". |
 | `deliver` | Run `supervise deliver --spec <spec>` for the spec that is the current branch. |
 | `sync` | Run `supervise sync`. |
 | `plan-input`, `checklists` | "Only the maintainer". |
-| `not-handed-over-spec` | `sdd_drive.next.spec` is outside the range. Red line `spec-change`: ask whether to supervise it too. When they agree, they commit what is missing and you run `supervise handover` again. |
+| `not-handed-over-spec` | `sdd_drive.next.spec` is outside the range. Red line `spec-change`: ask about it. Look first whether the maintainer has finished it in their own branch (all tasks of its `tasks.md` in `<source>` are checked): then it has to be merged into `main` first, because a handover does not take in a finished spec. Otherwise ask whether to supervise it too; when they agree, they commit what is missing. Then run `supervise handover` again. |
 | `blocked` | `sdd-drive` refuses; see `sdd_drive.reason`. Tell the maintainer what it needs (`speckit-missing`: `/sdd-init`; `speckit-incomplete`: `/sdd-update`; `no-specs`: `/sdd-grill`; others: the `error`) and end the round. Repair nothing in `.specify/`. |
 | `start` | "Starting a step". |
 | `test` | "Running the tests". |
@@ -92,7 +92,8 @@ supervise ask --kind <kind> [--spec <spec>] [--stage <stage>] --background <text
   --option <text> --option <text> --recommended <n> --scope technical|requirement
 ```
 
-`--spec` is the spec the question is about. A `decision` always needs one of the range: for a matter of the whole
+`--spec` is the spec the question is about. A `decision` always needs one of the range, or the one under way that the
+maintainer decided to go on with: for a matter of the whole
 project or of the documents, take the spec under way, or the next one when there is none. With nothing left in the
 range, ask as `merge-confirmation` without `--spec`. `--stage` is only for `usage-or-repeated-failure` after a refusal
 with `limit`: the answer then allows more repairs of that spec and stage, and of nothing else.
@@ -113,8 +114,8 @@ it.
 | Red line | When |
 |---|---|
 | `maintainer-changes` | uncommitted changes of the maintainer would be affected |
-| `protected-or-diverged` | protected files were changed, branches diverged, a pull request has conflicts, or something looks like a leaked secret |
-| `spec-change` | a spec or the constitution would have to change, the maintainer changed the spec under way, or a spec outside the range comes next |
+| `protected-or-diverged` | protected files were changed, branches diverged, somebody else pushed, a pull request has conflicts, or something looks like a leaked secret |
+| `spec-change` | a spec or the constitution would have to change, the maintainer changed the spec under way or does not need it any more, or a spec outside the range comes next |
 | `checklist` | a checklist has unchecked items |
 | `plan-input` | a `plan-input.md` has items that were not applied or cannot be read |
 | `usage-or-repeated-failure` | the quota does not come back by itself, or 2 repairs did not help |
@@ -126,7 +127,7 @@ spec. Without one, ask:
 
 - `checklists` (red line `checklist`): name every file in `sdd_drive.next.checklists` with its open items. Options: they
   finish the review and commit it, or they go on anyway. Only after the maintainer explicitly chose to go on, start this step with
-  `--ignore-checklists`; when the list is another one than they saw, ask again.
+  `--ignore-checklists`. When the files change, `answer` is empty again: ask again.
 - `plan-input` (red line `plan-input`): run `sdd-drive status` and list the `unapplied` items or the `problem` of every
   entry in `plan_inputs`, never the content of a line that looks like a secret. Options: they have the plan made again,
   or the plan stays as it is.
@@ -136,21 +137,30 @@ spec. Without one, ask:
 They commit in their own folder; then run `supervise handover` again. Before the spec has its branch, the documents
 reach the clone through `main`. After that the action is `spec-changed`.
 
-**A changed spec.** The maintainer changed documents of the spec under way; `changed_documents` names them. It is the
-red line `spec-change`: nothing of it is merged until they decide, and the choice is never yours. Look at `answer` first: it is their reply about exactly
-these versions. Without one, run `supervise ask --kind spec-change --spec <spec>` with `--scope requirement`. Name the
-documents and how far the work is, and give these options: do the spec again with the new version, or merge what was
-implemented from the old one.
+**A changed spec.** The maintainer changed documents of the spec under way (`changed_documents` names them), or does not
+need it any more (`unwanted` names it): it was withdrawn or renamed, or they finished it themselves. It is the red line
+`spec-change`: nothing of it is merged until they decide, and the choice is never yours. Look at `answer` first: it is
+their reply about exactly this situation. Without one, run `supervise ask --kind spec-change --spec <spec>` with
+`--scope requirement`, and say how far the work is. The options depend on `unwanted`:
+
+| The spec is | Options |
+|---|---|
+| not in `unwanted` | Name the documents. Do the spec again with the new version (`redo`), or merge what was implemented from the old one (`confirm`). When they deleted its `spec.md`, there is nothing to do again: they go on with the old one, or also delete it on `main` and hand over again. |
+| in `unwanted` | Say why. Go on with it until it is merged (`confirm`), or give it up (`drop`), which keeps its commits in the clone. When `main` has deleted or finished it, recommend to give it up: going on ends in conflicts. |
 
 - Only after the maintainer explicitly chose the new version, run `supervise redo --spec <spec> --question <id>`. It
   commits their documents to the branch of the spec and removes its `plan.md` and `tasks.md`; the work starts again with
   the plan, and the code and the pull request stay. Refused with `busy` because of uncommitted changes: "Leftovers"
   first, then `redo` again.
-- Only after the maintainer explicitly chose the old version, run
-  `supervise confirm --spec <spec> --condition spec-version --question <id> --text <their words>` and go on. The new
+- Only after the maintainer explicitly chose the old version, or to go on with a spec in `unwanted`, run
+  `supervise confirm --spec <spec> --condition spec-version --question <id> --text <their words>` and go on. A new
   version is not implemented and not merged; the reports say so.
+- Only after the maintainer explicitly chose to give the spec up, run `supervise drop --spec <spec> --question <id>`.
+  While its pull request is open it refuses with `pr-open`: ask the maintainer to close the pull request, never close it
+  yourself, and run `drop` again after that.
 
-When they change the documents once more, `answer` is empty again: ask again.
+When they change something once more, `answer` is empty again: ask again. When they went on and later want to give the
+spec up, for example because its pull request has conflicts, ask once more in the same way, then `drop`.
 
 ## Starting a step
 
@@ -270,20 +280,21 @@ end the round. Read its output when it has ended:
 ## The gate
 
 Handle the conditions in `gate.conditions` that are not `pass`; `supervise gate --spec <spec>` or `--docs` prints them
-again. Do the `needed` ones before you wait for a `pending` one. Use `--docs` instead of `--spec <spec>` for the pull
+again. First judge the ones that are `needed`, then wait for the `pending` ones. `platforms` is `pending` until `ci` has
+passed and becomes `needed` after that, so it is judged in a later round. Use `--docs` instead of `--spec <spec>` for the pull
 request of the documents.
 
 | Condition and result | What to do |
 |---|---|
-| any `needed` | Judge it (below). |
+| any `needed` | Judge it (below). `platforms` is `needed` again when the checks have changed. |
 | `questions` `pending` | The maintainer has to answer the questions in its `detail`. End the round. |
 | any other `pending` | End the round. When no check has appeared yet, first run `supervise wait --until <UTC time, 10 minutes after the delivery> --reason <text>`. |
 | `tests` `fail` | "Repairing" with a repair task, stage `test`. |
 | `ci` `fail` | Read the log of the failed check. "Repairing", stage `ci`; with a repair task when code has to change. The project has no CI: ask. |
-| `pull-request` `fail` | By its `detail`. Conflicts: red line `protected-or-diverged`. Different commits: `deliver` again. Requested changes: "Repairing", stage `merge`. Others: ask. |
+| `pull-request` `fail` | By its `detail`. Not open any more: see the end of this section. Conflicts: red line `protected-or-diverged`. Different commits: `deliver` again. Requested changes: "Repairing", stage `merge`. Others: ask. |
 | `protected` or `secrets` `fail` | Red line `protected-or-diverged`; name file and line, never the value. For `secrets` the line can be one that a later commit removed: it is still in the history. |
 | `spec-version` `fail` | "A changed spec". |
-| `content` `fail` | The maintainer has to hand over again; nobody can confirm it. Red line `merge-confirmation`. |
+| `content` `fail` | The pull request holds what `main` must not get, or is in conflict with it; nobody can confirm it. Run `supervise docs`. Refused with `docs-conflict`: see "Refusals"; the maintainer solves it and hands over again. `needed: true`: run `supervise deliver --docs`. `needed: false`: nothing is left to merge; red line `merge-confirmation`, ask the maintainer to close the pull request or to hand over again. |
 | any other `fail` | Keep the pull request open. Red line `merge-confirmation`, with the reason. |
 | all `pass` | Run `supervise merge --spec <spec>`. |
 
@@ -292,7 +303,7 @@ request of the documents.
 
 | Item | Value |
 |---|---|
-| `platforms` | After CI has ended. `pass` when a check really ran on every platform the project supports. List every skipped check in the reason. |
+| `platforms` | Only after CI has passed for this commit; before that `judge` refuses. `pass` when a check really ran on every platform the project supports. List every skipped check in the reason. |
 | `leftovers` | `pass` when there is no debugging code, temporary file or commented-out attempt. |
 | `acceptance` | `pass` when the Notes of `tasks.md` have nothing the maintainer must accept before the merge. |
 | `risk` | `high` for contracts, secrets, cross-platform behaviour, data migration, missing test protection, or when you cannot tell; also write that no other vendor has verified it. Otherwise `low`. |
@@ -301,12 +312,18 @@ request of the documents.
 `confirmable`: record the reply with `supervise answer --question <id> --text <text>`, run
 `supervise confirm --spec <spec> --condition <condition> --question <id> --text <their words>`, then `supervise merge`,
 which also brings the description of the pull request up to date. The question has to be about this spec (without
-`--spec` for the documents) and of the kind the table above names for the condition; when there is none, ask first. A
-confirmation of `decisions` covers only the decisions the question listed: after another adoption or intervention about a
+`--spec` for the documents) and of the kind the table above names for the condition; when there is none, ask first. The
+consent belongs to the commit the question was about: when the branch has another commit since, `confirm` refuses with
+`not-ready`; ask again. A confirmation of `decisions` covers only the decisions the question listed: after another adoption or intervention about a
 requirement, ask again.
 
 **The pull request is no longer open** (`pr.state`). `MERGED`: run `supervise merge`, which finishes the cleaning.
-`CLOSED`: tell the maintainer and end the round; do not open another one.
+`CLOSED`, by what it was for; never open another one by yourself:
+
+- The documents (`pr.spec` is `null`): the maintainer does not accept them. Tell them and end the round. After they hand
+  over other documents, or withdraw them, the action is `docs`, which goes on without the closed one.
+- A spec: tell the maintainer and end the round. It goes on when they open it again. When they do not want the spec any
+  more, they withdraw it and hand over again; then see "A changed spec".
 
 ## Reports
 
@@ -333,8 +350,11 @@ tell the maintainer and end the round.
 | `secret` | In your own text: write it without the secret. With `findings`, from `deliver`: red line `protected-or-diverged`; after their explicit confirmation, `confirm --condition secrets --question <id>` and `deliver` again. |
 | `source-dirty` | Red line `maintainer-changes`: name the `paths` and wait, also when there is nothing to register it with yet. They commit, then you run `handover` again. |
 | `docs-conflict` | Red line `protected-or-diverged`; name the `paths`. Both sides changed them, or the maintainer deleted them. To withdraw a spec they delete it on `main` too; then run `handover` again. |
-| `diverged`, `remote-changed` | Red line `protected-or-diverged`. |
+| `diverged` | Red line `protected-or-diverged`. |
+| `remote-changed` | Red line `protected-or-diverged`: the branch on origin has a commit that you did not push, also when it is the same as the one in the clone. Only after the maintainer explicitly accepted exactly that commit, run `supervise confirm --spec <spec> --condition pushed --question <id> --text <their words>` and `deliver` again; it helps only when both are the same commit. Otherwise the maintainer puts the branch on origin in order. |
+| `pr-open` | From `drop`: ask the maintainer to close the pull request. Otherwise finish that pull request first. |
+| `pr-closed` | "The gate", the end: the pull request is no longer open. |
 | `gate` | "The gate", with the `conditions` of this output. |
 | `not-handed-over` | Do nothing to this project. |
 | `busy`, `command-failed` | End the round and try again in the next one. When `command-failed` lasts, tell the maintainer. |
-| `dependency`, `no-origin`, `default-branch`, `workspace-conflict`, `records-unreadable`, `pr-closed` | Tell the maintainer and end the round. Delete and repair nothing. |
+| `dependency`, `no-origin`, `default-branch`, `workspace-conflict`, `records-unreadable` | Tell the maintainer and end the round. Delete and repair nothing. |
