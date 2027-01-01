@@ -14,6 +14,7 @@ PREFIX = "~/.gemini/config/"
 PLUGIN = "plugins/agent-settings"
 RULES = f"{PLUGIN}/rules/AGENTS.md"
 SKIPPED = "skipped   agy (no agy command on PATH; install agy, then run this again)"
+SKIPPED_ORCA = 'skipped   orca (Orca not found; install Orca and create the bot "Project Supervisor", then run this again)'
 UP_TO_DATE = "Already up to date."
 
 # Every file deployed to agy, relative to the target folder. The rules are the shared preferences.
@@ -79,7 +80,7 @@ def test_output_has_the_agy_prefix_and_one_summary(env):
     assert code == 0
     created = sorted(line.split()[1] for line in env.lines(out, "created"))
     assert created == sorted([*DEFAULT_SOURCE, *(PREFIX + rel for rel in AGY_FILES)])
-    assert env.lines(out, "skipped") == []
+    assert env.lines(out, "skipped") == [SKIPPED_ORCA]
     total = len(DEFAULT_SOURCE) + len(AGY_FILES)
     assert env.lines(out, "Installed:") == [f"Installed: {total} created."]
     assert out.splitlines()[-1] == f"Installed: {total} created."
@@ -94,7 +95,7 @@ def test_changed_preferences_update_both_parts(env):
     code, out = env.run()
 
     assert code == 0
-    assert out.splitlines() == ["updated   CLAUDE.md", f"updated   {PREFIX}{RULES}", "Installed: 2 updated."]
+    assert out.splitlines() == ["updated   CLAUDE.md", f"updated   {PREFIX}{RULES}", SKIPPED_ORCA, "Installed: 2 updated."]
     expected = "# Changed 偏好\r\n".encode("utf-8")
     assert (env.target / "CLAUDE.md").read_bytes() == expected
     assert deployed_to_agy(env) == {**AGY_FILES, RULES: expected}
@@ -107,7 +108,7 @@ def test_repeated_runs_change_nothing(env):
     for _ in range(3):
         code, out = env.run()
         assert code == 0
-        assert out.splitlines() == [UP_TO_DATE]
+        assert out.splitlines() == [SKIPPED_ORCA, UP_TO_DATE]
 
     assert snapshot(env.home, with_mtime=True) == before
 
@@ -156,7 +157,7 @@ def test_without_agy_only_claude_is_installed(env):
     for rel, content in DEFAULT_SOURCE.items():
         assert (env.target / rel).read_bytes() == content.encode("utf-8")
     assert not (env.home / ".gemini").exists()
-    assert env.lines(out, "skipped") == [SKIPPED]
+    assert env.lines(out, "skipped") == [SKIPPED, SKIPPED_ORCA]
     assert out.splitlines()[-1] == f"Installed: {len(DEFAULT_SOURCE)} created."
 
 
@@ -167,7 +168,7 @@ def test_repeated_runs_without_agy_still_say_it_was_skipped(env):
     code, out = env.run()
 
     assert code == 0
-    assert out.splitlines() == [SKIPPED, UP_TO_DATE]
+    assert out.splitlines() == [SKIPPED, SKIPPED_ORCA, UP_TO_DATE]
     assert snapshot(env.home, with_mtime=True) == before
 
 
@@ -181,7 +182,7 @@ def test_agy_installed_later_is_added_by_the_next_run(env):
     assert code == 0
     assert deployed_to_agy(env) == AGY_FILES
     assert sorted(line.split()[1] for line in env.lines(out, "created")) == sorted(PREFIX + rel for rel in AGY_FILES)
-    assert env.lines(out, "skipped") == []
+    assert env.lines(out, "skipped") == [SKIPPED_ORCA]
     assert out.splitlines()[-1] == f"Installed: {len(AGY_FILES)} created."
     assert snapshot(env.target, with_mtime=True) == claude
 
@@ -197,7 +198,7 @@ def test_deployed_files_stay_when_agy_is_gone(env):
 
     assert code == 0
     assert out.splitlines()[-1] == "Installed: 1 updated."
-    assert env.lines(out, "skipped") == [SKIPPED]
+    assert env.lines(out, "skipped") == [SKIPPED, SKIPPED_ORCA]
     assert env.lines(out, "updated") == ["updated   CLAUDE.md"]
     assert env.lines(out, "deleted") == []
     assert snapshot(env.agy_target, with_mtime=True) == before
@@ -234,7 +235,7 @@ def test_interrupted_agy_part_is_completed(env):
     assert record["status"] == "complete"
     assert all("previous" not in e for e in record["entries"])
     assert snapshot(env.target, with_mtime=True) == claude
-    assert env.run()[1].splitlines() == [UP_TO_DATE]
+    assert env.run()[1].splitlines() == [SKIPPED_ORCA, UP_TO_DATE]
 
 
 def test_rules_in_the_agy_source_stop_the_install(env):
@@ -633,7 +634,7 @@ def test_a_rewritten_skill_is_unchanged_by_later_runs_then_updated_and_removed(e
     code, out = env.run()
 
     assert code == 0
-    assert out.splitlines() == [UP_TO_DATE]
+    assert out.splitlines() == [SKIPPED_ORCA, UP_TO_DATE]
     assert snapshot(env.home, with_mtime=True) == before
 
     write_tree(env.source, {SKILL: DEMO + "\nmore\n"})

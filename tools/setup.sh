@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Install or update agent-settings into ~/.claude and, when agy is on PATH, into ~/.gemini/config.
+# When Orca has a bot named "Project Supervisor", its rules and skills are installed too.
 #
 #   curl -fsSL https://raw.githubusercontent.com/flysangel/agent-settings/main/tools/setup.sh | bash
 #   curl -fsSL https://raw.githubusercontent.com/flysangel/agent-settings/main/tools/setup.sh | bash -s -- --replace

@@ -10,9 +10,10 @@ import pytest
 
 from conftest import DEFAULT_SOURCE, GIT_IDENTITY, NEW_ORIGIN, OLD_ORIGIN, git_run, snapshot, write_tree
 
-# Without agy on PATH, every successful install or update says so right before its summary line.
+# Without agy on PATH and without Orca, every successful install or update says so right before its summary line.
 SKIPPED = "skipped   agy (no agy command on PATH; install agy, then run this again)"
-UP_TO_DATE = f"{SKIPPED}\nAlready up to date."
+SKIPPED_ORCA = 'skipped   orca (Orca not found; install Orca and create the bot "Project Supervisor", then run this again)'
+UP_TO_DATE = f"{SKIPPED}\n{SKIPPED_ORCA}\nAlready up to date."
 
 
 def manifest(env) -> dict:
@@ -445,7 +446,7 @@ def test_update_migrates_the_clone_and_the_record(env):
     code, out = env.run()
 
     assert code == 0
-    assert out.splitlines() == [MIGRATED_CLONE, MIGRATED_RECORD, SKIPPED, MIGRATED_ONLY]
+    assert out.splitlines() == [MIGRATED_CLONE, MIGRATED_RECORD, SKIPPED, SKIPPED_ORCA, MIGRATED_ONLY]
     assert_only_new_names(env)
     assert snapshot(env.state) == record
     assert {k: v for k, v in installed.items() if not k.startswith(".claude-settings")} == installed_files(env)
@@ -462,7 +463,7 @@ def test_migration_also_applies_source_changes(env):
     code, out = env.run()
 
     assert code == 0
-    assert out.splitlines() == [MIGRATED_CLONE, MIGRATED_RECORD, "updated   CLAUDE.md", SKIPPED, "Installed: 1 updated."]
+    assert out.splitlines() == [MIGRATED_CLONE, MIGRATED_RECORD, "updated   CLAUDE.md", SKIPPED, SKIPPED_ORCA, "Installed: 1 updated."]
     assert_only_new_names(env)
     assert (env.target / "CLAUDE.md").read_bytes() == b"# Changed\n"
 
@@ -614,7 +615,7 @@ def test_interrupted_migration_continues_with_the_record(env):
     code, out = env.run()
 
     assert code == 0
-    assert out.splitlines() == [MIGRATED_RECORD, SKIPPED, MIGRATED_ONLY]
+    assert out.splitlines() == [MIGRATED_RECORD, SKIPPED, SKIPPED_ORCA, MIGRATED_ONLY]
     assert_only_new_names(env)
 
 
@@ -624,7 +625,7 @@ def test_record_migrates_when_there_is_no_clone(env):
     code, out = env.run()
 
     assert code == 0
-    assert out.splitlines() == [MIGRATED_RECORD, SKIPPED, MIGRATED_ONLY]
+    assert out.splitlines() == [MIGRATED_RECORD, SKIPPED, SKIPPED_ORCA, MIGRATED_ONLY]
     assert not env.old_state.exists()
     assert not env.clone.exists()
 
@@ -636,7 +637,7 @@ def test_clone_migrates_when_the_record_is_already_new(env):
     code, out = env.run()
 
     assert code == 0
-    assert out.splitlines() == [MIGRATED_CLONE, SKIPPED, MIGRATED_ONLY]
+    assert out.splitlines() == [MIGRATED_CLONE, SKIPPED, SKIPPED_ORCA, MIGRATED_ONLY]
     assert_only_new_names(env)
 
 

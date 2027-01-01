@@ -2,11 +2,17 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""Deploy claude/ into ~/.claude and, when agy is installed, the agy plugin into ~/.gemini/config.
+"""Deploy claude/ into ~/.claude, the agy plugin into ~/.gemini/config and the Orca bot into its folder.
 
-The plugin is agy/plugins/ plus the shared preferences (claude/CLAUDE.md) as its rules file and the
-skills (claude/skills/), whose SKILL.md files are adapted to agy. Both parts are planned before anything
-is written, so a conflict or an unusable source in one of them leaves both untouched.
+The agy part needs agy to be installed. The plugin is agy/plugins/ plus the shared preferences
+(claude/CLAUDE.md) as its rules file and the skills (claude/skills/), whose SKILL.md files are adapted to agy.
+
+The bot part needs a bot named "Project Supervisor" in Orca: orca/project-supervisor/ goes into the folder
+~/.orca/bots/<folder>/ whose bot.json has that name. The bot's memory and Orca's own files are never touched,
+and removal goes by the install record in the folder, not by the name.
+
+All parts are planned before anything is written, so a conflict or an unusable source in one of them
+leaves every part untouched.
 
 Usage:
     uv run tools/deploy.py                   install or update
@@ -19,9 +25,11 @@ Exit codes: 0 success, 1 failure, 2 conflicts (nothing written), 3 missing prere
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -50,6 +58,42 @@ OLD_DEFAULT_ORIGIN = "https://github.com/flysangel/claude-settings.git"
 AGY_RULES = "plugins/agent-settings/rules/AGENTS.md"  # in agy's target; the content is claude/CLAUDE.md
 AGY_PLUGIN = "plugins/agent-settings"  # in agy's target
 AGY_SKIPPED = "agy (no agy command on PATH; install agy, then run this again)"
+
+ORCA_BOT = "Project Supervisor"  # the name of the bot in Orca; its folder name is chosen by Orca
+ORCA_SOURCE = "project-supervisor"  # in orca/
+ORCA_MISSING = f'orca (Orca not found; install Orca and create the bot "{ORCA_BOT}", then run this again)'
+ORCA_NO_BOT = f'orca (no bot named "{ORCA_BOT}"; create it in Orca, then run this again)'
+# What the bot or Orca writes in the bot's folder, in lower case. A trailing slash is a whole folder.
+ORCA_UNMANAGED = (
+    "memory.md",
+    "memory/",
+    "agents.md",
+    "claude.md",
+    "bot.json",
+    ".agents/",
+    ".claude/",
+    f"{STATE_DIR}/",
+    "skills/sdd-watch/state.json",
+)
+
+# What looks like a secret: a copy of the list in claude/skills/sdd-grill/scripts/sdd_grill.py (a test compares
+# them), so that this tool does not depend on the files it deploys.
+SECRET_PATTERNS = [
+    re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"),
+    re.compile(r"(?<![A-Za-z0-9])ghp_[A-Za-z0-9]{20,}"),
+    re.compile(r"(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{20,}"),
+    re.compile(r"(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}"),
+    re.compile(r"(?<![A-Za-z0-9])xox[abpr]-[A-Za-z0-9-]{10,}"),
+    re.compile(r"(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}"),
+    re.compile(r"(?<![A-Za-z0-9+.-])[0-9+.-]*[A-Za-z][A-Za-z0-9+.-]*://[^\s/:@]+:[^\s/@]+@"),
+    re.compile(r"(?i)(?<![A-Za-z])(password|secret|token|api[_-]?key)\s*[=:]\s*\S"),
+]
+KEY_BEGIN = SECRET_PATTERNS[0]
+KEY_END = re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY-----")
+HIDDEN = "<hidden: looks like a secret>"
+NO_NEWLINE = "\n\\ No newline at end of file"
+# Would change what the console shows instead of being shown. Tabs are fine.
+CONTROL = re.compile(r"[\x00-\x08\x0a-\x1f\x7f-\x9f\ufeff]")
 
 IGNORED_NAMES = {".gitkeep", "__pycache__"}  # files or folders, at any depth
 
@@ -134,6 +178,16 @@ def agy_source(source: Path, shared: dict[str, bytes], target: Path) -> dict[str
             folder = target.absolute().joinpath(*dest.split("/")[:-1]).as_posix()
             data = agy_skill(rel, data, folder)
         files[dest] = data
+    return files
+
+
+def orca_source(source: Path) -> dict[str, bytes]:
+    """The files of the bot part, keyed by their path in the bot's folder. source is the claude/ folder."""
+    files = scan_source(source.parent / "orca" / ORCA_SOURCE)
+    for rel in files:
+        # A folder also matches as a file: either would take the place of what the bot or Orca keeps there.
+        if f"{rel.lower()}/".startswith(tuple(f"{path.rstrip('/')}/" for path in ORCA_UNMANAGED)):
+            raise DeployError(f"this file belongs to the bot or to Orca: orca/{ORCA_SOURCE}/{rel}")
     return files
 
 
@@ -226,13 +280,21 @@ class Manifest:
 
 
 class Layout:
-    """Where one part (Claude or agy) is installed, and how its files are shown to the user."""
+    """Where one part (Claude, agy or the bot) is installed, and how its files are shown to the user."""
 
     def __init__(
-        self, target: Path, state_dir: str = STATE_DIR, prefix: str = "", name: str = "~/.claude"
+        self,
+        target: Path,
+        state_dir: str = STATE_DIR,
+        prefix: str = "",
+        name: str = "~/.claude",
+        project: str = "",
     ) -> None:
         self.target = target
         self.prefix = prefix
+        # Where the files are in this repo. Only set for the bot, which changes its own rules: there a
+        # deleted file is a conflict too, and conflicts are shown with their differences.
+        self.project = project
         self.name = name  # the target folder as shown to the user
         self.state = target / state_dir
         self.manifest = self.state / "manifest.json"
@@ -255,6 +317,34 @@ class Layout:
 def agy_layout(claude_target: Path) -> Layout:
     name = "~/.gemini/config"
     return Layout(claude_target.parent / ".gemini" / "config", prefix=f"{name}/", name=name)
+
+
+def bots_dir(claude_target: Path) -> Path:
+    return claude_target.parent / ".orca" / "bots"
+
+
+def bot_layout(folder: Path) -> Layout:
+    name = f"~/.orca/bots/{folder.name}"
+    return Layout(folder, prefix=f"{name}/", name=name, project=f"orca/{ORCA_SOURCE}")
+
+
+def find_bots(claude_target: Path) -> list[Layout]:
+    """The folders of the bots named ORCA_BOT. A folder without a usable bot.json does not count."""
+    found = []
+    for path in sorted(bots_dir(claude_target).glob("*/bot.json")):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and data.get("name") == ORCA_BOT:
+            found.append(bot_layout(path.parent))
+    return found
+
+
+def recorded_bots(claude_target: Path) -> list[Layout]:
+    """Every bot folder with an install record, whatever the bot is called now."""
+    records = bots_dir(claude_target).glob(f"*/{STATE_DIR}/manifest.json")
+    return [bot_layout(path.parent.parent) for path in sorted(records)]
 
 
 def missing_dirs(layout: Layout, rels: list[str]) -> list[str]:
@@ -288,8 +378,35 @@ def prune_dirs(layout: Layout, created_dirs: list[str]) -> list[str]:
 
 
 def already_restored(layout: Layout, entry: dict, rel: str) -> bool:
-    """A backed-up original was put back by an interrupted earlier run."""
+    """The original is on disk: an interrupted run put it back, or stopped before backing it up."""
     return bool(entry.get("backup")) and not layout.backup(rel).exists()
+
+
+def replaceable(layout: Layout, manifest: Manifest, rel: str, current: str) -> bool:
+    """True when the file on disk can be overwritten or deleted without losing anything.
+
+    Either this tool put it there, or an interrupted run stopped after backing it up and before replacing it.
+    An original that is back in place has no other copy, even when its content is also what was installed.
+    """
+    if already_restored(layout, manifest.entries.get(rel, {}), rel):
+        return False
+    if manifest.owns(rel, current):
+        return True
+    backup = layout.backup(rel)
+    return (
+        manifest.status == "applying"
+        and bool(manifest.entries.get(rel, {}).get("backup"))
+        and backup.is_file()
+        and sha256_file(backup) == current
+    )
+
+
+def back_up(path: Path, backup: Path) -> None:
+    """Copy an original. An interrupted copy never looks like a finished backup."""
+    backup.parent.mkdir(parents=True, exist_ok=True)
+    tmp = backup.with_name(backup.name + TMP_SUFFIX)
+    shutil.copy2(path, tmp)
+    os.replace(tmp, backup)
 
 
 def set_aside(layout: Layout, rel: str, stamp: str) -> None:
@@ -309,9 +426,59 @@ def restore_backup(layout: Layout, rel: str) -> None:
         emit("restored", layout.show(rel))
 
 
-def report_conflicts(conflicts: list[tuple[str, str]]) -> int:
+def diff_lines(text: str) -> list[str]:
+    """The lines of a file without their line feeds. A missing one at the end is part of the last line."""
+    lines = text.split("\n")
+    if lines[-1]:
+        lines[-1] += NO_NEWLINE
+    else:
+        lines.pop()
+    return lines
+
+
+def bare(line: str) -> str:
+    """The text of a line, the same whether or not it ends the file and whatever its line ending is."""
+    return line.removesuffix(NO_NEWLINE).strip()
+
+
+def secret_lines(lines: list[str]) -> set[str]:
+    """The text of the lines that must not be shown; of a private key, every line from its BEGIN to its END."""
+    hidden = set()
+    in_key = False
+    for line in lines:
+        in_key = in_key or KEY_BEGIN.search(line) is not None
+        text = bare(line)
+        if text and (in_key or any(pattern.search(line) for pattern in SECRET_PATTERNS)):
+            hidden.add(text)
+        if KEY_END.search(line):
+            in_key = False
+    return hidden
+
+
+def describe_difference(wanted: bytes, current: bytes) -> list[str]:
+    """A unified diff from the project's version to the installed one, without its two header lines."""
+    try:
+        old, new = (diff_lines(data.decode("utf-8")) for data in (wanted, current))
+    except UnicodeDecodeError:
+        return ["(binary files differ)"]
+    hidden = secret_lines(old) | secret_lines(new)
+    shown = []
+    for line in list(difflib.unified_diff(old, new, lineterm=""))[2:]:
+        if line[0] != "@" and bare(line[1:]) in hidden:
+            shown.append(line[0] + HIDDEN)
+            continue
+        text = line.removesuffix(NO_NEWLINE)
+        shown.append(CONTROL.sub(lambda match: ascii(match.group())[1:-1], text))
+        if text != line:
+            shown.append(NO_NEWLINE.lstrip("\n"))
+    return shown
+
+
+def report_conflicts(conflicts: list[tuple[str, str]], differences: Collection[str] = ()) -> int:
     for rel, reason in conflicts:
         emit("conflict", f"{rel} ({reason})")
+    for line in differences:
+        print(line)
     count = len(conflicts)
     noun = "conflict" if count == 1 else "conflicts"
     print(
@@ -321,8 +488,21 @@ def report_conflicts(conflicts: list[tuple[str, str]]) -> int:
     return EXIT_CONFLICT
 
 
+def report_same_name(bots: list[Layout]) -> int:
+    names = [bot.name for bot in bots]
+    both = "both" if len(names) == 2 else "all"
+    emit("conflict", f'{", ".join(names[:-1])} and {names[-1]} are {both} named "{ORCA_BOT}"')
+    print("Nothing was written. Keep only one bot with this name, then run this again.")
+    return EXIT_CONFLICT
+
+
 FOREIGN = "not installed by this tool"
 MODIFIED = "modified since install"
+REASONS = {
+    "conflict-foreign": FOREIGN,
+    "conflict-modified": MODIFIED,
+    "conflict-deleted": "deleted since install",
+}
 
 
 # -------------------------------------------------------------- migration
@@ -427,6 +607,25 @@ def check_record(layout: Layout, source: dict[str, bytes], manifest: Manifest, f
         check_folders(layout, layout.rel(path), source, manifest)
 
 
+def check_originals(layout: Layout, source: Collection[str], manifest: Manifest, plan: dict[str, str]) -> None:
+    """Stop when an original of a file the project dropped cannot be in its place next to the project's files."""
+    originals = {
+        rel
+        for rel, action in plan.items()
+        if rel not in source
+        and (layout.backup(rel).is_file() or (action == "forget" and layout.file(rel).is_file()))
+    }
+    staying = {*source, *originals}
+    for rel in sorted(staying):
+        for parent in map(str, PurePosixPath(rel).parents):
+            if parent in staying and (parent in originals or rel in originals):
+                raise DeployError(f"a file is in the way of a folder: {layout.show(parent)}")
+    for rel in sorted(originals):
+        if layout.file(rel).is_dir():
+            raise DeployError(f"a directory is in the way of a file: {layout.show(rel)}")
+        check_folders(layout, rel, staying, manifest)
+
+
 def plan_install(layout: Layout, source: dict[str, bytes], manifest: Manifest) -> dict[str, str]:
     """Classify every path without touching the disk. See data-model.md."""
     plan: dict[str, str] = {}
@@ -436,15 +635,17 @@ def plan_install(layout: Layout, source: dict[str, bytes], manifest: Manifest) -
             raise DeployError(f"a directory is in the way of a file: {layout.show(rel)}")
         check_folders(layout, rel, source, manifest)
         if not path.exists():
-            plan[rel] = "create"
+            # While "applying", a missing file is one an interrupted run did not get to.
+            deleted = layout.project and rel in manifest.entries and manifest.status == "complete"
+            plan[rel] = "conflict-deleted" if deleted else "create"
             continue
         current = sha256_file(path)
         wanted = sha256_bytes(data)
         if current == wanted:
             plan[rel] = "keep" if rel in manifest.entries else "adopt"
-        elif manifest.owns(rel, current):
+        elif replaceable(layout, manifest, rel, current):
             plan[rel] = "update"
-        elif rel in manifest.entries:
+        elif rel in manifest.entries and not already_restored(layout, manifest.entries[rel], rel):
             plan[rel] = "conflict-modified"
         else:
             plan[rel] = "conflict-foreign"
@@ -453,13 +654,14 @@ def plan_install(layout: Layout, source: dict[str, bytes], manifest: Manifest) -
             continue
         path = layout.file(rel)
         if not path.is_file():
-            plan[rel] = "forget"
-        elif manifest.owns(rel, sha256_file(path)):
+            plan[rel] = "restore" if layout.backup(rel).is_file() else "forget"
+        elif replaceable(layout, manifest, rel, sha256_file(path)):
             plan[rel] = "delete"
         elif already_restored(layout, entry, rel):
             plan[rel] = "forget"
         else:
             plan[rel] = "conflict-modified"
+    check_originals(layout, source, manifest, plan)
     check_record(layout, source, manifest, [r for r, action in plan.items() if action == "conflict-foreign"])
     return plan
 
@@ -480,13 +682,29 @@ class InstallPart:
 
     def conflicts(self) -> list[tuple[str, str]]:
         return [
-            (self.layout.show(rel), FOREIGN if action == "conflict-foreign" else MODIFIED)
+            (self.layout.show(rel), REASONS[action])
             for rel, action in sorted(self.plan.items())
             if action.startswith("conflict-")
         ]
 
+    def differences(self) -> list[str]:
+        """What the bot changed, so the maintainer can decide. Nothing for the other parts."""
+        lines: list[str] = []
+        if not self.layout.project:
+            return lines
+        for rel, action in sorted(self.plan.items()):
+            if action in ("conflict-foreign", "conflict-modified") and rel in self.source:
+                lines.append(f"--- project: {self.layout.project}/{rel}")
+                lines.append(f"+++ bot: {self.layout.show(rel)}")
+                lines += describe_difference(self.source[rel], self.layout.file(rel).read_bytes())
+        return lines
+
 
 def install(layout: Layout, source_dir: Path, replace: bool, clone: Move, record: Move) -> int:
+    bots = find_bots(layout.target)
+    if len(bots) > 1:  # no guessing, with --replace either
+        return report_same_name(bots)
+
     shared = scan_source(source_dir)
     claude = InstallPart.prepare(layout, shared)
     parts = [claude]
@@ -494,10 +712,11 @@ def install(layout: Layout, source_dir: Path, replace: bool, clone: Move, record
     if has_agy:
         agy = agy_layout(layout.target)
         parts.append(InstallPart.prepare(agy, agy_source(source_dir, shared, agy.target)))
+    parts += [InstallPart.prepare(bot, orca_source(source_dir)) for bot in bots]
 
     conflicts = [conflict for part in parts for conflict in part.conflicts()]
     if conflicts and not replace:
-        return report_conflicts(conflicts)
+        return report_conflicts(conflicts, [line for part in parts for line in part.differences()])
 
     commit = git_output(source_dir, "rev-parse", "HEAD")  # the source may be in the clone that moves
     migrated = migrate(layout, claude.manifest, clone, record)
@@ -506,6 +725,8 @@ def install(layout: Layout, source_dir: Path, replace: bool, clone: Move, record
     results = [apply_install(part, commit) for part in parts]
     if not has_agy:
         emit("skipped", AGY_SKIPPED)
+    if not bots:
+        emit("skipped", ORCA_NO_BOT if bots_dir(layout.target).parent.is_dir() else ORCA_MISSING)
     changed = [counts for counts in results if counts is not None]
     if not changed:
         print("Migrated. Files are already up to date." if migrated else "Already up to date.")
@@ -525,10 +746,15 @@ def apply_install(part: InstallPart, commit: str) -> dict[str, int] | None:
     final.exists = True
     final.repo_commit = manifest.repo_commit
     for rel, data in source.items():
-        old = manifest.entries.get(rel, {})
+        if plan[rel] in ("create", "conflict-deleted"):
+            # The old record may name an original that was never backed up and is gone. Keeping that would
+            # make the file written now look like the original. See already_restored.
+            backed_up = layout.backup(rel).is_file()
+        else:
+            backed_up = bool(manifest.entries.get(rel, {}).get("backup")) or plan[rel] == "conflict-foreign"
         final.entries[rel] = {
             "sha256": sha256_bytes(data),
-            "backup": bool(old.get("backup")) or plan[rel] == "conflict-foreign",
+            "backup": backed_up,
             "previous": None,
         }
     writes = [rel for rel in source if plan[rel] not in ("keep", "adopt")]
@@ -545,7 +771,8 @@ def apply_install(part: InstallPart, commit: str) -> dict[str, int] | None:
     if unchanged or (not manifest.exists and not source):
         return None
 
-    # Journal first: an interrupted run can be finished by running again.
+    # Journal first: an interrupted run can be finished by running again. The content of a conflict is not
+    # recorded as ours: until it is backed up or set aside, the next run must still see a conflict.
     journal = Manifest()
     journal.exists = True
     journal.status = "applying"
@@ -553,10 +780,11 @@ def apply_install(part: InstallPart, commit: str) -> dict[str, int] | None:
     journal.created_dirs = final.created_dirs
     for rel, entry in final.entries.items():
         path = layout.file(rel)
-        previous = sha256_file(path) if path.is_file() else None
+        ours = path.is_file() and not plan[rel].startswith("conflict-")
+        previous = sha256_file(path) if ours else None
         journal.entries[rel] = {**entry, "previous": previous}
     for rel, action in plan.items():
-        if action in ("delete", "conflict-modified") and rel not in source:
+        if action in ("delete", "restore", "conflict-modified") and rel not in source:
             journal.entries[rel] = dict(manifest.entries[rel])
     journal.save(layout.manifest)
 
@@ -575,15 +803,18 @@ def apply_install(part: InstallPart, commit: str) -> dict[str, int] | None:
                 continue
             if action == "conflict-foreign":
                 backup = layout.backup(rel)
-                if not backup.exists():  # keep the first original only
-                    backup.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(path, backup)
-                emit("backup", f"{layout.show(rel)} -> {layout.show(backup)}")
+                if backup.exists() and backup.read_bytes() != path.read_bytes():
+                    # The install record was lost. The backup stays the first original.
+                    set_aside(layout, rel, stamp)
+                else:
+                    if not backup.exists():
+                        back_up(path, backup)
+                    emit("backup", f"{layout.show(rel)} -> {layout.show(backup)}")
             elif action == "conflict-modified":
                 set_aside(layout, rel, stamp)
             path.parent.mkdir(parents=True, exist_ok=True)
             write_atomic(path, source[rel])
-            if action == "create":
+            if action in ("create", "conflict-deleted"):
                 emit("created", layout.show(rel))
                 counts["created"] += 1
             else:
@@ -591,6 +822,9 @@ def apply_install(part: InstallPart, commit: str) -> dict[str, int] | None:
                 counts["updated"] += 1
         else:
             if action == "forget":
+                continue
+            if action == "restore":
+                restore_backup(layout, rel)
                 continue
             if action == "conflict-modified":
                 set_aside(layout, rel, stamp)
@@ -639,7 +873,7 @@ class RemovePart:
             path = layout.file(rel)
             if not path.is_file():
                 plan[rel] = "gone"
-            elif manifest.owns(rel, sha256_file(path)):
+            elif replaceable(layout, manifest, rel, sha256_file(path)):
                 plan[rel] = "delete"
             elif already_restored(layout, entry, rel):
                 plan[rel] = "gone"
@@ -657,9 +891,9 @@ class RemovePart:
 
 
 def remove(layout: Layout, replace: bool) -> int:
-    # Only the install records decide what is removed: agy itself may already be uninstalled.
+    # Only the install records decide what is removed: agy may already be uninstalled, a bot renamed.
     parts = []
-    for candidate in (layout, agy_layout(layout.target)):
+    for candidate in (layout, agy_layout(layout.target), *recorded_bots(layout.target)):
         manifest = Manifest.load(candidate.manifest)
         if manifest.exists:
             parts.append(RemovePart.prepare(candidate, manifest))
@@ -672,16 +906,34 @@ def remove(layout: Layout, replace: bool) -> int:
         return report_conflicts(conflicts)
 
     results = [(part.layout, *apply_remove(part)) for part in parts]
-    removed = sum(count for _, count, _ in results)
+    removed = sum(count for _, count, *_ in results)
     print(f"Removed {removed} {'file' if removed == 1 else 'files'}.")
-    for part_layout, _, kept_discarded in results:
+    for part_layout, _, kept_discarded, kept_backups in results:
         if kept_discarded:
             print(f"Modified files were kept in {part_layout.show(part_layout.discarded)}.")
+        if kept_backups:
+            print(f"Originals that were not restored were kept in {part_layout.show(part_layout.backups)}.")
     return EXIT_OK
 
 
-def apply_remove(part: RemovePart) -> tuple[int, bool]:
-    """Remove one part. Returns the number of files and whether modified files were kept."""
+def clean_backups(layout: Layout) -> bool:
+    """Delete backups/ without the originals still in it. Returns whether there are any."""
+    if not layout.backups.exists():
+        return False
+    files = [path for path in layout.backups.rglob("*") if not path.is_dir()]
+    # An interrupted copy is not an original: that one is still in its place.
+    kept = [path for path in files if not path.name.endswith(TMP_SUFFIX)]
+    if not kept:
+        shutil.rmtree(layout.backups)
+        return False
+    for path in files:
+        if path not in kept:
+            path.unlink()
+    return True
+
+
+def apply_remove(part: RemovePart) -> tuple[int, bool, bool]:
+    """Remove one part. Returns the number of files, and whether modified files and originals were kept."""
     layout, manifest, plan = part.layout, part.manifest, part.plan
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     removed = 0
@@ -698,8 +950,7 @@ def apply_remove(part: RemovePart) -> tuple[int, bool]:
 
     prune_dirs(layout, manifest.created_dirs)
     layout.manifest.unlink(missing_ok=True)
-    if layout.backups.exists():
-        shutil.rmtree(layout.backups)
+    kept_backups = clean_backups(layout)
     kept_discarded = layout.discarded.exists() and any(layout.discarded.rglob("*"))
     if layout.discarded.exists() and not kept_discarded:
         shutil.rmtree(layout.discarded)
@@ -707,7 +958,7 @@ def apply_remove(part: RemovePart) -> tuple[int, bool]:
         layout.state.rmdir()
     if "." in manifest.created_dirs and layout.target.is_dir() and not any(layout.target.iterdir()):
         layout.target.rmdir()
-    return removed, kept_discarded
+    return removed, kept_discarded, kept_backups
 
 
 # ------------------------------------------------------------------- main
@@ -738,4 +989,6 @@ def main(argv: list[str] | None = None, source: Path | None = None, target: Path
 
 
 if __name__ == "__main__":
+    # A console that cannot show a character gets it escaped instead of an error.
+    sys.stdout.reconfigure(errors="backslashreplace")
     sys.exit(main())

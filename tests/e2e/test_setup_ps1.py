@@ -8,18 +8,29 @@ import sys
 
 import pytest
 
-from _common import HOME_FILES, REPO_ROOT, base_env, commit_change, make_source_repo, use_old_names
+from _common import (
+    BOT_FILES,
+    HOME_FILES,
+    REPO_ROOT,
+    base_env,
+    bot_source,
+    commit_change,
+    make_bot,
+    make_source_repo,
+    use_old_names,
+)
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="setup.ps1 is the Windows bootstrap")
 
 SETUP = REPO_ROOT / "tools" / "setup.ps1"
 POWERSHELL = shutil.which("powershell") or shutil.which("pwsh") or "powershell"
 SKIPPED = "skipped   agy (no agy command on PATH; install agy, then run this again)"
+SKIPPED_ORCA = 'skipped   orca (Orca not found; install Orca and create the bot "Project Supervisor", then run this again)'
 
 
 def run(env, *args):
     command = [POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(SETUP), *args]
-    return subprocess.run(command, env=env, capture_output=True, text=True)
+    return subprocess.run(command, env=env, capture_output=True, text=True, errors="replace")
 
 
 def test_install_update_and_remove(tmp_path):
@@ -39,7 +50,7 @@ def test_install_update_and_remove(tmp_path):
 
     result = run(env)
     assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines() == [SKIPPED, "Already up to date."]
+    assert result.stdout.splitlines() == [SKIPPED, SKIPPED_ORCA, "Already up to date."]
 
     commit_change(repo, "CLAUDE.md", "# Changed\n")
     result = run(env)
@@ -64,7 +75,7 @@ def test_agy_is_installed_and_updated_with_claude(tmp_path):
 
     result = run(env)
     assert result.returncode == 0, result.stderr
-    assert "skipped" not in result.stdout
+    assert SKIPPED not in result.stdout.splitlines()
     for rel in HOME_FILES:
         assert (home / ".claude" / rel).read_bytes() == (repo / "claude" / rel).read_bytes()
     sources = [
@@ -79,7 +90,7 @@ def test_agy_is_installed_and_updated_with_claude(tmp_path):
 
     result = run(env)
     assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "Already up to date."
+    assert result.stdout.splitlines() == [SKIPPED_ORCA, "Already up to date."]
 
     commit_change(repo, "CLAUDE.md", "# Changed\n")
     result = run(env)
@@ -129,6 +140,46 @@ def test_agy_conflict_stops_both_parts_and_remove_restores_the_original(tmp_path
     assert hooks.read_bytes() == b"{}\n"
 
 
+def test_bot_conflict_replace_update_and_remove(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    bot = make_bot(home)
+    repo = make_source_repo(tmp_path)
+    env = base_env(home, repo)
+
+    def files():
+        return {path.relative_to(bot).as_posix(): path.read_bytes() for path in bot.rglob("*") if path.is_file()}
+
+    before = files()
+    source = bot_source(repo)
+
+    result = run(env)
+    assert result.returncode == 2, result.stderr
+    conflict = "conflict  ~/.orca/bots/project-supervisor/SOUL.md (not installed by this tool)"
+    assert conflict in result.stdout.splitlines()
+    assert not (home / ".claude").exists()
+    assert files() == before
+    assert not (bot / ".agent-settings").exists()
+
+    result = run(env, "--replace")
+    assert result.returncode == 0, result.stderr
+    after = files()
+    for rel, content in source.items():
+        assert after[rel] == content
+    assert after[".agent-settings/backups/SOUL.md"] == before["SOUL.md"]
+    for rel in {*BOT_FILES, "bot.json"} - {"SOUL.md"}:
+        assert after[rel] == before[rel]
+
+    result = run(env)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines()[-1] == "Already up to date."
+
+    result = run(env, "remove")
+    assert result.returncode == 0, result.stderr
+    assert files() == before
+    assert not (home / ".claude").exists()
+
+
 def test_conflict_exit_code_and_replace_are_passed_through(tmp_path):
     home = tmp_path / "home"
     (home / ".claude").mkdir(parents=True)
@@ -170,7 +221,7 @@ def test_old_install_is_updated_and_migrated(tmp_path):
 
     result = run(env)
     assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines() == [SKIPPED, "Already up to date."]
+    assert result.stdout.splitlines() == [SKIPPED, SKIPPED_ORCA, "Already up to date."]
 
     result = run(env, "remove")
     assert result.returncode == 0, result.stderr
