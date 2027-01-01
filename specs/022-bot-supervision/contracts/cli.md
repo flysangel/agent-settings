@@ -33,6 +33,9 @@ uv run <skill>/scripts/check.py <專案路徑>
 | `limit` | 同一卡點已修補 2 次 | 紅線 `usage-or-repeated-failure` |
 | `gate` | 門檻沒有全部通過；附每項結果 | 依 merge-gate |
 | `records-unreadable` | 紀錄損壞 | 告知維護者，不修改 |
+| `not-ready` | 這個指令的前提還沒有達成（例如 spec 未完成、沒有 PR、還不能結案）；附原因 | 重新執行 `status` |
+| `pr-closed` | PR 已關閉而沒有合併 | 告知維護者 |
+| `command-failed` | `git`、`gh` 或網路失敗 | 稍後重試；持續失敗時告知維護者 |
 
 ## 指令
 
@@ -60,6 +63,32 @@ uv run <skill>/scripts/check.py <專案路徑>
 - `deliver --spec` 要求 `sdd-drive` 的該 spec 是 `done`，且目前分支與 spec 同名。
 - `report --final` 在仍有交付範圍內的 spec 未合併，或有待回覆事項時拒絕。加上 `--sent` 後同時停止追蹤。
 
+### 輸出欄位
+
+失敗時是 `error`、`reason` 與各原因的附加欄位。成功時：
+
+| 指令 | 欄位 |
+|---|---|
+| `handover` | `project`（專案鍵）、`source`、`workspace`、`commit`、`specs`、`created`（這次建立了 clone）、`recorded`（這次寫入了事件） |
+| `status` | `action`、`specs`、`pr`、`gate`、`questions`、`interventions`、`workspace`、`sdd_drive`、`worker`、`answer` |
+| `docs` | `needed`、`branch`、`files` |
+| `sync` | `branch`、`head` |
+| `dispatch`、`judge`、`confirm`、`answer`、`adopt`、`wait` | `event`：寫入的事件；內容相同而已存在時傳回既有的 |
+| `deliver` | `pr`、`url`、`branch`、`head`、`created`（這次建立了 PR） |
+| `gate` | `passed`、`pr`、`head`、`conditions`：每項為 `name`、`result`、`detail`、`confirmable` |
+| `merge` | `merged`、`pr`、`head`、`main`（合併後 `main` 的 commit） |
+| `ask` | `event`、`text`（要發給維護者的文字） |
+| `intervene` | `event`、`count`（這個卡點目前的次數）、`task`（附加的任務編號，沒有時為 `null`） |
+| `report` | `text`；加上 `--sent` 時是 `event` |
+| `stop` | `event`、`open_pr` |
+
+- `gate` 沒有通過時 `merge` 以 `gate` 拒絕並附相同的 `conditions`。
+- `status.pr` 是 `number`、`branch`、`spec`、`head`、`state`、`url`；`status.specs` 是 `sdd-drive` 的清單，另加 `handed_over` 與 `merged`；
+  `status.interventions` 是 `spec`、`stage`、`count` 的清單；`status.questions` 是待回覆的 `question` 事件，另加 `due`；
+  `status.worker` 是 `session` 與 `state`；`status.answer` 是維護者對目前 spec 的 `checklist` 或 `plan-input` 提問最近的回覆。
+- 結束碼 3：`dependency`、`not-handed-over`、`no-origin`、`default-branch`、`workspace-conflict`、`records-unreadable`。其他拒絕是 1。
+- `deliver` 在 push 之前檢查差異，含疑似機密時以 `secret` 拒絕並附 `findings`（檔案與行號）；維護者以 `confirm --condition secrets` 確認後才 push。
+
 ## status 的 `action`
 
 由上而下，第一個符合的決定。輸出另含 `specs`、`pr`、`questions`、`interventions`（各卡點次數）、`workspace` 與 `sdd_drive`（原始的 `next`、`open_step`、`dirty`）。
@@ -70,8 +99,8 @@ uv run <skill>/scripts/check.py <專案路徑>
 | `worker-running`、`worker-ended`、`worker-unknown` | 有未結束的步驟；依執行者的狀態區分。`blocked`、`waiting` 與 `done` 都是 `worker-ended` |
 | `testing` | `sdd-drive` 正在執行測試 |
 | `waiting` | 有待回覆的提問，或未到期的 `wait` |
-| `pr` | 有進行中的 PR；附門檻結果 |
-| `docs` | 交付的文件還沒有進入 `main` |
+| `pr` | 有進行中的 PR，而且它的內容已交付完：spec 沒有待做的步驟，clone 也沒有未交付的 commit 或未提交的變更；附門檻結果 |
+| `docs` | 交付的文件還沒有進入 `main`，且沒有做到一半的 spec |
 | `dirty` | clone 有未提交的變更，且 `sdd-drive` 不接受它作為被放棄步驟的延續 |
 | `deliver` | 目前分支的 spec 已完成而沒有合併 |
 | `sync` | 下一份 spec 還沒有分支，而 clone 不在最新的 `main` |

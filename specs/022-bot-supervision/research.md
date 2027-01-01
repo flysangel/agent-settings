@@ -122,3 +122,19 @@
 
 - **Decision**: 以暫存的 bare repo 作為 `origin`，實際執行 git；`gh`、`orca` 與時鐘以測試替身取代；`sdd_drive.py` 的紀錄使用真正的程式產生。既有的部署與內容測試配合更新。
 - **Rationale**: FR-018。push、分支與目錄隔離是主要風險，必須以真正的 git 驗證；GitHub 與 Orca 無法在 CI 使用。實際監督一個專案列為人工驗收。
+
+## R14. 實作時的決定
+
+- **`source-dirty` 在 `handover` 檢查**：其他指令只用專案路徑找紀錄，不讀取維護者目錄。維護者提交後重新執行 `handover`，帶入的才是新的 commit。
+- **未完成的 spec**：維護者的 commit 與 `origin/main` 內的 spec，扣除任一邊的 `tasks.md` 已全部勾選的。已在維護者的分支做完而未合併的 spec 不重做；
+  它出現在 `main` 時以 `not-handed-over-spec` 詢問。
+- **帶入的 Spec Kit 檔案**：`.specify/` 內已入庫的檔案與兩家的 `speckit-*` skill。執行紀錄的資料夾本來就不入庫。
+- **文件分支以 git 的底層指令產生**：在暫存的 index 建立 commit，再切換分支。中斷時不會留下未提交的檔案，內容與交付的 commit 逐位元組相同。
+- **修補中的 PR**：`status` 的 `pr` 只用於沒有待做步驟的 PR。否則 `intervene --repair-task` 之後會停在 `pr`，無法進行 R10 的修補。
+- **沒有 CI 檢查的 PR**：`ci` 在交付後 10 分鐘內是 `pending`，之後是 `fail`；全部略過也不算通過。
+- **`judge` 與 `confirm` 綁定本地分支的 commit**：`pull-request` 條件要求本地、遠端與 PR 相同，所以等於 PR 的 commit。
+- **機密在 push 之前檢查**：push 到公開的 repo 之後才由門檻發現就太晚。
+- **更新既有的 PR 使用 `gh api`**：部分版本的 `gh pr edit` 會因 GitHub 停用舊版 projects 而失敗。
+- **執行者不在 `orca agent list` 中**：視為 `worker-ended`，由 bot 確認後才放棄步驟；關閉對話後清單不再列出它。
+- **紀錄時就拒絕信箱與本機路徑**：紀錄只能附加，寫入後才在回報時拒絕會使回報永遠無法產生。
+- **選項編號**：`--recommended` 與事件的 `recommended`、`option` 都是從 1 開始的編號。
