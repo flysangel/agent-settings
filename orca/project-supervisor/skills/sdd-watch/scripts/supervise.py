@@ -595,6 +595,8 @@ def question_text(event: dict, events: list[dict]) -> str:
     if files:
         lines += ["實作期間你修改過的文件：", *(f"- `{drive().clean_path(path)}`{'' if entry else '（已刪除）'}"
                                     for path, entry in files.items()), ""]
+    if (event["covers"] or {}).get("wanted") is False:
+        lines += ["這份 spec 已不在交付範圍，或已經在 `main` 完成。", ""]
     lines += [f"{number}. {option}{'（建議）' if number == event['recommended'] else ''}"
               for number, option in enumerate(event["options"], 1)]
     return "\n".join([*lines, "", DECISION_NOTE if event["kind"] == "decision" else RED_LINE_NOTE])
@@ -605,13 +607,13 @@ def facts_of(work: Work, kind: str, spec: str | None) -> dict | None:
     if spec and kind == "merge-confirmation":
         return {"decisions": [e["id"] for e in own_decisions(work.events, spec)]}
     if spec and kind == "spec-change":
-        return {"files": changed_documents(work, spec)}
+        return situation(work, spec)
     return None
 
 
 def command_ask(work: Work, options) -> dict:
-    handover = work.handover
-    if options.kind in ABOUT_A_SPEC and options.spec not in handover["specs"]:
+    work.handover
+    if options.kind in ABOUT_A_SPEC and not (options.spec and in_range(work, options.spec)):
         raise Failure("usage", "this kind of question needs --spec with a spec that was handed over")
     if options.stage and options.kind != "usage-or-repeated-failure":
         raise Failure("usage", "--stage belongs to a question about a repeated failure")
@@ -900,11 +902,26 @@ def main_had(clone: Path, since: str | None, path: str, entry: tuple[str, str]) 
 
 
 def in_progress(work: Work) -> list[str]:
-    """The specs under way: with a branch in the clone or a pull request that is not merged."""
-    names = git(work.workspace, "for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads/").splitlines()
-    delivery = open_delivery(work.events)
-    found = set(work.handover["specs"]) & set(names) | {delivery["spec"] if delivery else None}
-    return in_number_order(found - {None})
+    """The specs under way, also those outside the range: with a branch in the clone or a pull request that is not
+    merged. Not a branch without commits of its own whose spec is finished on main: nothing of it is left to do."""
+    clone, delivery = work.workspace, open_delivery(work.events)
+    delivered = {delivery["spec"]} - {None} if delivery else set()
+    names = git(clone, "for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads/").splitlines()
+    branches = {name for name in names if grill().spec_number(name) is not None} - delivered
+    finished = specs_at(clone, f"origin/{MAIN}") if branches else {}
+    return in_number_order(delivered | {name for name in branches if not finished.get(name)
+                                        or git(clone, "rev-list", f"origin/{MAIN}..refs/heads/{name}")})
+
+
+def is_wanted(work: Work, spec: str) -> bool:
+    """Whether the spec still has to be implemented: it is in the range and nobody has finished it on main."""
+    return spec in work.handover["specs"] and not specs_at(work.workspace, f"origin/{MAIN}").get(spec)
+
+
+def in_range(work: Work, spec: str) -> bool:
+    """Whether the bot may work on a spec: it was handed over, or the maintainer decided to go on with it."""
+    return spec in work.handover["specs"] or spec in in_progress(work) and confirmation_of(
+        work, spec, "spec-version", branch_tip(work.workspace, spec)) is not None
 
 
 class Document(NamedTuple):
@@ -978,6 +995,15 @@ def changed_documents(work: Work, spec: str, tip: str | None = None) -> dict[str
     ours, start = tree_entries(clone, tip), tree_entries(clone, base) if base else {}
     return {path: newest and list(newest) for path, newest in newest_documents(work, spec, start).items()
             if newest not in (ours.get(path), start.get(path))}
+
+
+def situation(work: Work, spec: str, tip: str | None = None) -> dict:
+    """What the maintainer may have to decide about a spec under way: its changed documents and whether it is wanted."""
+    return {"files": changed_documents(work, spec, tip), "wanted": is_wanted(work, spec)}
+
+
+def needs_decision(now: dict) -> bool:
+    return bool(now["files"]) or not now["wanted"]
 
 
 def documents_left(work: Work) -> bool:
@@ -1115,7 +1141,13 @@ def command_sync(work: Work, options) -> dict:
     branch = current_branch(clone)
     if branch != MAIN:
         leave_branch(work, branch)
-    return {"branch": MAIN, "head": to_main(clone)}
+    head, under_way = to_main(clone), in_progress(work)
+    for line in git(clone, "for-each-ref", "--format=%(objectname) %(refname:lstrip=2)", "refs/heads/").splitlines():
+        tip, name = line.split(" ", 1)
+        if grill().spec_number(name) is not None and name not in under_way:
+            # Finished on main and without commits of its own: a later step would start from this old commit.
+            git(clone, "update-ref", "-d", f"refs/heads/{name}", tip)
+    return {"branch": MAIN, "head": head}
 
 
 # ------------------------------------------------------------------ the merge gate
@@ -1241,8 +1273,8 @@ def confirmation_of(work: Work, spec: str | None, condition: str, tip: str | Non
         own = {e["id"] for e in own_decisions(work.events, spec)}
         found = [e for e, told in zip(found, covers) if own <= set(told["decisions"])]
     elif condition == "spec-version" and found:
-        changed = changed_documents(work, spec, tip)
-        found = [e for e, told in zip(found, covers) if changed and told["files"] == changed]
+        now_is = situation(work, spec, tip)
+        found = [e for e, told in zip(found, covers) if needs_decision(now_is) and told == now_is]
     return found[-1] if found else None
 
 
@@ -1283,9 +1315,10 @@ def evaluate_gate(work: Work, delivery: dict, pull: dict | None, sdd: dict) -> d
             results[item] = judged(item)
         own = own_decisions(work.events, spec)
         results["decisions"] = ("fail", "events " + ", ".join(str(e["id"]) for e in own)) if own else ("pass", "")
-        changed = changed_documents(work, spec) if base else {}
-        results["spec-version"] = unknown if not base else \
-            ("fail", ", ".join(map(drive().clean_path, changed))) if changed else ("pass", "")
+        now_is = situation(work, spec) if base else {}
+        results["spec-version"] = unknown if not base else ("fail", ", ".join([
+            *([] if now_is["wanted"] else ["the spec left the range or is finished on main"]),
+            *map(drive().clean_path, now_is["files"])])) if needs_decision(now_is) else ("pass", "")
     waiting = [str(e["id"]) for e in pending_questions(work.events)]
     results["questions"] = ("pending", "events " + ", ".join(waiting)) if waiting else ("pass", "")
     conditions = []
@@ -1408,8 +1441,8 @@ def find_pull(work: Work, branch: str, tip: str, known: dict | None) -> dict | N
 
 
 def command_deliver(work: Work, options) -> dict:
-    handover, spec = work.handover, options.spec
-    clone = work.need_workspace()
+    work.handover
+    clone, spec = work.need_workspace(), options.spec
     sdd = refuse_unsettled(clone)
     branch = spec or docs_branch(work)
     known = open_delivery(work.events)
@@ -1421,7 +1454,7 @@ def command_deliver(work: Work, options) -> dict:
     fetch(clone)
     if spec is not None:
         rows = {row["spec"]: row for row in sdd.get("specs") or []}
-        if spec not in handover["specs"] or rows.get(spec, {}).get("state") != "done":
+        if not in_range(work, spec) or rows.get(spec, {}).get("state") != "done":
             raise Failure("not-ready", "this spec was not handed over or sdd-drive does not call it done")
         title, body = describe_spec(work, spec, tip)
         brought = None
@@ -1634,8 +1667,8 @@ def is_settled(work: Work, delivery: dict, pull: dict | None, nxt: dict, dirty: 
 
 
 def decide(work: Work, sdd: dict, delivery: dict | None, pull: dict | None,
-           changed: dict[str, dict]) -> tuple[str, dict | None]:
-    """(the action of contracts/cli.md, the executor of the open step). changed: changed_documents of every spec under way."""
+           under_way: dict[str, dict]) -> tuple[str, dict | None]:
+    """(the action of contracts/cli.md, the executor of the open step). under_way: the situation of every spec under way."""
     clone, nxt, refused = work.workspace, sdd.get("next") or {}, "error" in sdd
     branch, spec = current_branch(clone), nxt.get("spec")
     pending = pending_questions(work.events)
@@ -1649,7 +1682,7 @@ def decide(work: Work, sdd: dict, delivery: dict | None, pull: dict | None,
         return "testing", None
     if pending or current_wait(work.events):
         return "waiting", None
-    if to_decide(work, changed) and not (pull is not None and pull["state"] == "MERGED"):
+    if to_decide(work, under_way) and not (pull is not None and pull["state"] == "MERGED"):
         return "spec-changed", None
     if others_wanted(work, delivery, pull):
         return "docs", None
@@ -1660,40 +1693,43 @@ def decide(work: Work, sdd: dict, delivery: dict | None, pull: dict | None,
         return "docs", None
     if dirty:
         return "dirty", None
-    if branch in work.handover["specs"] and rows.get(branch, {}).get("state") == "done":
+    if branch in under_way and rows.get(branch, {}).get("state") == "done":
         return "deliver", None
-    if branch == MAIN if refused else spec is None or branch_tip(clone, spec) is None:
-        if branch != MAIN or git(clone, "rev-parse", "HEAD") != remote_tips(clone, MAIN).get(MAIN):
+    if branch not in under_way if refused else spec not in under_way:
+        # The next spec begins at the newest main. A branch of it that is not under way may be there, but only there.
+        head, own = git(clone, "rev-parse", "HEAD"), branch_tip(clone, spec) if spec else None
+        if branch not in (MAIN, spec) or own not in (None, head) or head != remote_tips(clone, MAIN).get(MAIN):
             return "sync", None
     if refused:
-        return "blocked", None
+        nothing = sdd.get("reason") == "no-specs" and not work.handover["specs"] and not under_way
+        return "final-report" if nothing else "blocked", None
     if nxt.get("action") == "plan-input":
         return "plan-input", None
-    if spec and spec not in work.handover["specs"] and not rows.get(spec, {}).get("baseline"):
+    if spec and not in_range(work, spec) and not specs_at(clone, f"origin/{MAIN}").get(spec):
         return "not-handed-over-spec", None
     if delivery is not None and spec != delivery["spec"]:
         return "pr", None  # never the next spec before the merge
     if nxt.get("checklists"):
         return "checklists", None
-    if nxt.get("action") == "none" and not unmerged(work, rows):
+    if nxt.get("action") == "none" and not unmerged(work, rows) and not under_way:
         return "final-report", None
     return nxt["action"] if nxt.get("action") in ("start", "test") else "blocked", None
 
 
-def to_decide(work: Work, changed: dict[str, dict]) -> str | None:
-    """The spec under way that was changed without a decision of the maintainer about this version."""
-    return next((spec for spec, files in changed.items() if files and not confirmation_of(
+def to_decide(work: Work, under_way: dict[str, dict]) -> str | None:
+    """The spec under way that was changed or is not wanted any more, without a decision of the maintainer about that."""
+    return next((spec for spec, now_is in under_way.items() if needs_decision(now_is) and not confirmation_of(
         work, spec, "spec-version", branch_tip(work.workspace, spec))), None)
 
 
 ASKED_ABOUT = {"checklists": "checklist", "plan-input": "plan-input", "spec-changed": "spec-change"}  # the kind of question about an action
 
 
-def latest_decision(events: list[dict], action: str, spec: str | None, changed: dict | None) -> dict | None:
-    """What the maintainer last answered about what stops the work on a spec now. changed: its changed documents."""
+def latest_decision(events: list[dict], action: str, spec: str | None, now_is: dict | None) -> dict | None:
+    """What the maintainer last answered about what stops the work on a spec now. now_is: its situation."""
     asked = {e["id"] for e in of_type(events, "question")
              if action in ASKED_ABOUT and (e["kind"], e["spec"]) == (ASKED_ABOUT[action], spec)
-             and (action != "spec-changed" or e["covers"]["files"] == changed)}
+             and (action != "spec-changed" or e["covers"] == now_is)}
     return ([e for e in of_type(events, "answer") if e["question"] in asked] or [None])[-1]
 
 
@@ -1702,9 +1738,9 @@ def command_status(work: Work, options) -> dict:
     sdd = drive_status(clone)
     delivery = open_delivery(work.events)
     pull = pull_request(clone, delivery["pr"]) if delivery else None
-    changed = {spec: changed_documents(work, spec) for spec in in_progress(work)}
-    action, worker = decide(work, sdd, delivery, pull, changed)
-    about = to_decide(work, changed) if action == "spec-changed" else (sdd.get("next") or {}).get("spec")
+    under_way = {spec: situation(work, spec) for spec in in_progress(work)}
+    action, worker = decide(work, sdd, delivery, pull, under_way)
+    about = to_decide(work, under_way) if action == "spec-changed" else (sdd.get("next") or {}).get("spec")
     merged = merged_specs(work, {row["spec"]: row for row in sdd.get("specs") or []})
     return {
         "action": action,
@@ -1719,8 +1755,9 @@ def command_status(work: Work, options) -> dict:
         "workspace": str(clone),
         "sdd_drive": {key: sdd.get(key) for key in ("next", "open_step", "dirty", "reason", "error")},
         "worker": worker,
-        "answer": latest_decision(work.events, action, about, changed.get(about)),
-        "changed_documents": [drive().clean_path(path) for files in changed.values() for path in files],
+        "answer": latest_decision(work.events, action, about, under_way.get(about)),
+        "changed_documents": [drive().clean_path(path) for now_is in under_way.values() for path in now_is["files"]],
+        "unwanted": [spec for spec, now_is in under_way.items() if not now_is["wanted"]],
     }
 
 
@@ -1845,11 +1882,11 @@ def command_report(work: Work, options) -> dict:
         return {"event": work.add("report", kind="hourly")}
     clone = work.need_workspace()
     sdd = drive_status(clone)
-    left = unmerged(work, {row["spec"]: row for row in sdd.get("specs") or []})
+    left = in_number_order({*unmerged(work, {row["spec"]: row for row in sdd.get("specs") or []}), *in_progress(work)})
     if options.kind == "final":
         pending = pending_questions(work.events)
         if left or pending or open_delivery(work.events):
-            raise Failure("not-ready", "there are specs that are not merged, or open questions",
+            raise Failure("not-ready", "there are specs that are not merged or under way, or open questions",
                           unmerged=left, questions=pending)
     if options.sent:
         return {"event": append_events(work.path, work.events, [

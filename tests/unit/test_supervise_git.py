@@ -1722,3 +1722,138 @@ def test_a_spec_that_is_withdrawn_during_its_work_is_not_merged(bot):
     assert (status["action"], status["changed_documents"]) == ("spec-changed", [CHECKLIST, ALPHA])
     bot.refused("gate", "merge", "--spec", "001-alpha")
     bot.refused("not-ready", "redo", "--spec", "001-alpha", "--question", bot.answered("spec-change"))
+
+
+# ------------------------------------------------------------ a spec under way is not wanted any more
+
+FOLDER = "specs/001-alpha"
+
+
+def started(bot) -> None:
+    bot.ok("handover")
+    bot.drive("abandon", "--id", str(bot.start("001-alpha")))
+
+
+def half_done(bot) -> None:
+    started(bot)
+    write_tree(bot.workspace, {"src/half.txt": "half\n"})
+    git_commit_all(bot.workspace, "half done")
+
+
+def finished(bot) -> None:
+    bot.ok("handover")
+    bot.complete("001-alpha")
+
+
+def delivered(bot) -> None:
+    bot.deliver_ready()
+
+
+def repairing(bot) -> None:
+    bot.deliver_ready()
+    repair(bot, "修正換行")
+
+
+STATES = [started, half_done, finished, delivered, repairing]
+
+
+def push_source(bot) -> None:
+    """The maintainer takes over main and pushes their branch to it."""
+    git_run(bot.source, "fetch", "--quiet", "origin")
+    git_run(bot.source, "merge", "--quiet", "--no-edit", "origin/main")
+    git_run(bot.source, "push", "--quiet", "origin", "HEAD:refs/heads/main")
+
+
+def withdraw(bot) -> None:
+    git_run(bot.source, "rm", "-r", "--quiet", FOLDER)
+    git_commit_all(bot.source, "withdraw it")
+    push_source(bot)
+
+
+def rename(bot) -> None:
+    git_run(bot.source, "mv", FOLDER, "specs/005-renamed")
+    git_commit_all(bot.source, "rename it")
+    push_source(bot)
+
+
+def finish_alone(bot) -> None:
+    """The maintainer implements the spec in their own branch."""
+    bot.commit_source(bot.spec_files("001-alpha", "done"))
+
+
+def finish_and_push(bot) -> None:
+    finish_alone(bot)
+    push_source(bot)
+
+
+NOT_WANTED = [withdraw, rename, finish_alone, finish_and_push]
+
+
+def ask_about_the_change(bot, spec: str = "001-alpha") -> dict:
+    return bot.ok("ask", "--kind", "spec-change", "--spec", spec, "--background", "這份 spec 要怎麼處理？", "--option", "繼續",
+                  "--option", "放下", "--recommended", "2", "--scope", "requirement")
+
+
+@pytest.mark.parametrize("state", STATES)
+@pytest.mark.parametrize("edit", NOT_WANTED)
+def test_a_spec_that_is_not_wanted_any_more_stops_the_work(bot, state, edit):
+    state(bot)
+    edit(bot)
+    bot.ok("handover")
+    status = bot.ok("status")
+    if (state, edit) == (started, finish_and_push):
+        # Its branch has nothing of its own, so there is nothing to decide. sdd-drive judges what main has now.
+        assert (status["action"], status["unwanted"]) == ("sync", [])
+        bot.ok("sync")
+        assert local_branch(bot, "001-alpha") == ""
+        status = bot.ok("status")
+        assert status["action"] in ("start", "test") and status["sdd_drive"]["next"]["spec"] == "001-alpha"
+        return
+    assert (status["action"], status["unwanted"]) == ("spec-changed", ["001-alpha"])
+    assert bot.refused("not-ready", "report", "--final")["unmerged"][0] == "001-alpha"
+    out = ask_about_the_change(bot)
+    assert out["event"]["covers"]["wanted"] is False and "已不在交付範圍" in out["text"]
+    bot.time += 86400
+    assert bot.ok("status")["action"] == "waiting"
+    bot.ok("answer", "--question", out["event"]["id"], "--text", "繼續")
+    status = bot.ok("status")
+    assert (status["action"], status["answer"]["text"]) == ("spec-changed", "繼續")
+    if bot.github.prs:
+        found = {c["name"]: c for c in bot.refused("gate", "merge", "--spec", "001-alpha")["conditions"]}
+        assert found["spec-version"]["result"] == "fail" and "range" in found["spec-version"]["detail"]
+
+
+@pytest.mark.parametrize("state, action", list(zip(STATES, ["start", "start", "deliver", "pr", "start"])))
+def test_the_maintainer_can_go_on_with_a_spec_outside_the_range(bot, state, action):
+    state(bot)
+    finish_alone(bot)  # main still has it unfinished, so that it can be merged
+    assert bot.ok("handover")["specs"] == []
+    bot.refused("usage", "ask", "--kind", "decision", "--spec", "001-alpha", "--background", "b", "--option", "a",
+                "--option", "b", "--recommended", "1", "--scope", "technical")
+    if state is finished:
+        bot.refused("not-ready", "deliver", "--spec", "001-alpha")
+    bot.confirm("spec-version", text="繼續")
+    assert bot.ok("status")["action"] == action
+    bot.ask()  # a decision about it is possible again
+    bot.time += 180
+    bot.ok("adopt", "--question", bot.events("question")[-1]["id"], "--why", "沒有回覆")
+    if state is not delivered:
+        if action == "start":
+            bot.complete("001-alpha")
+        number = bot.ok("deliver", "--spec", "001-alpha")["pr"]
+        bot.github.check(number)
+        bot.judge_all("001-alpha")
+    bot.ok("merge", "--spec", "001-alpha")
+    assert_cleaned_up(bot, "001-alpha")
+    assert bot.ok("status")["action"] == "final-report"
+
+
+@pytest.mark.parametrize("edit", [rename, finish_alone, finish_and_push])
+def test_a_spec_that_is_not_wanted_but_was_merged_is_only_cleaned_up(bot, edit):
+    bot.deliver_ready()
+    bot.github.merge(1, "squash")
+    edit(bot)
+    bot.ok("handover")
+    assert bot.ok("status")["action"] == "pr"
+    bot.ok("merge", "--spec", "001-alpha")
+    assert local_branch(bot, "001-alpha") == "" and bot.ok("status")["action"] != "spec-changed"

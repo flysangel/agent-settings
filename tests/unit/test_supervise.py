@@ -1237,6 +1237,20 @@ def test_the_final_report_ends_the_tracking(bot):
     bot.refused("not-handed-over", "report", "--hourly")
 
 
+def test_the_supervision_ends_when_the_only_spec_was_withdrawn(bot):
+    bot.ok("handover")
+    bot.git("rm", "-r", "--quiet", "specs/001-alpha", cwd=bot.source)
+    bot.git("commit", "--quiet", "-m", "withdraw it", cwd=bot.source)
+    bot.git("push", "--quiet", "origin", "main", cwd=bot.source)
+    assert bot.ok("handover")["specs"] == []
+    read_status(bot, "sync")
+    bot.ok("sync")
+    status = read_status(bot, "final-report")
+    assert status["sdd_drive"]["reason"] == "no-specs"
+    bot.ok("report", "--final")
+    bot.ok("report", "--final", "--sent")
+
+
 def adopt(bot, background: str, spec: str | None = "001-alpha", scope: str = "technical") -> None:
     question = bot.ask(spec=spec, background=background, scope=scope)
     bot.time += 180
