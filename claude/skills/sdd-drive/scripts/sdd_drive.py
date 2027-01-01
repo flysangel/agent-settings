@@ -1386,10 +1386,6 @@ def plan_items(root: Path, spec: str) -> list[dict]:
     return items
 
 
-def plan_input_exists(root: Path, spec: str) -> bool:
-    return os.path.lexists(root / "specs" / spec / G().PLAN_INPUT_NAME)
-
-
 # Which items each plan got, and which ones the maintainer decided to leave out, are kept in plan-inputs.json as hashes
 # (spec 014, data-model.md 3). It is separate from state.json, whose fields are checked strictly, and only the holder of
 # the lock writes it. What the baseline specs hold counts as applied until state.json is first written; that write notes
@@ -1614,6 +1610,7 @@ You MUST NOT write or edit the artifacts of `{skill}` by hand instead of followi
 - You MUST NOT modify the folders of other specs under specs/, or anything in .specify/sdd-drive/.
 - You MUST NOT create, modify or delete anything in the checklists/ folder of any spec, or check off its items: only the
   maintainer does that.
+- You MUST NOT create, modify or delete plan-input.md of any spec, including {spec_path}/plan-input.md.
 """
 
 BRIEF_PHASE = {
@@ -1659,11 +1656,6 @@ BRIEF_PHASE = {
 - You MUST NOT fix the problems you find yourself; only report them through the appended tasks.
 """,
 }
-
-# Added to the end of BRIEF_COMMON, in every phase, when the spec has a plan-input.md.
-BRIEF_PLAN_INPUT_PROTECTED = """\
-- You MUST NOT create, modify or delete plan-input.md of any spec, including {spec_path}/plan-input.md.
-"""
 
 BRIEF_PLAN_INPUT = """\
 ## Input for the plan
@@ -1771,8 +1763,6 @@ def brief_text(root: Path, attempt: dict, git: bool, continues: bool = False) ->
         "test_command": f"`{command}`" if command else "(plan.md has no test command; report failed, kind tooling)",
     }
     parts = [BRIEF_COMMON.format(**values), BRIEF_PHASE[phase].format(**values)]
-    if plan_input_exists(root, spec):
-        parts[0] += BRIEF_PLAN_INPUT_PROTECTED.format(**values)
     if phase == "plan" and plan_items(root, spec):
         delete = BRIEF_PLAN_INPUT_DELETE_GIT if git else BRIEF_PLAN_INPUT_DELETE_NO_GIT
         parts.append(BRIEF_PLAN_INPUT.format(delete=delete, **values) + (BRIEF_PLAN_INPUT_RESUME if continues else ""))

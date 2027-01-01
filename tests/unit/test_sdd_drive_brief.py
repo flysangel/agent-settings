@@ -115,7 +115,8 @@ def test_protected_files_of_both_agents_are_named(m, root, agent, phase):
 def test_an_existing_plan_input_is_protected(m, root, phase):
     write_tree(root, {f"{SPEC_PATH}/plan-input.md": PLAN_INPUT})
     section = brief(m, root, phase).split("## Files you must not change")[1].split("\n## ")[0]
-    has(section, f"You MUST NOT create, modify or delete plan-input.md of any spec, including {SPEC_PATH}/plan-input.md")
+    has(section, "You MUST NOT create, modify or delete plan-input.md of any spec, including "
+                 f"{SPEC_PATH}/plan-input.md")
 
 
 # ======================================================== item 4: git

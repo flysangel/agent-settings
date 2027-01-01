@@ -80,15 +80,14 @@ def test_the_file_only_adds_lines_to_the_brief(m, tmp_path, git, continues, agen
         return {phase: brief(m, root, phase, agent, git, continues) for phase in PHASES}
 
     before = briefs()
-    assert all("plan-input" not in text and SECTION not in text for text in before.values())
+    assert all(PROTECTED in text.split("\n") and SECTION not in text for text in before.values())
     write_input(root)
     after = briefs()
     for phase in PHASES:
         added = added_lines(before[phase], after[phase])
-        assert PROTECTED in added, phase
         assert (SECTION in added) is (phase == "plan")
         if phase != "plan":
-            assert added == [PROTECTED]
+            assert added == []
     input_file(root).unlink()
     assert briefs() == before
 
@@ -101,11 +100,11 @@ def test_the_input_of_another_spec_does_not_change_the_brief(m, tmp_path):
 
 
 @pytest.mark.parametrize("text", ["# Plan input\n", "", "a line without a label\n"])
-def test_a_file_without_usable_items_adds_only_the_protection(m, tmp_path, text):
+def test_a_file_without_usable_items_adds_nothing(m, tmp_path, text):
     root = project(tmp_path, None)
     before = brief(m, root, "plan")
     write_input(root, text)
-    assert added_lines(before, brief(m, root, "plan")) == [PROTECTED]
+    assert brief(m, root, "plan") == before
 
 
 def section_of(m, root: Path, agent: str = "claude", git: bool = True, continues: bool = False) -> str:
@@ -143,7 +142,8 @@ def test_a_continued_plan_checks_the_documents_already_written(m, tmp_path):
 
 
 @pytest.mark.parametrize("agent", AGENTS)
-@pytest.mark.parametrize("phase,change", [("plan", "change"), ("tasks", "add"), ("tasks", "change"), ("tasks", "delete"),
+@pytest.mark.parametrize("phase,change", [("plan", "change"), ("tasks", "add"), ("tasks", "change"),
+                                          ("tasks", "delete"),
                                           ("implement", "change"), ("check", "change")])
 def test_changing_any_plan_input_is_protected_changed(m, tmp_path, phase, change, agent):
     options = {"plan": {}, "tasks": {"plan": True}, "implement": {"plan": True, "tasks": (1, 0)},

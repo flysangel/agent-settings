@@ -140,8 +140,8 @@ def test_a_record_with_every_field_reads_back(m, tmp_path):
     write_state(root, blank_state(
         attempts=[attempt(1, agent="agy", model="gemini-3.1-pro[1m]", outcome="failed", report=report,
                           problems=[{"code": "pushed", "paths": []}, {"code": "protected-changed", "paths": ["a"]}]),
-                  attempt(3, phase="check", outcome="gaps-found", convergence="tasks-appended", task_ids=["T001", "T002"],
-                          appended=["T002"], tasks_hash=HASH),
+                  attempt(3, phase="check", outcome="gaps-found", convergence="tasks-appended",
+                          task_ids=["T001", "T002"], appended=["T002"], tasks_hash=HASH),
                   attempt(4, outcome="abandoned", worktree=HASH), attempt(7, outcome=None)],
         tests=[test_record(SPEC, HASH, head="d" * 40)]))
     data = status(m, root)
@@ -187,7 +187,8 @@ def test_the_files_of_other_tools_are_untouched(m, tmp_path):
 # ======================================================== schema 1
 
 
-def old_attempt(id: int = 1, spec: str = SPEC, phase: str = "plan", outcome: str | None = "succeeded", **changes) -> dict:
+def old_attempt(id: int = 1, spec: str = SPEC, phase: str = "plan", outcome: str | None = "succeeded",
+                **changes) -> dict:
     record = {
         "id": id, "spec": spec, "phase": phase, "session_id": UUID, "resume": False, "model": "opus",
         "model_used": ["claude-opus-test"], "reason": "Design work.", "started_at": T0,
@@ -387,7 +388,8 @@ def test_names_that_look_like_secrets_are_kept_as_hashes(m, tmp_path):
     result = finish_step(m, root, "--convergence", "converged")
     assert SECRET_VALUE not in result.text
     assert [p for p in result.json["problems"] if p["code"] in ("protected-changed", "check-touched-files")] == [
-        {"code": "check-touched-files", "paths": ["(not shown)"]}, {"code": "protected-changed", "paths": ["(not shown)"]}]
+        {"code": "check-touched-files", "paths": ["(not shown)"]},
+        {"code": "protected-changed", "paths": ["(not shown)"]}]
     assert SECRET_VALUE not in state_file(root).read_text(encoding="utf-8")
 
 
