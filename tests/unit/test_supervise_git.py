@@ -682,6 +682,75 @@ def test_a_repeated_merge_of_the_documents_sees_the_new_ones(bot):
     bot.refused("not-ready", "merge", "--docs")  # also when they are in conflict
 
 
+def test_documents_with_a_secret_are_delivered_from_a_new_branch_after_they_were_corrected(bot):
+    token = "ghp_" + "Zq8FakeSame" * 2
+    hand_over_documents(bot, {ALPHA: f"# Feature Specification: one\n\n{token}\n"})
+    left = bot.ok("docs")["branch"]
+    bot.refused("secret", "deliver", "--docs")
+    tip = bot.git("rev-parse", "HEAD")
+
+    commit = hand_over_documents(bot, {ALPHA: "# Feature Specification: one\n"})
+    assert bot.ok("status")["action"] == "docs"
+    branch = bot.ok("docs")["branch"]
+    assert branch != left and local_branch(bot, left) == tip  # nothing is thrown away
+    bot.ok("deliver", "--docs")
+    assert bot.github.tip(left) is None
+    assert token not in git_run(bot.origin, "log", "-p", branch)
+    assert tree_of(bot, branch, [ALPHA]) == tree_of(bot, commit, [ALPHA])
+
+
+def test_documents_that_were_withdrawn_before_the_delivery_hold_up_nothing(bot):
+    original = (bot.source / ALPHA).read_bytes()
+    hand_over_documents(bot, {ALPHA: "# Feature Specification: one\n"})
+    bot.ok("docs")
+    hand_over_documents(bot, {ALPHA: original})
+    assert bot.ok("docs")["needed"] is False
+    assert bot.ok("status")["action"] == "sync"
+    assert bot.ok("sync")["branch"] == "main"
+    assert bot.ok("status")["action"] == "start"
+
+
+@pytest.mark.parametrize("merged", ["# Feature Specification: both\n", "# Feature Specification: one\n"],
+                         ids=["both", "mine"])
+def test_documents_the_maintainer_merged_with_main_continue_in_the_same_pull_request(bot, merged):
+    hand_over_documents(bot, {ALPHA: "# Feature Specification: one\n"})
+    number = deliver_docs(bot)
+    delivered = bot.git("rev-parse", "HEAD")
+    token = "ghp_" + "Zq8FakeSame" * 2  # on main, so the delivery does not add it
+    push_other(bot, {ALPHA: "# Feature Specification: theirs\n", "theirs.txt": f"{token}\n"})
+    git_run(bot.source, "fetch", "--quiet", "origin")
+    git_run(bot.source, "merge", "--quiet", "--no-edit", "-X", "ours", "origin/main")
+    hand_over_documents(bot, {ALPHA: merged, "app.txt": "the maintainer's\n"})
+    bot.git("fetch", "--quiet", "origin")
+    assert bot.ok("status")["action"] == "docs"
+    bot.ok("docs")
+
+    main = bot.github.tip("main")
+    assert bot.git("rev-list", "--parents", "-1", "HEAD").split()[1:] == [delivered, main]
+    assert bot.git("diff", "--name-only", main, "HEAD") == ALPHA
+    tip = bot.git("rev-parse", "HEAD")
+    bot.ok("docs")
+    assert bot.git("rev-parse", "HEAD") == tip
+    out = bot.ok("deliver", "--docs")
+    assert (out["pr"], out["created"], out["head"]) == (number, False, tip)
+    assert not [args for args, _ in bot.calls if args[:2] == ["git", "push"] and any("force" in a or a[0] == "+" for a in args)]
+    bot.judge_all("docs")
+    assert bot.conditions("docs")["secrets"] == "pass"
+    bot.ok("merge", "--docs")
+    assert bot.git("show", f"main:{ALPHA}") == merged.strip()
+
+
+def test_a_branch_of_a_spec_with_commits_is_not_left(bot):
+    bot.ok("handover")
+    bot.drive("abandon", "--id", str(bot.start("001-alpha")))
+    write_tree(bot.workspace, {"src/half.txt": "half\n"})
+    git_commit_all(bot.workspace, "half done")
+    hand_over_documents(bot, {CONSTITUTION: "# Constitution\n\nNew.\n"})
+    for command in ("docs", "sync"):
+        bot.refused("busy", command)
+    assert bot.git("symbolic-ref", "--short", "HEAD") == "001-alpha"
+
+
 LINES = [f"line {number}\n" for number in range(1, 21)]
 
 

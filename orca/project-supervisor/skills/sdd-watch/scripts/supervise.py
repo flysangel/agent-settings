@@ -989,31 +989,40 @@ def docs_branch(work: Work) -> str:
     delivery = open_delivery(work.events)
     if delivery is not None and delivery["spec"] is None:
         return delivery["branch"]
-    return f"docs/sdd-{work.handover['commit'][:8]}"
-
-
-def docs_base(clone: Path, tip: str | None) -> str:
-    return git(clone, "merge-base", f"origin/{MAIN}", tip) if tip else git(clone, "rev-parse", f"origin/{MAIN}")
+    return f"{DOCS_BRANCH}{work.handover['commit'][:8]}"
 
 
 def holds_documents(clone: Path, tip: str, files: dict[str, tuple[str, str]]) -> bool:
-    """Whether the branch is main with exactly these files."""
-    return tree_entries(clone, tip) == {**tree_entries(clone, docs_base(clone, tip)), **files}
+    """Whether the branch is main with exactly these files, and main has not changed them since it began."""
+    main = f"origin/{MAIN}"
+    start, now_main = tree_entries(clone, git(clone, "merge-base", main, tip)), tree_entries(clone, main)
+    return tree_entries(clone, tip) == {**start, **files} and all(start.get(path) == now_main.get(path) for path in files)
 
 
-def commit_files(clone: Path, base: str, parent: str, files: dict[str, tuple[str, str] | None], message: str) -> str:
+def leave_branch(work: Work, branch: str | None) -> None:
+    """Refuse when the clone must not leave its branch: it has commits that are not in main. A branch of documents that
+    was never delivered may be left; it is kept, and the documents get a new one."""
+    if not git(work.workspace, "rev-list", f"origin/{MAIN}..HEAD"):
+        return
+    if (branch or "").startswith(DOCS_BRANCH) and last_with(work.events, "delivery", branch=branch) is None:
+        return
+    raise Failure("busy", "the clone is on a branch whose commits are not in main")
+
+
+def commit_files(clone: Path, base: str, parents: list[str], files: dict[str, tuple[str, str] | None], message: str) -> str:
     """A commit of base with these files; None deletes one. It is made in an index of its own, so that an interruption
     leaves nothing, and no branch is moved."""
-    gone = ("0", "0" * len(parent))
+    gone = ("0", "0" * len(base))
     lines = "".join(f"{' '.join(entry or gone)}\t{path}\0" for path, entry in files.items())
     with tempfile.TemporaryDirectory() as folder:
         index = {"GIT_INDEX_FILE": str(Path(folder) / "index")}
         git(clone, "read-tree", base, env=index)
         git(clone, "update-index", "-z", "--index-info", env=index, stdin=lines.encode("utf-8", "surrogateescape"))
         tree = git(clone, "write-tree", env=index)
-    return git(clone, "commit-tree", tree, "-p", parent, "-m", message)
+    return git(clone, "commit-tree", tree, *(word for parent in parents for word in ("-p", parent)), "-m", message)
 
 
+DOCS_BRANCH = "docs/sdd-"
 DOCS_TITLE = "docs: 併入 constitution 與 spec"
 
 
@@ -1028,12 +1037,14 @@ def command_docs(work: Work, options) -> dict:
     files, branch, current = documents(work), docs_branch(work), current_branch(clone)
     if not files:
         return {"needed": False, "branch": None, "files": []}
-    if current not in (MAIN, branch) and git(clone, "rev-list", f"origin/{MAIN}..HEAD"):
-        raise Failure("busy", "the clone is on a branch whose commits are not in main")
+    if current not in (MAIN, branch):
+        leave_branch(work, current)
     tip = branch_tip(clone, branch)
     if tip is None or not holds_documents(clone, tip, files):
-        base = docs_base(clone, tip)
-        new = commit_files(clone, base, tip or base, files, DOCS_TITLE)
+        # Always on the newest main, which the branch takes in when it began before: otherwise they would conflict.
+        main = git(clone, "rev-parse", f"origin/{MAIN}")
+        parents = [main] if tip is None else [tip] if is_ancestor(clone, main, tip) else [tip, main]
+        new = commit_files(clone, main, parents, files, DOCS_TITLE)
         if current == branch:
             git(clone, "merge", "--quiet", "--ff-only", new)
         else:
@@ -1063,7 +1074,7 @@ def command_redo(work: Work, options) -> dict:
     if files.get(f"specs/{spec}/spec.md", ()) is None:
         raise Failure("not-ready", "the maintainer deleted spec.md, so there is nothing to do again")
     files.update({f"specs/{spec}/{name}": None for name in ("plan.md", "tasks.md")})
-    new = commit_files(clone, tip, tip, files, f"docs: {spec} 改用修改後的文件，從 plan 重做")
+    new = commit_files(clone, tip, [tip], files, f"docs: {spec} 改用修改後的文件，從 plan 重做")
     git(clone, "merge", "--quiet", "--ff-only", new)
     return {"head": new, "files": sorted(told), "changed": True}
 
@@ -1076,8 +1087,9 @@ def command_sync(work: Work, options) -> dict:
     if delivery is not None:
         raise Failure("pr-open", delivery["pr"])
     fetch(clone)
-    if current_branch(clone) != MAIN and git(clone, "rev-list", f"origin/{MAIN}..HEAD"):
-        raise Failure("busy", "the clone is on a branch whose commits are not in main")
+    branch = current_branch(clone)
+    if branch != MAIN:
+        leave_branch(work, branch)
     return {"branch": MAIN, "head": to_main(clone)}
 
 
