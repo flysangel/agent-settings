@@ -29,6 +29,7 @@ import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import NamedTuple
 
 RECORDS = Path(__file__).resolve().parent.parent / "records"
 VERSION = 1
@@ -209,7 +210,7 @@ def check_text(text: str, folders: list[Path]) -> None:
 EVENT_FIELDS = {
     "handover": ("source", "workspace", "commit", "specs"),
     "dispatch": ("spec", "phase", "step", "agent", "model", "session", "reason"),
-    "delivery": ("branch", "spec", "pr", "head"),
+    "delivery": ("branch", "spec", "pr", "head", "files"),
     "question": ("kind", "spec", "background", "options", "recommended", "scope"),
     "answer": ("question", "text"),
     "adoption": ("question", "option", "why"),
@@ -217,7 +218,7 @@ EVENT_FIELDS = {
     "judgement": ("spec", "item", "value", "why", "head"),
     "confirmation": ("spec", "condition", "text", "head"),
     "wait": ("until", "reason"),
-    "merge": ("pr", "spec", "head"),
+    "merge": ("pr", "spec", "head", "commit"),
     "report": ("kind",),
     "stop": ("reason",),
 }
@@ -847,39 +848,68 @@ def command_dispatch(work: Work, options) -> dict:
 # ------------------------------------------------------------------ the documents of a handover
 
 
-def main_had(clone: Path, base: str, path: str, entry: tuple[str, str]) -> bool:
-    """Whether origin's main has held this content of a file since base."""
-    commits = git(clone, "rev-list", "--first-parent", f"{base}..origin/{MAIN}", "--", f":(literal){path}")
+def main_had(clone: Path, since: str | None, path: str, entry: tuple[str, str]) -> bool:
+    """Whether origin's main has held this content of a file after the commit since."""
+    span = f"{since}..origin/{MAIN}" if since else f"origin/{MAIN}"
+    commits = git(clone, "rev-list", "--first-parent", span, "--", f":(literal){path}")
     return any(git_try(clone, "rev-parse", "--verify", "--quiet", f"{commit}:{path}") == entry[1]
                for commit in commits.splitlines())
 
 
+def in_progress(work: Work) -> list[str]:
+    """The specs under way: with a branch in the clone or a pull request that is not merged."""
+    names = git(work.workspace, "for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads/").splitlines()
+    delivery = open_delivery(work.events)
+    found = set(work.handover["specs"]) & set(names) | {delivery["spec"] if delivery else None}
+    return in_number_order(found - {None})
+
+
+class Document(NamedTuple):
+    """The versions of a document as (mode, object), None where it does not exist. common: what the maintainer and main
+    last agreed on. settled: main needs nothing from the maintainer."""
+
+    theirs: tuple[str, str] | None
+    main: tuple[str, str] | None
+    common: tuple[str, str] | None
+    settled: bool
+
+
+def compare_documents(work: Work, fork: str | None, wanted) -> dict[str, Document]:
+    """Every document of the handed over commit and of main. fork is where the two parted; a pull request that the
+    maintainer does not have yet has brought later versions of its files."""
+    clone = work.workspace
+    theirs, main = tree_entries(clone, work.handover["commit"]), tree_entries(clone, f"origin/{MAIN}")
+    common, since = tree_entries(clone, fork) if fork else {}, {}
+    for merge in of_type(work.events, "merge"):
+        brought = last_with(work.events, "delivery", pr=merge["pr"], head=merge["head"])
+        if merge["spec"] is None and brought and not (fork and is_ancestor(clone, merge["commit"], fork)):
+            common.update({path: tuple(entry) for path, entry in brought["files"].items()})
+            since.update(dict.fromkeys(brought["files"], merge["commit"]))
+    result = {}
+    for path in sorted({*theirs, *main, *common}):
+        if is_document(path, wanted):
+            mine, now_main, agreed = theirs.get(path), main.get(path), common.get(path)
+            settled = mine in (now_main, agreed) or mine is not None and main_had(clone, since.get(path, fork), path, mine)
+            result[path] = Document(mine, now_main, agreed, settled)
+    return result
+
+
 def documents(work: Work) -> dict[str, tuple[str, str]]:
-    """The files that have to be brought into main before the next spec starts, as (mode, object)."""
-    clone, handover = work.workspace, work.handover
-    later = [e for e in work.events if e["id"] > handover["id"]]
-    if any(e["spec"] is None for e in of_type(later, "merge")):
-        return {}  # settled; a later change of main is not in conflict with them
-    # So are those of a spec that has started. The others still count: the handover may have come during that spec.
-    started = {e["spec"] for e in of_type(later, "dispatch") + of_type(work.events, "merge")}
-    wanted = set(handover["specs"]) - started
-    commit, main = handover["commit"], f"origin/{MAIN}"
-    base = git_try(clone, "merge-base", main, commit)
-    if base is None:
+    """The files that have to be brought into main before the next spec starts, as (mode, object). Not those of a spec
+    that is under way, which has to end first, or finished on main, where nobody would implement a new version."""
+    clone, main = work.workspace, f"origin/{MAIN}"
+    done = {spec for spec, finished in specs_at(clone, main).items() if finished}
+    wanted = set(work.handover["specs"]) - done - set(in_progress(work))
+    fork = git_try(clone, "merge-base", main, work.handover["commit"])
+    if fork is None:
         raise Failure("docs-conflict", paths=[])
-    current, files, conflicts = tree_entries(clone, main), {}, []
-    for path, (old, new) in changes(clone, base, commit).items():
-        if not is_document(path, lambda spec: spec in wanted) or current.get(path) == new:
-            continue
-        if new is not None and main_had(clone, base, path, new):
-            continue  # main received it and has moved on
-        if new is None or current.get(path) != old:
-            conflicts.append(drive().clean_path(path))
-        else:
-            files[path] = new
+    open_ones = {path: document for path, document in compare_documents(work, fork, lambda spec: spec in wanted).items()
+                 if not document.settled}
+    conflicts = [drive().clean_path(path) for path, document in open_ones.items()
+                 if document.theirs is None or document.main != document.common]
     if conflicts:
         raise Failure("docs-conflict", paths=sorted(conflicts))
-    return files
+    return {path: document.theirs for path, document in open_ones.items()}
 
 
 def docs_branch(work: Work) -> str:
@@ -1228,11 +1258,13 @@ def command_deliver(work: Work, options) -> dict:
         if spec not in handover["specs"] or rows.get(spec, {}).get("state") != "done":
             raise Failure("not-ready", "this spec was not handed over or sdd-drive does not call it done")
         title, body = describe_spec(work, spec, tip)
+        brought = None
     else:
         files = documents(work)
         if not files or not holds_documents(clone, tip, files):
             raise Failure("not-ready", "the branch does not hold the documents; run docs again")
         title, body = DOCS_TITLE, bullets("帶入的檔案", [f"`{path}`" for path in sorted(files)])
+        brought = {path: list(files[path]) for path in sorted(files)}
     work.check(title, body)
 
     remote = remote_tips(clone, branch).get(branch)
@@ -1262,7 +1294,7 @@ def command_deliver(work: Work, options) -> dict:
                      "--input", "-"], clone, stdin=request)
         if done.returncode != 0:
             raise Failure("command-failed", "gh could not update the pull request")
-    work.add_once("delivery", ("branch",), branch=branch, spec=spec, pr=pull["number"], head=tip)
+    work.add_once("delivery", ("branch",), branch=branch, spec=spec, pr=pull["number"], head=tip, files=brought)
     return {"pr": pull["number"], "url": pull["url"], "branch": branch, "head": tip, "created": created}
 
 
@@ -1306,7 +1338,7 @@ def command_merge(work: Work, options) -> dict:
     main = to_main(clone)
     if branch_tip(clone, branch):
         git(clone, "update-ref", "-d", f"refs/heads/{branch}", head)
-    work.add("merge", pr=number, spec=options.spec, head=head)
+    work.add("merge", pr=number, spec=options.spec, head=head, commit=merged)
     return {"merged": True, "pr": number, "head": head, "main": main}
 
 
@@ -1343,7 +1375,7 @@ def needs_documents(work: Work, branch: str | None) -> bool:
     """Whether documents have to be brought into main now; not in the middle of a spec."""
     if branch != MAIN and not (branch or "").startswith("docs/"):
         return False
-    if any(branch_tip(work.workspace, spec) for spec in work.handover["specs"]):
+    if in_progress(work):
         return False
     try:
         return bool(documents(work))
@@ -1363,7 +1395,9 @@ def is_settled(work: Work, delivery: dict, pull: dict | None, nxt: dict, dirty: 
     if delivery["spec"] is not None:
         return nxt.get("spec") != delivery["spec"]
     try:
-        return holds_documents(work.workspace, tip, documents(work))
+        files = documents(work)
+        # Without any left, nothing can be delivered; the condition content tells when the branch holds too much.
+        return not files or holds_documents(work.workspace, tip, files)
     except Failure:
         return True  # the condition content tells about it
 

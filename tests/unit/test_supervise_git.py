@@ -445,6 +445,49 @@ def test_docs_pull_request_brings_the_documents_to_main(bot):
     assert bot.ok("docs")["needed"] is False
 
 
+def deliver_docs(bot) -> int:
+    """Bring the documents into a pull request that may be merged; its number."""
+    bot.ok("docs")
+    number = bot.ok("deliver", "--docs")["pr"]
+    bot.github.check(number)
+    bot.judge_all("docs")
+    return number
+
+
+def entries(bot, commit: str, paths) -> dict[str, list[str]]:
+    """{path: [mode, object]} of these files at a commit."""
+    return {path: bot.git("ls-tree", commit, "--", path).split()[0:3:2] for path in paths}
+
+
+@pytest.mark.parametrize("method", ["MERGE", "SQUASH", "REBASE"])
+def test_the_records_tell_what_the_documents_brought_and_where_main_got_it(bot, method):
+    bot.github.method = method
+    wanted = documents(bot)
+    del wanted["specs/002-new/plan-input.md"]  # it would stop the steps
+    commit = bot.commit_source(wanted)
+    bot.ok("handover")
+    bot.ok("docs")
+    bot.interrupt("create", after=True)
+    with pytest.raises(Interrupted):
+        bot.run("deliver", "--docs")
+    number = deliver_docs(bot)
+    (event,) = bot.events("delivery")
+    assert event["files"] == entries(bot, commit, wanted)
+    bot.interrupt("--force-with-lease", after=True)
+    with pytest.raises(Interrupted):
+        bot.run("merge", "--docs")
+    bot.ok("merge", "--docs")
+
+    spec = bot.deliver_ready()
+    assert bot.events("delivery")[-1]["files"] is None
+    bot.interrupt("switch")
+    with pytest.raises(Interrupted):
+        bot.run("merge", "--spec", "001-alpha")
+    bot.ok("merge", "--spec", "001-alpha")
+    assert [e["commit"] for e in bot.events("merge")] == [
+        bot.github.prs[n]["mergeCommit"]["oid"] for n in (number, spec)]
+
+
 def register_every_step(bot) -> None:
     """From now on every step that starts is also registered with dispatch, as the supervisor does."""
     start = bot.start
@@ -509,6 +552,82 @@ def test_documents_that_are_settled_are_no_conflict_later(make_bot):
     bot.complete("001-alpha")
     push_other(bot, {first: "# Feature Specification: changed on main\n"})
     nothing_needed()
+
+
+def hand_over_documents(bot, files: dict[str, str | bytes]) -> str:
+    """The maintainer commits these documents and hands over; the commit."""
+    commit = bot.commit_source(files)
+    assert bot.ok("handover")["recorded"] is True
+    return commit
+
+
+def bring_in(bot, commit: str, paths: list[str]) -> None:
+    """status asks for exactly these documents; afterwards main has them as the maintainer committed them."""
+    if bot.ok("status")["action"] == "sync":
+        bot.ok("sync")
+    assert bot.ok("status")["action"] == "docs"
+    assert bot.ok("docs")["files"] == sorted(paths)
+    deliver_docs(bot)
+    bot.ok("merge", "--docs")
+    assert tree_of(bot, "origin/main", paths) == tree_of(bot, commit, paths)
+    assert bot.ok("docs")["needed"] is False
+
+
+ALPHA, NEW = "specs/001-alpha/spec.md", "specs/002-new/spec.md"
+
+
+@pytest.mark.parametrize("files", [
+    {NEW: "# Feature Specification: 002-new\n"}, {ALPHA: "# Feature Specification: the newest\n"},
+], ids=["new", "changed"])
+def test_a_merge_of_documents_covers_only_what_it_brought(bot, files):
+    """Handed over again after GitHub merged the pull request and before the bot recorded it."""
+    hand_over_documents(bot, {ALPHA: "# Feature Specification: first\n"})
+    bot.github.merge(deliver_docs(bot), "squash")
+    commit = hand_over_documents(bot, files)
+    bot.ok("merge", "--docs")
+    assert bot.events("merge")[-1]["id"] > bot.events("handover")[-1]["id"]
+    bring_in(bot, commit, list(files))
+
+
+def test_documents_can_change_again_after_they_were_merged(bot):
+    original = (bot.source / ALPHA).read_bytes()
+    for content in ("# Feature Specification: one\n", "# Feature Specification: two\r\n", original):
+        bring_in(bot, hand_over_documents(bot, {ALPHA: content}), [ALPHA])
+
+    push_other(bot, {ALPHA: "# Feature Specification: changed on main\n"})
+    bot.ok("sync")
+    assert bot.ok("docs")["needed"] is False  # only main changed it
+    hand_over_documents(bot, {"app.txt": "no document\n"})
+    assert bot.ok("docs")["needed"] is False
+
+    hand_over_documents(bot, {ALPHA: "# Feature Specification: and by the maintainer\n"})
+    assert bot.ok("status")["action"] == "docs"
+    assert bot.refused("docs-conflict", "docs")["paths"] == [ALPHA]
+
+
+def test_documents_can_change_after_the_maintainer_took_over_main(bot):
+    bring_in(bot, hand_over_documents(bot, {ALPHA: "# Feature Specification: one\n"}), [ALPHA])
+    push_other(bot, {ALPHA: "# Feature Specification: changed on main\n"})
+    git_run(bot.source, "fetch", "--quiet", "origin")
+    git_run(bot.source, "merge", "--quiet", "--no-edit", "-X", "theirs", "origin/main")
+    assert (bot.source / ALPHA).read_bytes() == b"# Feature Specification: changed on main\n"
+    bring_in(bot, hand_over_documents(bot, {ALPHA: "# Feature Specification: two\n"}), [ALPHA])
+
+
+def reopen(bot, spec: str = "001-alpha") -> None:
+    """Somebody adds an open task to a finished spec on main."""
+    tasks = bot.git("show", f"origin/main:specs/{spec}/tasks.md")
+    push_other(bot, {f"specs/{spec}/tasks.md": f"{tasks}\n- [ ] T009 Once more\n"})
+
+
+def test_documents_of_a_merged_spec_that_was_reopened_come_in(bot):
+    bot.deliver_ready()
+    bot.ok("merge", "--spec", "001-alpha")
+    commit = hand_over_documents(bot, {ALPHA: "# Feature Specification: the next version\n"})
+    assert bot.ok("docs")["needed"] is False  # finished: nobody would implement it
+    reopen(bot)
+    assert bot.ok("handover")["specs"] == ["001-alpha"]
+    bring_in(bot, commit, [ALPHA])
 
 
 # --------------------------------------------------------- sync
@@ -707,7 +826,8 @@ def test_a_secret_that_a_later_commit_removes_is_still_found(bot):
     bot.git("push", "--quiet", str(bot.github.origin), "HEAD:refs/heads/001-alpha")
     number = bot.github.open_pr("001-alpha")["number"]
     bot.module.append_events(bot.record_file(), bot.events(), [
-        {"type": "delivery", "branch": "001-alpha", "spec": "001-alpha", "pr": number, "head": head}])
+        {"type": "delivery", "branch": "001-alpha", "spec": "001-alpha", "pr": number, "head": head,
+         "files": None}])
     gate = bot.run("gate", "--spec", "001-alpha")
     (secrets,) = [c for c in gate.out["conditions"] if c["name"] == "secrets"]
     assert (secrets["result"], secrets["detail"]) == ("fail", "src/keys.txt:2")

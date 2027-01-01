@@ -378,7 +378,7 @@ class Supervised(Watch):
                    session=SESSION, reason=None)
 
     def deliver(self) -> None:
-        self.event("delivery", branch=SPEC, spec=SPEC, pr=7, head=self.git("rev-parse", "HEAD"))
+        self.event("delivery", branch=SPEC, spec=SPEC, pr=7, head=self.git("rev-parse", "HEAD"), files=None)
 
     def agent(self, state: str | None) -> None:
         other = {"orcaSessionId": "another", "state": "done"}
