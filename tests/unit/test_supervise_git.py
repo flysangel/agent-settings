@@ -1857,3 +1857,155 @@ def test_a_spec_that_is_not_wanted_but_was_merged_is_only_cleaned_up(bot, edit):
     assert bot.ok("status")["action"] == "pr"
     bot.ok("merge", "--spec", "001-alpha")
     assert local_branch(bot, "001-alpha") == "" and bot.ok("status")["action"] != "spec-changed"
+
+
+def drop(bot, question: int, run: str | None = None) -> dict:
+    command = ("drop", "--spec", "001-alpha", "--question", question)
+    return bot.refused(run, *command) if run else bot.ok(*command)
+
+
+def asked_to_drop(bot, state, edit=withdraw) -> int:
+    """A spec that is not wanted any more, and the maintainer chose to give it up; the question."""
+    state(bot)
+    edit(bot)
+    bot.ok("handover")
+    question = ask_about_the_change(bot)["event"]["id"]
+    bot.ok("answer", "--question", question, "--text", "放下")
+    return question
+
+
+def assert_given_up(bot, head: str, number: int | None) -> None:
+    (event,) = bot.events("closed")
+    assert fields(event, "pr", "branch", "spec", "head") == {"pr": number, "branch": "001-alpha", "spec": "001-alpha",
+                                                             "head": head}
+    assert put_aside_refs(bot) == {f"refs/agent-settings/put-aside/001-alpha/{head[:8]}": head}
+    assert bot.github.tip("001-alpha") is None and local_branch(bot, "001-alpha") == ""
+    assert bot.git("symbolic-ref", "--short", "HEAD") == "main"
+    assert bot.git("rev-parse", "HEAD") == bot.github.tip("main") and bot.git("status", "--porcelain") == ""
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_a_spec_is_given_up_without_losing_its_commits(make_bot, state):
+    bot = make_bot({"001-alpha": "tasks", "002-beta": "tasks"})
+    question = asked_to_drop(bot, state)
+    head, number = bot.git("rev-parse", "HEAD"), 1 if bot.github.prs else None
+    if number:
+        written, remote = bot.record_file().read_bytes(), bot.github.tip("001-alpha")
+        assert "#1" not in drop(bot, question, "pr-open")["error"]
+        assert bot.record_file().read_bytes() == written and bot.github.tip("001-alpha") == remote
+        assert local_branch(bot, "001-alpha") == head and put_aside_refs(bot) == {}
+        bot.github.prs[1]["state"] = "CLOSED"
+        assert bot.ok("status")["action"] == "spec-changed"
+    out = drop(bot, question)
+    assert out == {"branch": "001-alpha", "head": head, "kept": f"refs/agent-settings/put-aside/001-alpha/{head[:8]}"}
+    assert_given_up(bot, head, number)
+    assert drop(bot, question) == out and len(bot.events("closed")) == 1
+    status = bot.ok("status")
+    assert (status["action"], status["sdd_drive"]["next"]["spec"], status["pr"]) == ("start", "002-beta", None)
+    bot.start("002-beta")
+    assert bot.git("rev-parse", "002-beta") == bot.github.tip("main")
+
+
+def test_drop_refuses_what_the_maintainer_did_not_choose(bot):
+    question = asked_to_drop(bot, half_done)
+    head = bot.git("rev-parse", "HEAD")
+
+    def refused(reason: str, number: int = question) -> None:
+        written = bot.record_file().read_bytes()
+        drop(bot, number, reason)
+        assert bot.record_file().read_bytes() == written and local_branch(bot, "001-alpha") == head
+        assert put_aside_refs(bot) == {} and bot.git("branch", "--show-current") == "001-alpha"
+
+    refused("usage", 999)
+    refused("usage", bot.answered("merge-confirmation"))
+    waiting = bot.ask("spec-change", background="還沒有回覆？")
+    refused("not-ready", waiting)
+    bot.refused("not-ready", "redo", "--spec", "001-alpha", "--question", question)
+    write_tree(bot.workspace, {"left.txt": "left\n"})
+    refused("busy")
+    (bot.workspace / "left.txt").unlink()
+    step = bot.start("001-alpha")
+    refused("busy")
+    bot.drive("abandon", "--id", str(step))
+    push_other(bot, {"theirs.txt": "theirs\n"}, branch="001-alpha")  # the bot pushed nothing
+    refused("remote-changed")
+    git_run(bot.origin, "update-ref", "-d", "refs/heads/001-alpha")
+    push_other(bot, {ALPHA: "# Feature Specification: back again\n"})  # not what the question was about
+    refused("not-ready")
+
+
+def test_a_spec_that_is_wanted_is_not_dropped(bot):
+    half_done(bot)
+    change(ALPHA, "# Feature Specification: the second version\n")(bot)
+    drop(bot, bot.answered("spec-change"), "not-ready")
+
+
+@pytest.mark.parametrize("words", [("--force-with-lease",), ("git", "switch", "main"), ("--stdin", "update-ref")],
+                         ids=["a", "b", "c"])
+@pytest.mark.parametrize("after", [False, True])
+@pytest.mark.parametrize("state", [half_done, delivered])
+def test_interrupted_giving_up_of_a_spec_is_taken_up_again(bot, words, after, state):
+    if state is half_done and words == ("--force-with-lease",):
+        return  # there is nothing on origin to delete
+    question = asked_to_drop(bot, state)
+    head = bot.git("rev-parse", "HEAD")
+    if state is delivered:
+        bot.github.prs[1]["state"] = "CLOSED"
+    bot._interrupt = (lambda args: all(any(a.startswith(word) for a in args) for word in words), after)
+    with pytest.raises(Interrupted):
+        drop(bot, question)
+    if state is delivered:  # the pull request is still recorded as open, so status leads back here
+        status = bot.ok("status")
+        assert (status["action"], status["answer"]["question"]) == ("spec-changed", question)
+    drop(bot, question)
+    assert_given_up(bot, head, 1 if state is delivered else None)
+    assert bot.ok("status")["action"] == "final-report"
+
+
+def test_a_handover_completes_what_an_interruption_left(bot):
+    question = asked_to_drop(bot, half_done)
+    head = bot.git("rev-parse", "HEAD")
+    bot.interrupt("--stdin", "update-ref", after=True)
+    with pytest.raises(Interrupted):
+        drop(bot, question)
+    bot.ok("handover")
+    assert_given_up(bot, head, None)
+
+
+def test_a_spec_that_was_given_up_can_begin_again(bot):
+    question = asked_to_drop(bot, delivered)
+    bot.github.prs[1]["state"] = "CLOSED"
+    drop(bot, question)
+    files = bot.spec_files("001-alpha", "tasks")
+    files[f"{FOLDER}/tasks.md"] += "- [ ] T003 Do three\n"  # with the same tasks sdd-drive would know the old result
+    push_other(bot, files)
+    git_run(bot.source, "pull", "--quiet", "origin", "main")
+    assert bot.ok("handover")["specs"] == ["001-alpha"]
+    bot.ok("sync")
+    assert bot.ok("status")["action"] == "start"
+    assert bot.deliver_ready() == 2
+    bot.ok("merge", "--spec", "001-alpha")
+    assert bot.ok("status")["action"] == "final-report"
+
+
+def test_the_maintainer_can_finish_a_spec_that_was_given_up(bot):
+    drop(bot, asked_to_drop(bot, half_done, finish_alone))
+    status = bot.ok("status")
+    assert (status["action"], status["sdd_drive"]["next"]["spec"]) == ("not-handed-over-spec", "001-alpha")
+    push_source(bot)
+    bot.ok("handover")
+    bot.ok("sync")
+    for _ in range(8):
+        status = bot.ok("status")
+        following = status["sdd_drive"]["next"] or {}
+        if status["action"] == "test":
+            bot.drive("test", "--spec", "001-alpha", "--agent", "claude")
+        elif status["action"] == "start":
+            bot.finish(bot.start("001-alpha", following["phase"]),
+                       *(["--convergence", "converged"] if following["phase"] == "check" else []))
+        elif status["action"] == "sync":
+            bot.ok("sync")
+        else:
+            break
+    assert status["action"] == "final-report"
+    bot.ok("report", "--final", "--sent")

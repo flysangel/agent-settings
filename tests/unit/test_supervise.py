@@ -36,6 +36,7 @@ AFTER_HANDOVER = [
     ("judge", "--spec", "001-alpha", "--item", "platforms", "--value", "pass", "--why", "read"),
     ("confirm", "--spec", "001-alpha", "--condition", "secrets", "--question", "1", "--text", "yes"),
     ("redo", "--spec", "001-alpha", "--question", "1"),
+    ("drop", "--spec", "001-alpha", "--question", "1"),
     ("gate", "--spec", "001-alpha"),
     ("merge", "--spec", "001-alpha"),
     ("ask", "--kind", "decision", "--spec", "001-alpha", "--background", "which", "--option", "a", "--option", "b",

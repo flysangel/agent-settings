@@ -984,11 +984,16 @@ def newest_documents(work: Work, spec: str, start: dict[str, tuple[str, str]]) -
     return {path: newest.get(path) for path in sorted({*newest, *start}) if belongs(path)}
 
 
+def work_tip(work: Work, branch: str) -> str | None:
+    """The commit of a branch, also when an interrupted put_aside has already taken the branch away."""
+    return branch_tip(work.workspace, branch) or kept_tips(work).get(branch, (None, None))[1]
+
+
 def changed_documents(work: Work, spec: str, tip: str | None = None) -> dict[str, list[str] | None]:
     """The documents of a spec under way that the maintainer changed since its branch began, in their newest version.
     tip: the commit to compare with, when it is not the one of the branch."""
     clone = work.workspace
-    tip = tip or branch_tip(clone, spec)
+    tip = tip or work_tip(work, spec)
     if tip is None:
         return {}
     base = git_try(clone, "merge-base", f"origin/{MAIN}", tip)
@@ -1111,6 +1116,8 @@ def command_redo(work: Work, options) -> dict:
     work.handover
     clone, spec = work.need_workspace(), options.spec
     told = answered_question(work, options.question, spec, "spec-change")["covers"]["files"]
+    if not is_wanted(work, spec):
+        raise Failure("not-ready", "the spec left the range or is finished on main, so it is not done again")
     refuse_unsettled(clone)
     fetch(clone)
     tip = branch_tip(clone, spec)
@@ -1615,6 +1622,32 @@ def put_aside(work: Work, branch: str, spec: str | None, number: int | None) -> 
     return {"branch": branch, "head": kept[1], "kept": kept[0]}
 
 
+def command_drop(work: Work, options) -> dict:
+    """The maintainer does not want the spec under way any more: keep its commits, and go back to main."""
+    work.handover
+    clone, spec = work.need_workspace(), options.spec
+    question = answered_question(work, options.question, spec, "spec-change")
+    refuse_unsettled(clone)
+    fetch(clone)
+    if spec not in in_progress(work) and spec not in kept_tips(work):
+        ended = last_with(work.events, "closed", spec=spec)
+        if ended is None or ended["id"] < question["id"]:
+            raise Failure("not-ready", "this spec is not under way")
+        return {"branch": spec, "head": ended["head"], "kept": f"{PUT_ASIDE}{spec}/{ended['head'][:8]}"}  # done before
+    now_is, delivery = situation(work, spec), open_delivery(work.events)
+    if now_is["wanted"] or question["covers"] != now_is:
+        raise Failure("not-ready", "the spec is still wanted, or this is not what the question was about; ask again")
+    number = delivery["pr"] if delivery and delivery["spec"] == spec else None
+    for pull in open_ended_pulls(work, spec):  # also one of a delivery that was interrupted
+        if pull["state"] == "OPEN":
+            raise Failure("pr-open", pull["number"])
+        if pull["number"] == number and pull["state"] == "MERGED":
+            raise Failure("not-ready", "the pull request was merged; merge finishes it")
+        if number is None and pull["state"] == "CLOSED":
+            number = pull["number"]
+    return put_aside(work, spec, spec, number)
+
+
 def record_put_aside(work: Work) -> None:
     """Write the event that an interrupted put_aside did not write, before a new handover changes what is wanted."""
     for branch, (_, commit) in kept_tips(work).items():
@@ -1968,9 +2001,10 @@ def make_parser() -> Parser:
                      choices=CONFIRMABLE)
     sub.add_argument("--question", required=True, type=positive)
     text(sub, "--text")
-    sub = command("redo")
-    sub.add_argument("--spec", required=True, type=spec_name)
-    sub.add_argument("--question", required=True, type=positive)
+    for name in ("redo", "drop"):
+        sub = command(name)
+        sub.add_argument("--spec", required=True, type=spec_name)
+        sub.add_argument("--question", required=True, type=positive)
     sub = command("ask")
     sub.add_argument("--kind", required=True, choices=KINDS)
     sub.add_argument("--spec", type=spec_name)
