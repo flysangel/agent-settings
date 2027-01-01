@@ -28,6 +28,8 @@ from typing import NamedTuple
 STATE_FILE = Path(__file__).resolve().parent.parent / "state.json"
 STALL_SECONDS = 30 * 60
 REMIND_SECONDS = 6 * 3600
+STATE_SECONDS = 2.0  # how long to wait for state.json while another check uses it
+WINDOWS = os.name == "nt"
 ENDED = "worker-ended:"
 
 
@@ -44,6 +46,10 @@ def load_supervise():
 
 
 supervise = load_supervise()
+
+
+class StateInUse(Exception):
+    """Another check uses state.json for too long. It is there, so it must not count as empty and be written anew."""
 
 
 class Look(NamedTuple):
@@ -236,10 +242,28 @@ def is_record(entry: object) -> bool:
     )
 
 
+def patiently(action):
+    """The result of an action on state.json. Windows denies it for a moment while another check reads or replaces the
+    file; other systems never do, so there it is a real problem at once."""
+    deadline = time.monotonic() + STATE_SECONDS
+    while True:
+        try:
+            return action()
+        except PermissionError:
+            if not WINDOWS or time.monotonic() >= deadline:
+                raise
+        time.sleep(0.05)
+
+
 def load_state() -> dict:
-    """The records by project path. Anything else, such as the older format of one flat record, is left out."""
+    """The records by project path. Anything else, such as the older format of one flat record, is left out. Raises
+    StateInUse."""
     try:
-        data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        data = json.loads(patiently(lambda: STATE_FILE.read_text(encoding="utf-8")))
+    except PermissionError:
+        if WINDOWS:
+            raise StateInUse
+        return {}
     except (OSError, ValueError):
         return {}
     if not isinstance(data, dict):
@@ -251,7 +275,7 @@ def save_state(state: dict) -> None:
     temporary = STATE_FILE.with_name(f"{STATE_FILE.name}.{os.getpid()}.tmp")
     try:
         temporary.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
-        os.replace(temporary, STATE_FILE)
+        patiently(lambda: os.replace(temporary, STATE_FILE))
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -262,11 +286,14 @@ def main(argv: list[str] | None = None) -> int:
         print("usage: check.py <project path>", file=sys.stderr)
         return 1
     project = Path(args[0]).resolve()
-    look = observe(project)  # the slow part, without the lock
     try:
-        with supervise.Lock(supervise.RECORDS / "state.lock"):  # the checks of other projects write the same file
-            return settle(project, look)
-    except supervise.Failure:
+        look = observe(project)  # the slow part, without the lock
+        try:
+            with supervise.Lock(supervise.RECORDS / "state.lock"):  # the checks of other projects write the same file
+                return settle(project, look)
+        except supervise.Failure:
+            raise StateInUse
+    except StateInUse:
         print("quiet", "busy")  # the next check sees the same
         return 1
 

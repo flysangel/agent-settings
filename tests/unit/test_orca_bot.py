@@ -290,6 +290,77 @@ def test_a_check_that_cannot_have_the_state_stays_quiet(watch, monkeypatch):
     assert watch.check() == WAKE
 
 
+def deny(watch, monkeypatch, what: str, times: float) -> list[str]:
+    """Reading ("read") or replacing ("replace") state.json is denied this many times; the list grows with every try."""
+    tries: list[str] = []
+
+    def denied_first(real, concerns):
+        def attempt(*args, **kwargs):
+            if concerns(*args):
+                tries.append(what)
+                if len(tries) <= times:
+                    raise PermissionError(13, "in use by another process")
+            return real(*args, **kwargs)
+        return attempt
+
+    if what == "read":
+        monkeypatch.setattr(Path, "read_text", denied_first(Path.read_text, lambda path, *_: path == watch.state_file))
+    else:
+        monkeypatch.setattr(watch.module.os, "replace",
+                            denied_first(os.replace, lambda _, target: Path(target) == watch.state_file))
+    return tries
+
+
+@pytest.mark.parametrize("what", ["read", "replace"])
+def test_windows_tries_again_while_another_check_uses_the_state(watch, monkeypatch, what):
+    watch.check(watch.other)
+    others = watch.record(watch.other)
+    monkeypatch.setattr(watch.module, "WINDOWS", True)
+    with monkeypatch.context() as patch:
+        tries = deny(watch, patch, what, 2)
+        assert watch.check() == QUIET
+    assert len(tries) == 3
+    assert watch.record(watch.other) == others and watch.record()["seen"]
+    assert watch.check() == WAKE
+
+
+def test_a_state_that_stays_unreadable_on_windows_is_not_overwritten(watch, monkeypatch):
+    watch.check(watch.other)
+    before = snapshot(watch.state_file.parent)
+    monkeypatch.setattr(watch.module, "WINDOWS", True)
+    monkeypatch.setattr(watch.module, "STATE_SECONDS", 0.1)
+    with monkeypatch.context() as patch:
+        tries = deny(watch, patch, "read", float("inf"))
+        assert watch.check() == QUIET
+    assert len(tries) > 1
+    assert snapshot(watch.state_file.parent) == before
+
+
+def test_a_state_that_stays_unreadable_while_deadlines_are_compared_stays_quiet(supervised, monkeypatch):
+    question(supervised, minutes_ago=5)
+    monkeypatch.setattr(supervised.module, "WINDOWS", True)
+    monkeypatch.setattr(supervised.module, "STATE_SECONDS", 0.1)
+    with monkeypatch.context() as patch:
+        deny(supervised, patch, "read", float("inf"))
+        assert supervised.check() == QUIET
+    assert not supervised.state_file.exists()
+    assert supervised.check() == WAKE
+
+
+def test_other_systems_do_not_try_again(watch, monkeypatch):
+    watch.check()
+    monkeypatch.setattr(watch.module, "WINDOWS", False)
+    with monkeypatch.context() as patch:
+        tries = deny(watch, patch, "replace", 1)
+        with pytest.raises(PermissionError):
+            watch.check()
+        assert len(tries) == 1
+    with monkeypatch.context() as patch:
+        tries = deny(watch, patch, "read", 1)
+        assert watch.module.load_state() == {}
+        assert len(tries) == 1
+
+
 # ---------------------------------------------------------------- starting commands
 
 
