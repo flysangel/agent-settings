@@ -567,12 +567,15 @@ def test_judge_and_confirm_record_events_bound_to_the_commit(bot):
         bot.refused("usage", *bot.confirm_args(name, question))
     assert record_bytes(bot) == before
 
+    bot.refused("not-ready", *judge)  # no check yet
+    bot.github.check(1)
     for item in ("platforms", "leftovers", "acceptance", "risk"):
         value = "low" if item == "risk" else "pass"
         command = ["judge", *about, "--item", item, "--value", value, "--why", "看過差異"]
         event = bot.ok(*command)["event"]
         assert fields_of(event) == {"type": "judgement", "spec": "001-alpha", "item": item, "value": value,
-                                    "why": "看過差異", "head": head}
+                                    "why": "看過差異", "head": head,
+                                    "checks": [["test (ubuntu-latest)", "SUCCESS"]] if item == "platforms" else None}
         written = record_bytes(bot)
         assert bot.ok(*command)["event"] == event
         assert record_bytes(bot) == written
@@ -685,6 +688,62 @@ def test_the_gate_refuses_every_condition_on_its_own(bot):
     for name in ("tests", "pull-request", *judged, "decisions"):
         assert results[name] != "pass", (name, results)
     assert_not_merged(bot, {"complete": "pass"})
+
+
+@pytest.mark.parametrize("target", ["001-alpha", "docs"])
+def test_the_platforms_are_judged_only_after_ci_has_passed(bot, target):
+    if target == "docs":
+        bot.commit_source({"specs/001-alpha/spec.md": "# 改過的規格\n"})
+        bot.ok("handover")
+        bot.ok("docs")
+    else:
+        bot.ok("handover")
+        bot.complete(target)
+    about = ["--docs"] if target == "docs" else ["--spec", target]
+    number = bot.ok("deliver", *about)["pr"]
+    pr = bot.github.prs[number]
+    judge = ["judge", *about, "--item", "platforms", "--value", "pass", "--why", "看過檢查"]
+
+    def not_yet(result: str) -> None:
+        before = record_bytes(bot)
+        bot.refused("not-ready", *judge)
+        assert record_bytes(bot) == before
+        found = bot.conditions(target)
+        assert (found["ci"], found["platforms"]) == (result, "pending")
+
+    not_yet("pending")  # nothing has appeared
+    for conclusion, result in ((None, "pending"), ("FAILURE", "fail"), ("SKIPPED", "fail")):
+        pr["statusCheckRollup"] = []
+        bot.github.check(number, conclusion)
+        not_yet(result)
+    pr["statusCheckRollup"] = []
+    bot.github.check(number, name="test (windows-latest)")
+    bot.github.check(number)
+    assert bot.conditions(target)["platforms"] == "needed"
+    bot.judge_all(target)
+    assert bot.events("judgement")[0]["checks"] == [["test (ubuntu-latest)", "SUCCESS"], ["test (windows-latest)", "SUCCESS"]]
+    pr["statusCheckRollup"].reverse()  # CI ran again with the same results
+    assert gate(bot, target)["passed"] is True
+
+    bot.github.check(number, "SKIPPED", "test (macos-latest)")
+    assert_not_merged(bot, {"ci": "pass", "platforms": "needed"}, target)
+    bot.github.offline = True
+    assert bot.conditions(target)["platforms"] == "pending"
+    bot.refused("not-ready", *judge)
+    bot.github.offline = False
+    bot.judge_all(target)
+    bot.ok("merge", *about)
+
+
+def test_the_platforms_are_not_judged_while_github_shows_another_commit(bot):
+    bot.ok("handover")
+    bot.complete("001-alpha")
+    number = bot.ok("deliver", "--spec", "001-alpha")["pr"]
+    bot.github.check(number)
+    commit_clone(bot, {"src/later.txt": "later\n"})
+    bot.refused("not-ready", "judge", "--spec", "001-alpha", "--item", "platforms", "--value", "pass", "--why", "看過")
+    found = bot.conditions()
+    assert (found["ci"], found["platforms"]) == ("pass", "pending")
 
 
 def test_the_gate_protects_the_documents_and_the_files_of_spec_kit(bot):

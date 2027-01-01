@@ -217,7 +217,7 @@ EVENT_FIELDS = {
     "answer": ("question", "text"),
     "adoption": ("question", "option", "why"),
     "intervention": ("spec", "stage", "problem", "options", "action", "why", "scope", "repair_task"),
-    "judgement": ("spec", "item", "value", "why", "head"),
+    "judgement": ("spec", "item", "value", "why", "head", "checks"),
     "confirmation": ("spec", "condition", "question", "text", "head"),
     "wait": ("until", "reason"),
     "merge": ("pr", "spec", "head", "commit", "unapplied"),
@@ -1224,6 +1224,14 @@ def ci_condition(pull: dict | None, delivery: dict) -> tuple[str, str]:
     return "fail", detail or "no check has appeared"
 
 
+def judged_checks(pull: dict | None, delivery: dict, tip: str | None) -> list[list[str]] | None:
+    """What a judgement about the platforms is based on: every check of this commit with its result. None until CI has
+    passed for the commit, because a platform can still be skipped."""
+    if pull is None or pull.get("headRefOid") != tip or ci_condition(pull, delivery)[0] != "pass":
+        return None
+    return sorted([name, state] for name, state in check_results(pull))
+
+
 def pull_condition(clone: Path, pull: dict | None, delivery: dict, tip: str | None) -> tuple[str, str]:
     if pull is None:
         return NO_GITHUB
@@ -1323,7 +1331,13 @@ def evaluate_gate(work: Work, delivery: dict, pull: dict | None, sdd: dict) -> d
         passed = test is not None and test.get("exit_code") == 0 and test.get("head") == tip is not None
         results["tests"] = ("pass", "") if passed else ("fail", "no passed test of this commit")
     results["ci"] = ci_condition(pull, delivery)
-    results["platforms"] = judged("platforms")
+    checks = judged_checks(pull, delivery, tip)
+    if checks is None:
+        results["platforms"] = "pending", "CI has not passed for this commit"
+    elif (last_with(work.events, "judgement", spec=spec, item="platforms", head=tip) or {}).get("checks", checks) != checks:
+        results["platforms"] = "needed", "the checks are not those that were judged"
+    else:
+        results["platforms"] = judged("platforms")
     results["pull-request"] = pull_condition(clone, pull, delivery, tip)
     results["secrets"] = secrets_condition(clone, tip) if base else unknown
     if spec is None:
@@ -1372,9 +1386,14 @@ def command_judge(work: Work, options) -> dict:
     work.handover
     work.check(options.why)
     clone = work.need_workspace()
-    head = branch_tip(clone, delivery_of(work, options.spec)["branch"])
+    delivery = delivery_of(work, options.spec)
+    head, checks = branch_tip(clone, delivery["branch"]), None
+    if options.item == "platforms":
+        checks = judged_checks(pull_request(clone, delivery["pr"]), delivery, head)
+        if checks is None:
+            raise Failure("not-ready", "the platforms are judged after CI has passed for this commit")
     return {"event": work.add_once("judgement", ("spec", "item"), spec=options.spec, item=options.item,
-                                   value=options.value, why=options.why, head=head)}
+                                   value=options.value, why=options.why, head=head, checks=checks)}
 
 
 def command_confirm(work: Work, options) -> dict:
