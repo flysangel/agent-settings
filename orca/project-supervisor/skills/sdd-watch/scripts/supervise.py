@@ -212,6 +212,7 @@ def check_text(text: str, folders: list[Path]) -> None:
 EVENT_FIELDS = {
     "handover": ("source", "workspace", "commit", "specs"),
     "dispatch": ("spec", "phase", "step", "started_at", "agent", "model", "session", "reason"),
+    "push": ("branch", "head"),
     "delivery": ("branch", "spec", "pr", "head", "files"),
     "question": ("kind", "spec", "stage", "background", "options", "recommended", "scope", "covers"),
     "answer": ("question", "text"),
@@ -1175,9 +1176,10 @@ def command_sync(work: Work, options) -> dict:
 # ------------------------------------------------------------------ the merge gate
 
 CONFIRMABLE = ("protected", "secrets", "leftovers", "acceptance", "risk", "decisions", "spec-version")
+PUSHED = "pushed"  # no condition of the gate: the maintainer accepts a commit on origin that the supervisor did not push
 # The kind of question that asks the maintainer about a condition; merge-confirmation for the others.
 CONFIRMED_BY = {"protected": "protected-or-diverged", "secrets": "protected-or-diverged",
-                "spec-version": "spec-change"}
+                "spec-version": "spec-change", PUSHED: "protected-or-diverged"}
 NO_GITHUB = ("pending", "GitHub gave no answer")
 
 
@@ -1400,11 +1402,11 @@ def command_confirm(work: Work, options) -> dict:
     work.handover
     work.check(options.text)
     clone = work.need_workspace()
-    if options.docs and options.condition != "secrets":
+    if options.docs and options.condition not in ("secrets", PUSHED):
         raise Failure("usage", "this condition does not belong to the pull request of the documents")
     question = answered_question(work, options.question, options.spec, CONFIRMED_BY.get(options.condition, "merge-confirmation"))
     branch = options.spec or docs_branch(work)
-    if options.condition not in ("secrets", "spec-version"):  # these two can matter before there is a pull request
+    if options.condition not in ("secrets", "spec-version", PUSHED):  # these can matter before there is a pull request
         delivery_of(work, options.spec)
     head = branch_tip(clone, branch)
     if head is None:
@@ -1455,7 +1457,7 @@ def describe_spec(work: Work, spec: str, tip: str) -> tuple[str, str]:
         bullets("介入", [describe_intervention(e) for e in of_type(events, "intervention") if e["spec"] == spec]),
         bullets("採用的推薦答案", [describe_adoption(e, questions) for e, _ in decisions_about(events, spec)
                             if e["type"] == "adoption"]),
-        bullets("維護者確認的項目", [f"{name}：{flat(e['text'])}" for name in CONFIRMABLE
+        bullets("維護者確認的項目", [f"{name}：{flat(e['text'])}" for name in (*CONFIRMABLE, PUSHED)
                              if (e := confirmation_of(work, spec, name, tip))]),
     ])
 
@@ -1482,6 +1484,14 @@ def find_pull(work: Work, branch: str, tip: str, known: dict | None) -> dict | N
             raise Failure("pr-closed" if pull["state"] == "CLOSED" else "remote-changed",
                           pull["number"] if pull["state"] == "CLOSED" else "the pull request was merged without this commit")
     return None
+
+
+def own_pushes(events: list[dict], branch: str) -> set[str]:
+    """The commits that the supervisor delivered last or was about to push since. An event is written before its push,
+    so a push that was interrupted is known too."""
+    last = next((e for e in reversed(of_type(events, "delivery", "closed")) if e["branch"] == branch), None)
+    found = {e["head"] for e in of_type(events, "push") if e["branch"] == branch and (last is None or e["id"] > last["id"])}
+    return found | ({last["head"]} if still_open(events, last) else set())
 
 
 def command_deliver(work: Work, options) -> dict:
@@ -1512,15 +1522,19 @@ def command_deliver(work: Work, options) -> dict:
 
     remote = remote_tips(clone, branch).get(branch)
     pull = find_pull(work, branch, tip, known)
+    found = tip if pull is not None and pull["state"] == "MERGED" else remote
+    accepted = found == tip and confirmation_of(work, spec, PUSHED, tip)
+    if found not in own_pushes(work.events, branch) and not accepted and (found is not None or known):
+        raise Failure("remote-changed", "the branch on origin is not as the supervisor left it" if found != tip else
+                      "somebody else pushed this commit; only the maintainer can accept that")
     if pull is None or pull["state"] == "OPEN":
-        if remote not in (None, tip, known and known["head"]) or known and remote is None:
-            raise Failure("remote-changed", "the branch on origin is not as the supervisor left it")
         if known and not is_ancestor(clone, known["head"], tip):
             raise Failure("diverged", "the branch does not contain the commit delivered before")
         found = delivered_secrets(clone, tip)
         if found and not confirmation_of(work, spec, "secrets", tip):
             raise Failure("secret", findings=found)
         if remote != tip:
+            work.add_once("push", ("branch",), branch=branch, head=tip)
             if not push(clone, f"{tip}:refs/heads/{branch}"):
                 raise Failure("command-failed", "the push failed")
             fetch(clone)
@@ -1600,7 +1614,7 @@ def command_merge(work: Work, options) -> dict:
     if branch_tip(clone, branch) not in (None, head):
         raise Failure("diverged", "the branch in the clone has commits that were not delivered")
     unapplied = sorted(changed_documents(work, options.spec, head)) if options.spec else []
-    clean_up(clone, branch, head)
+    clean_up(clone, branch, {head})
     main = to_main(clone)
     if branch_tip(clone, branch):
         git(clone, "update-ref", "-d", f"refs/heads/{branch}", head)
@@ -1608,14 +1622,14 @@ def command_merge(work: Work, options) -> dict:
     return {"merged": True, "pr": number, "head": head, "main": main}
 
 
-def clean_up(clone: Path, branch: str, head: str) -> None:
-    """Delete the merged branch on origin, only as long as it is at the merged commit."""
+def clean_up(clone: Path, branch: str, expected: set[str]) -> None:
+    """Delete a branch on origin that has ended, only as long as it is at a commit the supervisor sent."""
     remote = remote_tips(clone, branch).get(branch)
     if remote is None:
         return
-    if remote != head:
+    if remote not in expected:
         raise Failure("remote-changed", "the branch on origin has new commits; it was kept")
-    if not push(clone, f"--force-with-lease=refs/heads/{branch}:{head}", f":refs/heads/{branch}") \
+    if not push(clone, f"--force-with-lease=refs/heads/{branch}:{remote}", f":refs/heads/{branch}") \
             and remote_tips(clone, branch).get(branch) is not None:
         raise Failure("command-failed", "the branch on origin could not be deleted")
 
@@ -1644,9 +1658,9 @@ def kept_tips(work: Work) -> dict[str, tuple[str, str]]:
 def put_aside(work: Work, branch: str, spec: str | None, number: int | None) -> dict:
     """Give up a branch without losing its commits: they stay under a ref of their own. Can be repeated after an
     interruption. Only a branch on origin that is as it was delivered is deleted. number: its closed pull request."""
-    clone, delivered = work.workspace, still_open(work.events, last_with(work.events, "delivery", branch=branch))
+    clone = work.workspace
     tip = branch_tip(clone, branch)
-    clean_up(clone, branch, delivered and delivered["head"])
+    clean_up(clone, branch, own_pushes(work.events, branch))
     to_main(clone)
     if tip is not None:
         # Both at once, so that the ref without the branch means: only the event is missing.
@@ -2040,7 +2054,7 @@ def make_parser() -> Parser:
     sub = command("confirm")
     target(sub)
     sub.add_argument("--condition", required=True,
-                     choices=CONFIRMABLE)
+                     choices=(*CONFIRMABLE, PUSHED))
     sub.add_argument("--question", required=True, type=positive)
     text(sub, "--text")
     for name in ("redo", "drop"):

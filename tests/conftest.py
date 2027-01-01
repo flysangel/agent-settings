@@ -1181,7 +1181,7 @@ class Bot:
     def confirm(self, condition: str, target: str = "001-alpha", text: str = "可以") -> dict:
         """The maintainer is asked about a condition of the gate and agrees; the event."""
         kind = {"protected": "protected-or-diverged", "secrets": "protected-or-diverged",
-                "spec-version": "spec-change"}.get(condition, "merge-confirmation")
+                "pushed": "protected-or-diverged", "spec-version": "spec-change"}.get(condition, "merge-confirmation")
         question = self.answered(kind, None if target == "docs" else target, text)
         return self.ok(*self.confirm_args(condition, question, target, text))["event"]
 

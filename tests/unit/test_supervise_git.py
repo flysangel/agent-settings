@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import stat
@@ -1039,6 +1040,86 @@ def test_interrupted_delivery_is_taken_up_again(bot, word):
     assert list(bot.github.prs) == [out["pr"]]
     (event,) = bot.events("delivery")
     assert (event["pr"], event["head"]) == (out["pr"], head)
+    (push,) = bot.events("push")
+    assert fields(push, "branch", "head") == {"branch": "001-alpha", "head": head} and push["id"] < event["id"]
+
+
+@pytest.mark.parametrize("delivered", [False, True], ids=["first", "later"])
+def test_a_delivery_can_be_interrupted_again_and_again_with_new_commits(bot, delivered):
+    bot.ok("handover")
+    bot.complete("001-alpha")
+    if delivered:
+        bot.ok("deliver", "--spec", "001-alpha")
+    for number, after in enumerate((False, True, False, True)):
+        repair_and_complete(bot, number)
+        bot._interrupt = (lambda args: args[:2] == ["git", "push"], after)
+        with pytest.raises(Interrupted):
+            bot.run("deliver", "--spec", "001-alpha")
+    repair_and_complete(bot, 9)
+    assert bot.ok("deliver", "--spec", "001-alpha")["head"] == bot.github.tip("001-alpha")
+    assert len(bot.github.prs) == 1
+
+
+def repair_and_complete(bot, number: int) -> None:
+    """More work on the spec, as after a repair task."""
+    tasks = bot.workspace / "specs" / "001-alpha" / "tasks.md"
+    tasks.write_bytes(tasks.read_bytes() + f"- [ ] T{100 + number} Repair\n".encode())
+    git_commit_all(bot.workspace, "one more task")
+    bot.complete("001-alpha", {f"src/fix{number}.txt": "fixed\n"})
+
+
+def push_as_an_executor(bot, branch: str = "001-alpha") -> None:
+    bot.git("push", "--quiet", str(bot.origin), f"HEAD:refs/heads/{branch}")
+
+
+@pytest.mark.parametrize("repaired", [False, True], ids=["first", "repaired"])
+@pytest.mark.parametrize("with_pull", [False, True], ids=["alone", "with-pr"])
+def test_a_commit_that_an_executor_sent_needs_the_maintainer(bot, repaired, with_pull):
+    bot.ok("handover")
+    bot.complete("001-alpha")
+    if repaired:
+        bot.ok("deliver", "--spec", "001-alpha")
+        repair(bot, "修正換行")
+        bot.complete("001-alpha", {"fix.txt": "fixed\n"})
+    push_as_an_executor(bot)
+    if with_pull and not repaired:
+        bot.github.open_pr("001-alpha", title="theirs")
+    written, pulls = bot.record_file().read_bytes(), json.dumps(bot.github.prs)
+
+    bot.refused("remote-changed", "deliver", "--spec", "001-alpha")
+
+    bot.github.handle(["pr", "list"], None)
+    assert bot.record_file().read_bytes() == written and bot.github.updates == 0
+    assert [pr["title"] for pr in bot.github.prs.values()] == [pr["title"] for pr in json.loads(pulls).values()]
+    bot.confirm("pushed", text="內容正確")
+    out = bot.ok("deliver", "--spec", "001-alpha")
+    assert out["head"] == bot.git("rev-parse", "HEAD")
+    assert "pushed：內容正確" in bot.github.prs[out["pr"]]["body"]
+    assert "pushed" not in bot.conditions()
+    bot.ok("deliver", "--spec", "001-alpha")
+
+
+def test_the_consent_to_a_commit_that_was_sent_holds_for_that_commit(bot):
+    bot.ok("handover")
+    bot.complete("001-alpha")
+    push_as_an_executor(bot)
+    bot.confirm("pushed")
+    repair(bot, "修正換行")
+    bot.complete("001-alpha", {"fix.txt": "fixed\n"})
+    bot.refused("remote-changed", "deliver", "--spec", "001-alpha")
+    push_as_an_executor(bot)
+    bot.refused("remote-changed", "deliver", "--spec", "001-alpha")
+    bot.confirm("pushed")
+    bot.ok("deliver", "--spec", "001-alpha")
+
+
+def test_documents_that_an_executor_sent_need_the_maintainer(bot):
+    hand_over_documents(bot, {ALPHA: "# Feature Specification: one\n"})
+    branch = bot.ok("docs")["branch"]
+    push_as_an_executor(bot, branch)
+    bot.refused("remote-changed", "deliver", "--docs")
+    bot.confirm("pushed", "docs")
+    bot.ok("deliver", "--docs")
 
 
 def test_deliver_checks_for_secrets_before_anything_leaves(bot):
@@ -1960,6 +2041,21 @@ def test_interrupted_giving_up_of_a_spec_is_taken_up_again(bot, words, after, st
     drop(bot, question)
     assert_given_up(bot, head, 1 if state is delivered else None)
     assert bot.ok("status")["action"] == "final-report"
+
+
+def test_a_spec_whose_delivery_was_interrupted_can_be_given_up(bot):
+    finished(bot)
+    bot.interrupt("create", after=True)
+    with pytest.raises(Interrupted):
+        bot.run("deliver", "--spec", "001-alpha")
+    withdraw(bot)
+    bot.ok("handover")
+    question = bot.answered("spec-change", text="放下")
+    drop(bot, question, "pr-open")
+    bot.github.prs[1]["state"] = "CLOSED"
+    head = bot.git("rev-parse", "HEAD")
+    drop(bot, question)
+    assert_given_up(bot, head, 1)
 
 
 def test_a_handover_completes_what_an_interruption_left(bot):
