@@ -24,8 +24,8 @@ description: "sdd-drive 瘦身為判定與驗收的任務清單"
 
 **Purpose**: 先移除 FR-020 的功能，之後的任務在較小的腳本上進行
 
-- [ ] T001 刪除 `tests/unit/test_sdd_drive_batches.py`
-- [ ] T002 刪除 `tests/unit/fixtures/sdd_drive/fake_claude.py`
+- [X] T001 刪除 `tests/unit/test_sdd_drive_batches.py`
+- [X] T002 刪除 `tests/unit/fixtures/sdd_drive/fake_claude.py`
 - [X] T003 [P] 在 `claude/skills/sdd-drive/scripts/sdd_drive.py` 移除 driver、`run`、`watch`、`cancel`、`finalize`、`brief`、`batch-start`、`batch-end`、`_drive`、用量探測、自動接續、`batches.json` 與 `plan-handover.json` 的讀寫，以及環境變數 `SDD_DRIVE_CLAUDE`、`SDD_DRIVE_TEST_TIMING`、`SDD_DRIVE_SCRIPT`（contracts/cli.md 開頭）；保留之後沿用的驗收、判定與 plan-input 函式
 
 ---
