@@ -40,9 +40,9 @@ description: "027-sdd-init-update-rules 的工作清單"
 
 **Independent Test**: [quickstart.md](./quickstart.md) 情境 1、2、5。
 
-- [ ] T006 [P] [US1] 依 [contracts/skills.md](./contracts/skills.md) 的「共同規則」、「`/sdd-init`」與「跨平台的處理」，以英文改寫 `claude/skills/sdd-init/SKILL.md`：完整步驟寫在本檔，不引用另一個 skill；保留 `disable-model-invocation: true`、description 結尾的 `Started only by the maintainer with /sdd-init.` 與現有的 `## Before you start` 段落；刪除 `## Agent differences`；不接受參數，輸入 `remove` 時說明沒有移除功能（research R2、R4、R6、R7、R10）
-- [ ] T007 [P] [US1] 依 [contracts/skills.md](./contracts/skills.md) 的「README」一節，以繁體中文改寫 `claude/skills/sdd-init/README.md`
-- [ ] T008 [P] [US1] 刪除 `claude/skills/sdd-init/scripts/sdd_init.py`（連同該資料夾內未追蹤的 `__pycache__/`）
+- [X] T006 [P] [US1] 依 [contracts/skills.md](./contracts/skills.md) 的「共同規則」、「`/sdd-init`」與「跨平台的處理」，以英文改寫 `claude/skills/sdd-init/SKILL.md`：完整步驟寫在本檔，不引用另一個 skill；保留 `disable-model-invocation: true`、description 結尾的 `Started only by the maintainer with /sdd-init.` 與現有的 `## Before you start` 段落；刪除 `## Agent differences`；不接受參數，輸入 `remove` 時說明沒有移除功能（research R2、R4、R6、R7、R10）
+- [X] T007 [P] [US1] 依 [contracts/skills.md](./contracts/skills.md) 的「README」一節，以繁體中文改寫 `claude/skills/sdd-init/README.md`
+- [X] T008 [P] [US1] 刪除 `claude/skills/sdd-init/scripts/sdd_init.py`（連同該資料夾內未追蹤的 `__pycache__/`）
 
 **Checkpoint**: `claude/skills/sdd-init/` 只剩 `SKILL.md` 與 `README.md`。
 
@@ -54,9 +54,9 @@ description: "027-sdd-init-update-rules 的工作清單"
 
 **Independent Test**: [quickstart.md](./quickstart.md) 情境 3、4。
 
-- [ ] T009 [P] [US2] 依 [contracts/skills.md](./contracts/skills.md) 的「共同規則」、「`/sdd-update`」與「跨平台的處理」及 [data-model.md](./data-model.md) 的兩張表，以英文改寫 `claude/skills/sdd-update/SKILL.md`：完整步驟寫在本檔，不引用另一個 skill；保留 `disable-model-invocation: true`、description 結尾的 `Started only by the maintainer with /sdd-update.` 與現有的 `## Before you start` 段落；刪除 `## Agent differences`；不接受參數（research R3、R4、R5、R6、R7、R10、R11）
-- [ ] T010 [P] [US2] 依 [contracts/skills.md](./contracts/skills.md) 的「README」一節，以繁體中文改寫 `claude/skills/sdd-update/README.md`
-- [ ] T011 [P] [US2] 刪除 `claude/skills/sdd-update/scripts/sdd_update.py`（連同該資料夾內未追蹤的 `__pycache__/`）
+- [X] T009 [P] [US2] 依 [contracts/skills.md](./contracts/skills.md) 的「共同規則」、「`/sdd-update`」與「跨平台的處理」及 [data-model.md](./data-model.md) 的兩張表，以英文改寫 `claude/skills/sdd-update/SKILL.md`：完整步驟寫在本檔，不引用另一個 skill；保留 `disable-model-invocation: true`、description 結尾的 `Started only by the maintainer with /sdd-update.` 與現有的 `## Before you start` 段落；刪除 `## Agent differences`；不接受參數（research R3、R4、R5、R6、R7、R10、R11）
+- [X] T010 [P] [US2] 依 [contracts/skills.md](./contracts/skills.md) 的「README」一節，以繁體中文改寫 `claude/skills/sdd-update/README.md`
+- [X] T011 [P] [US2] 刪除 `claude/skills/sdd-update/scripts/sdd_update.py`（連同該資料夾內未追蹤的 `__pycache__/`）
 
 **Checkpoint**: `claude/skills/sdd-update/` 只剩 `SKILL.md` 與 `README.md`。
 
