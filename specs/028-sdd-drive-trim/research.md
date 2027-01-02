@@ -113,3 +113,11 @@
 
 - **Decision**: 只改會因本功能而停擺或失效的部分：`grill()`、`dispatch`、`plan-input` 的行動與紅線，以及 `sdd-watch` 與 `SOUL.md` 對應的文字。列出自行決定的事項、依類別決定合併等，全部留給 030。
 - **Rationale**: `specs/030-bot-supervision-trim` FR-020 規定它處理 bot 一側；但合併後 bot 就會使用新的 `sdd_drive.py`，所以介面必須同時相容。
+
+## R14. 實作時的決定
+
+- `git_head` 搬入後改經 `run_cmd` 執行：既有測試規定 `sdd_drive.py` 的所有程序都經過它。指令與回傳值不變。
+- `plan-input.md` 是 symlink 或資料夾時不算一般檔案，plan 的工作說明不加 `## Input for the plan`；沿用原本「不是一般檔案就不使用」的認定。
+- `supervise dispatch` 的 `--model`、`--reason` 都是必填：事件欄位不變，漏給會讓紀錄少掉模型與理由。
+- 維護者自己在 `main` 完成的 spec，bot 現在會先測試、再做對照檢查，接著 `sync` 回 `main`，才算已合併。這是移除既有基準（R4）的結果，流程不需要新的程式。
+- `specs/022-bot-supervision/contracts/cli.md` 仍列有 `plan-input` 行動。其他 spec 的文件不修改，所以「每個行動都有測試」的測試排除它，並註明由本功能移除。
