@@ -15,8 +15,8 @@
   預期：回合結束時，你改過的檔案沒有未提交的內容。
 - 不直接 commit 到 `main`；目前在 `main` 上時先開分支。
   預期：`git log main` 不會多出你直接提交的 commit。
-- 只在我明確要求時才 push。
-  預期：commit 後遠端沒有變化。
+- 只在我明確要求時才 push。例外：交給 Project Supervisor 監督的專案，由它依合併門檻 push 與合併；執行步驟的 agent 一律不 push。
+  預期：一般對話 commit 後遠端沒有變化；監督中的專案只有 bot 會 push。
 
 ## 規格驅動開發
 

@@ -14,16 +14,23 @@
 | `skills/sdd-watch/SKILL.md` | 監看專案的 skill |
 | `skills/sdd-watch/README.md` | 該 skill 的中文說明 |
 | `skills/sdd-watch/scripts/check.py` | 判斷是否需要喚醒 bot 的腳本 |
+| `skills/sdd-watch/scripts/supervise.py` | 監督的規則：紀錄、提問期限、合併門檻、push、PR、合併與回報 |
 
 ## 不會更動的檔案
 
 部署與移除都不會更動：
 
-- bot 的記憶與狀態：`MEMORY.md`、`memory/`、`state.json`。
+- bot 的記憶與狀態：`MEMORY.md`、`memory/`、`state.json`、`skills/sdd-watch/records/`（各專案的監督紀錄）。
 - bot 自己新增的 skill 與檔案。
 - Orca 的檔案：`AGENTS.md`、`CLAUDE.md`、`bot.json`。
 
 不要把這些檔案放進 `orca/project-supervisor/`；來源含記憶、狀態或 Orca 的檔案時，安裝會停止。
+
+## 專用工作目錄
+
+每個受監督的專案，bot 都在一個 clone 裡工作，名稱是 `<資料夾名稱>-bot`，放在專案資料夾旁邊。維護者的專案資料夾只會被讀取。
+
+這個 clone 不屬於部署的內容：安裝、更新與移除都不會碰它。監督結束後會保留；沒有任何監督進行中時，由維護者自行刪除。
 
 ## 略過與停止
 
