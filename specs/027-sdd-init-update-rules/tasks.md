@@ -24,11 +24,11 @@ description: "027-sdd-init-update-rules 的工作清單"
 
 **⚠️ CRITICAL**: 本階段完成前不開始任何 user story。
 
-- [ ] T001 [P] 刪除 `tests/unit/test_sdd_init.py`、`tests/unit/test_sdd_init_git.py`、`tests/unit/test_sdd_init_skill.py`、`tests/unit/test_sdd_update.py`、`tests/unit/test_sdd_update_skill.py`（research R9）
-- [ ] T002 [P] 刪除 `tests/integration/test_sdd_init_real.py`、`tests/integration/test_sdd_update_real.py`、`tests/e2e/test_cross_platform.py`、`tests/e2e/test_cross_platform_update.py`；`tests/e2e/` 的 `_common.py` 與 `test_setup_*.py` 保留
-- [ ] T003 [P] 在 `.github/workflows/ci.yml` 刪除 `cross-platform-produce` 與 `cross-platform` 兩個 job 及它們上方的註解，保留兩個平台的 `test` job（research R9）
-- [ ] T004 [P] 在 `tests/unit/test_sdd_skills_agents.py` 讓檢查用詞的項目不再涵蓋 `sdd-init` 與 `sdd-update`（包含 Agent differences、提問、變數、參數、`## Before you start` 與 `disable-model-invocation` 的檢查，以及相關的名稱與註解）；`test_both_agents_get_all_five_skills` 仍涵蓋五個 skill（research R9）
-- [ ] T005 在 `tests/conftest.py` 刪除只供 T001、T002 所刪測試使用的常數、函式、fixture（`sdd_init` 與 `sdd_update` 兩段）與 `network` 標記的 `pytest_configure`；每一項刪除前以搜尋確認 `tests/` 沒有其他使用者，`make_project`、`git_run`、`snapshot`、`write_tree` 等共用項目保留；完成後執行自動測試（依賴 T001、T002、T004）
+- [X] T001 [P] 刪除 `tests/unit/test_sdd_init.py`、`tests/unit/test_sdd_init_git.py`、`tests/unit/test_sdd_init_skill.py`、`tests/unit/test_sdd_update.py`、`tests/unit/test_sdd_update_skill.py`（research R9）
+- [X] T002 [P] 刪除 `tests/integration/test_sdd_init_real.py`、`tests/integration/test_sdd_update_real.py`、`tests/e2e/test_cross_platform.py`、`tests/e2e/test_cross_platform_update.py`；`tests/e2e/` 的 `_common.py` 與 `test_setup_*.py` 保留
+- [X] T003 [P] 在 `.github/workflows/ci.yml` 刪除 `cross-platform-produce` 與 `cross-platform` 兩個 job 及它們上方的註解，保留兩個平台的 `test` job（research R9）
+- [X] T004 [P] 在 `tests/unit/test_sdd_skills_agents.py` 讓檢查用詞的項目不再涵蓋 `sdd-init` 與 `sdd-update`（包含 Agent differences、提問、變數、參數、`## Before you start` 與 `disable-model-invocation` 的檢查，以及相關的名稱與註解）；`test_both_agents_get_all_five_skills` 仍涵蓋五個 skill（research R9）
+- [X] T005 在 `tests/conftest.py` 刪除只供 T001、T002 所刪測試使用的常數、函式、fixture（`sdd_init` 與 `sdd_update` 兩段）與 `network` 標記的 `pytest_configure`；每一項刪除前以搜尋確認 `tests/` 沒有其他使用者，`make_project`、`git_run`、`snapshot`、`write_tree` 等共用項目保留；完成後執行自動測試（依賴 T001、T002、T004）
 
 **Checkpoint**: 自動測試全部通過。
 

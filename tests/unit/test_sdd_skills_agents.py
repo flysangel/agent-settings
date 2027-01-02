@@ -1,4 +1,6 @@
-"""Rules the five SDD skills share so that Claude and agy behave the same (specs/020-sdd-skills-agy/contracts/skills.md).
+"""Rules the SDD skills share so that Claude and agy behave the same (specs/020-sdd-skills-agy/contracts/skills.md).
+
+The wording rules cover sdd-grill, sdd-rebuild and sdd-drive; the deployment check covers all five SDD skills.
 
 Every test reads the sources under claude/skills/; nothing is deployed and no model is started.
 """
@@ -12,6 +14,8 @@ import pytest
 from conftest import REPO_ROOT
 
 SKILLS = ("sdd-init", "sdd-update", "sdd-grill", "sdd-rebuild", "sdd-drive")
+# The skills whose wording is checked.
+WORDING_CHECKED = ("sdd-grill", "sdd-rebuild", "sdd-drive")
 SECTION = "## Agent differences"
 
 # Allowed only inside the Agent differences section.
@@ -44,7 +48,7 @@ def flat(text: str) -> str:
     return " ".join(text.split())
 
 
-@pytest.mark.parametrize("skill", SKILLS)
+@pytest.mark.parametrize("skill", WORDING_CHECKED)
 def test_has_one_agent_differences_table(skill):
     text = text_of(skill)
 
@@ -54,14 +58,14 @@ def test_has_one_agent_differences_table(skill):
     assert "`AskUserQuestion`" in section and "`ask_question`" in section
 
 
-@pytest.mark.parametrize("skill", SKILLS)
+@pytest.mark.parametrize("skill", WORDING_CHECKED)
 def test_tool_and_model_names_are_only_in_that_section(skill):
     _, rest = split_section(text_of(skill))
 
     assert TOOL_AND_MODEL_NAMES.findall(rest) == []
 
 
-@pytest.mark.parametrize("skill", SKILLS)
+@pytest.mark.parametrize("skill", WORDING_CHECKED)
 def test_skill_folders_are_only_in_that_section(skill):
     _, rest = split_section(text_of(skill))
 
@@ -72,17 +76,17 @@ def test_skill_folders_are_only_in_that_section(skill):
             assert re.search(r"\b(never|not|nor)\b", paragraph, re.IGNORECASE), paragraph
 
 
-@pytest.mark.parametrize("skill", SKILLS)
+@pytest.mark.parametrize("skill", WORDING_CHECKED)
 def test_an_empty_answer_falls_back_to_a_question_in_text(skill):
     assert QUESTION_RULE in flat(text_of(skill))
 
 
-@pytest.mark.parametrize("skill", SKILLS)
+@pytest.mark.parametrize("skill", WORDING_CHECKED)
 def test_the_only_claude_variable_is_the_skill_folder(skill):
     assert set(re.findall(r"\$\{CLAUDE_[^}]*\}?", text_of(skill))) <= {"${CLAUDE_SKILL_DIR}"}
 
 
-@pytest.mark.parametrize("skill", SKILLS)
+@pytest.mark.parametrize("skill", WORDING_CHECKED)
 def test_arguments_are_explained_where_they_are_used(skill):
     text = text_of(skill)
 
@@ -94,7 +98,7 @@ def test_arguments_are_explained_where_they_are_used(skill):
 # ------------------------------------------------------- only the maintainer starts them (US3)
 
 
-STARTED_BY_THE_MAINTAINER = ("sdd-init", "sdd-update", "sdd-rebuild", "sdd-drive")
+STARTED_BY_THE_MAINTAINER = ("sdd-rebuild", "sdd-drive")
 CONFIRMATION = "## Before you start"
 
 
@@ -104,7 +108,7 @@ def confirmation_of(skill: str) -> str:
     return text[start:text.index("\n## ", start + len(CONFIRMATION))]
 
 
-def test_the_confirmation_rule_is_the_same_in_all_four():
+def test_the_confirmation_rule_is_the_same_in_both():
     sections = {confirmation_of(skill) for skill in STARTED_BY_THE_MAINTAINER}
 
     assert len(sections) == 1
