@@ -1,7 +1,7 @@
-# Specification Quality Checklist: 高風險實作由另一家模型驗證並記錄
+# Specification Quality Checklist: bot 監督精簡
 
 **Purpose**: Validate specification completeness and quality before proceeding to planning
-**Created**: 2027-01-01
+**Created**: 2027-01-02
 **Feature**: [spec.md](../spec.md)
 
 ## Content Quality

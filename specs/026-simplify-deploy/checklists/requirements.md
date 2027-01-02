@@ -1,7 +1,7 @@
-# Specification Quality Checklist: 依任務複雜度切換 Claude 與 agy
+# Specification Quality Checklist: 部署工具精簡
 
 **Purpose**: Validate specification completeness and quality before proceeding to planning
-**Created**: 2027-01-01
+**Created**: 2027-01-02
 **Feature**: [spec.md](../spec.md)
 
 ## Content Quality
@@ -31,4 +31,4 @@
 
 ## Notes
 
-- 指令名稱、工具名稱與文件名稱是維護者直接使用的功能與對象，不是實作細節。
+- Items marked incomplete require spec updates before `/speckit-clarify` or `/speckit-plan`

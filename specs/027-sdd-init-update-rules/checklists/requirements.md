@@ -1,7 +1,7 @@
-# Specification Quality Checklist: bot 監督時每份 spec 使用新的 session
+# Specification Quality Checklist: sdd-init 與 sdd-update 改為純規則
 
 **Purpose**: Validate specification completeness and quality before proceeding to planning
-**Created**: 2027-01-01
+**Created**: 2027-01-02
 **Feature**: [spec.md](../spec.md)
 
 ## Content Quality
