@@ -24,9 +24,9 @@
 
 不要直接修改安裝後的檔案；要改就改本 repo 的來源，再重新部署。
 
-共用偏好只改 `claude/CLAUDE.md`。不要在本目錄新增 `rules/AGENTS.md`，否則同一個目標有兩個來源，部署工具會以錯誤停止。
+共用偏好只改 `claude/CLAUDE.md`。不要在本目錄新增 `rules/AGENTS.md`，否則同一個目標有兩個來源；這由 `tests/unit/test_repo_layout.py` 檢查，部署時不會檢查。
 
-安裝與更新只在 `PATH` 上有 `agy` 時部署這部分；安裝紀錄與備份放在 `~/.gemini/config/.agent-settings/`。
+安裝與更新只在 `PATH` 上有 `agy` 時部署這部分；安裝紀錄是 `~/.gemini/config/.agent-settings/manifest.json`。更新會覆蓋安裝後被改過的檔案並列出它們，不留備份；舊版留下的 `backups/` 與 `discarded/` 不會被更動。
 
 ## 誰算 worker
 

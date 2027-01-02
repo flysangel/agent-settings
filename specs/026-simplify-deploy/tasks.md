@@ -64,12 +64,12 @@
 
 ## Phase 4: Polish & Cross-Cutting Concerns
 
-- [ ] T010 [P] 修改 `README.md`：安裝與更新、衝突的處理、更新會覆蓋修改（bot 的修改先收回 repo）、結束碼、依 contracts/cli.md「README 的內容」的手動移除步驟、舊備份資料夾由維護者自行處理；刪除「從舊名稱 claude-settings 更新」、`--replace`、`remove` 與備份表格（research.md R15）；`tests/unit/test_sdd_drive_skill.py` 與 `tests/unit/test_claude_md.py` 讀取的段落維持原有內容
-- [ ] T011 [P] 修改 `tests/e2e/test_setup_sh.py`：刪除移除、取代與搬遷的情境及 `use_old_names` 的匯入；改為安裝、更新、覆蓋改過的檔案、agy 與 bot 衝突時各自處理、傳入參數回傳 1；保留缺少指令與無法連到 repo 的測試
-- [ ] T012 [P] 修改 `tests/e2e/test_setup_ps1.py`：與 T011 相同的情境
-- [ ] T013 [P] 修改 `agy/README.md`：更新安裝紀錄的說明（沒有備份）；兩個來源指向同一目標改由 `tests/unit/test_repo_layout.py` 檢查，不再是部署時停止
-- [ ] T014 [P] 修改 `orca/README.md`：衝突只限不是本工具安裝的檔案；bot 修改過的規則會被覆蓋並列出，要保留先收回 repo；同名 bot 超過一個時只有 bot 這一處停止；重建 bot 後執行一次安裝指令即可；刪除 `--replace`、`remove` 與備份說明
-- [ ] T015 在 `tests/conftest.py` 刪除 `OLD_ORIGIN`、`NEW_ORIGIN`、`Env` 的 `old_state`、`old_clone`、`make_old_install`、`make_old_clone`、`origin_of`，並在 `tests/e2e/_common.py` 刪除 `use_old_names`；其他測試共用的部分保留（在 T011、T012 之後）
+- [X] T010 [P] 修改 `README.md`：安裝與更新、衝突的處理、更新會覆蓋修改（bot 的修改先收回 repo）、結束碼、依 contracts/cli.md「README 的內容」的手動移除步驟、舊備份資料夾由維護者自行處理；刪除「從舊名稱 claude-settings 更新」、`--replace`、`remove` 與備份表格（research.md R15）；`tests/unit/test_sdd_drive_skill.py` 與 `tests/unit/test_claude_md.py` 讀取的段落維持原有內容
+- [X] T011 [P] 修改 `tests/e2e/test_setup_sh.py`：刪除移除、取代與搬遷的情境及 `use_old_names` 的匯入；改為安裝、更新、覆蓋改過的檔案、agy 與 bot 衝突時各自處理、傳入參數回傳 1；保留缺少指令與無法連到 repo 的測試
+- [X] T012 [P] 修改 `tests/e2e/test_setup_ps1.py`：與 T011 相同的情境
+- [X] T013 [P] 修改 `agy/README.md`：更新安裝紀錄的說明（沒有備份）；兩個來源指向同一目標改由 `tests/unit/test_repo_layout.py` 檢查，不再是部署時停止
+- [X] T014 [P] 修改 `orca/README.md`：衝突只限不是本工具安裝的檔案；bot 修改過的規則會被覆蓋並列出，要保留先收回 repo；同名 bot 超過一個時只有 bot 這一處停止；重建 bot 後執行一次安裝指令即可；刪除 `--replace`、`remove` 與備份說明
+- [X] T015 在 `tests/conftest.py` 刪除 `OLD_ORIGIN`、`NEW_ORIGIN`、`Env` 的 `old_state`、`old_clone`、`make_old_install`、`make_old_clone`、`origin_of`，並在 `tests/e2e/_common.py` 刪除 `use_old_names`；其他測試共用的部分保留（在 T011、T012 之後）
 
 ---
 

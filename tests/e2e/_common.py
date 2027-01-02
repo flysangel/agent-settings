@@ -74,12 +74,6 @@ def commit_change(repo: Path, rel: str, content: str) -> None:
     git(repo, "commit", "--quiet", "-m", "change")
 
 
-def use_old_names(home: Path) -> None:
-    """Give an installed home the folder names used before the project was renamed (spec 016)."""
-    (home / ".agent-settings").rename(home / ".claude-settings")
-    (home / ".claude" / ".agent-settings").rename(home / ".claude" / ".claude-settings")
-
-
 def base_env(home: Path, repo: Path | None, agy: bool = False) -> dict[str, str]:
     """The environment for a setup script. agy is not installed unless asked for, whatever this machine has."""
     env = dict(os.environ)
