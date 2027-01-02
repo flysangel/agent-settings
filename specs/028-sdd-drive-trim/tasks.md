@@ -21,8 +21,8 @@ T001 到 T007 每一個完成時，全部測試 MUST 通過：`uv run --with pyt
 
 **目的**：讓 `sdd-drive` 不再依賴 `sdd-grill`，並先移除會擋住後續修改的用詞檢查。
 
-- [ ] T001 [P] 依 research R1：在 `claude/skills/sdd-drive/scripts/sdd_drive.py` 直接定義從 `sdd_grill.py` 搬來的函式與常數，刪除 `neighbour_path`、`load_grill`、`G()` 與 `dependency`；`orca/project-supervisor/skills/sdd-watch/scripts/supervise.py` 刪除 `grill()` 改由 `drive()` 取用，`drive()` 只在 `sdd_drive.py` 無法載入時回報 `dependency`；`tests/unit/test_sdd_secret_patterns.py` 也涵蓋 `sdd_drive.py`；`tests/conftest.py` 的 bot 不再部署 `sdd-grill`；修改 `tests/unit/test_sdd_drive.py`、`tests/unit/test_supervise.py`、`tests/unit/test_supervise_git.py`、`tests/unit/test_orca_bot.py` 中依賴舊行為的測試（缺少 `sdd-grill` 不再是 `dependency`）
-- [ ] T002 [P] 依 research R12：刪除 `tests/unit/test_sdd_drive_skill.py`，並從 `tests/unit/test_sdd_skills_agents.py` 的 `WORDING_CHECKED` 移除 `sdd-drive`（部署檢查仍涵蓋它）
+- [X] T001 [P] 依 research R1：在 `claude/skills/sdd-drive/scripts/sdd_drive.py` 直接定義從 `sdd_grill.py` 搬來的函式與常數，刪除 `neighbour_path`、`load_grill`、`G()` 與 `dependency`；`orca/project-supervisor/skills/sdd-watch/scripts/supervise.py` 刪除 `grill()` 改由 `drive()` 取用，`drive()` 只在 `sdd_drive.py` 無法載入時回報 `dependency`；`tests/unit/test_sdd_secret_patterns.py` 也涵蓋 `sdd_drive.py`；`tests/conftest.py` 的 bot 不再部署 `sdd-grill`；修改 `tests/unit/test_sdd_drive.py`、`tests/unit/test_supervise.py`、`tests/unit/test_supervise_git.py`、`tests/unit/test_orca_bot.py` 中依賴舊行為的測試（缺少 `sdd-grill` 不再是 `dependency`）
+- [X] T002 [P] 依 research R12：刪除 `tests/unit/test_sdd_drive_skill.py`，並從 `tests/unit/test_sdd_skills_agents.py` 的 `WORDING_CHECKED` 移除 `sdd-drive`（部署檢查仍涵蓋它）
 
 **Checkpoint**：全部測試通過。
 

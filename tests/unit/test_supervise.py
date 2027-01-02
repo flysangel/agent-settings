@@ -117,15 +117,17 @@ def test_commands_need_a_handed_over_project(bot):
     assert record_bytes(bot) == stopped
 
 
-def test_missing_deployed_skills_is_a_dependency_error(bot):
-    skills = Path(os.environ["HOME"]) / ".claude" / "skills"
-    for name in ("sdd-grill", "sdd-drive"):
-        away = skills.parent / f"{name}-away"
-        (skills / name).rename(away)
+def test_a_missing_or_broken_sdd_drive_is_a_dependency_error(bot):
+    script = Path(os.environ["HOME"]) / ".claude" / "skills" / "sdd-drive" / "scripts" / "sdd_drive.py"
+    good = script.read_bytes()
+    for content in (None, b"raise RuntimeError\n"):
+        script.unlink()
+        if content is not None:
+            script.write_bytes(content)
         result = bot.run("handover")
-        assert (result.code, result.out.get("reason")) == (3, "dependency"), name
+        assert (result.code, result.out.get("reason")) == (3, "dependency"), content
         assert not list(bot.records.glob("*.jsonl"))
-        away.rename(skills / name)
+        script.write_bytes(good)
     bot.ok("handover")
 
 

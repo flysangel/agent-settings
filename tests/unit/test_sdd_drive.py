@@ -41,6 +41,8 @@ def drive_module():
     spec = importlib.util.spec_from_file_location("sdd_drive_under_test", SCRIPT)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    # The script no longer has these two; the test files not changed yet still call them (028 T003 removes this).
+    module.load_grill = module.G = lambda: module
     return module
 
 
@@ -247,7 +249,6 @@ def head_of(root: Path) -> str:
 
 
 def hash_of(module, root: Path, spec: str) -> str:
-    module.load_grill()
     return module.tasks_hash(root, spec)
 
 
@@ -473,22 +474,13 @@ def test_non_ascii_is_kept_as_is(drive_module, tmp_path):
     assert "\\u" not in out
 
 
-def copy_skill_without_grill(tmp_path: Path) -> Path:
+def test_the_script_needs_no_other_skill(tmp_path):
+    root = make_project(tmp_path, specs={"001-alpha": {}})
     skills = tmp_path / "skills-copy"
     shutil.copytree(SCRIPT.parent.parent, skills / "sdd-drive", ignore=shutil.ignore_patterns("__pycache__"))
-    return skills / "sdd-drive" / "scripts" / "sdd_drive.py"
-
-
-@pytest.mark.parametrize("argv", [["status"], START, FINISH, ["abandon", "--id", "1"],
-                                  TEST, ["keep-plan", "--spec", "001-alpha"], ["clear"]])
-def test_missing_sdd_grill_is_dependency_for_every_command(tmp_path, argv):
-    root = make_project(tmp_path, specs={"001-alpha": {}})
-    script = copy_skill_without_grill(tmp_path)
-    done = drive_real(root, *argv, script=script)
-    assert done.returncode == 3, done.stdout
-    data = json.loads(done.stdout.decode("utf-8"))
-    assert data["reason"] == "dependency"
-    assert data["error"] in done.stderr.decode("utf-8")
+    done = drive_real(root, "status", script=skills / "sdd-drive" / "scripts" / "sdd_drive.py")
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout.decode("utf-8"))["next"]["action"] == "start"
 
 
 def test_real_script_runs_through_uv(tmp_path):
@@ -567,7 +559,6 @@ def test_own_dir_ignores_entries_that_vanish_while_it_is_read(drive_module, tmp_
             yield folder / "open-step.json"
 
     monkeypatch.setattr(Path, "iterdir", iterdir_with_ghosts)
-    drive_module.load_grill()
     assert drive_module.own_dir_state(root) == "ours"
     assert status(drive_module, root)["own_dir"] == "ours"
 
@@ -577,7 +568,6 @@ def test_own_dir_stays_ours_while_state_is_rewritten(drive_module, tmp_path):
     import threading
 
     root = make_project(tmp_path, specs={"001-alpha": {}})
-    drive_module.load_grill()
     state = drive_module.empty_state([])
     drive_module.save_state(root, state)
     stop = threading.Event()
@@ -602,7 +592,6 @@ def test_state_reads_and_writes_wait_out_windows_sharing_violations(drive_module
     """Windows refuses to replace an open file and to open a file being replaced; both sides retry briefly."""
     root = make_project(tmp_path, specs={"001-alpha": {}})
     m = drive_module
-    m.load_grill()
     m.save_state(root, m.empty_state([]))
     monkeypatch.setattr(m, "WINDOWS", True)
     failures = {"replace": 3, "read": 3}
@@ -653,7 +642,6 @@ def test_state_write_replaces_through_a_temporary_file(drive_module, tmp_path, m
     root = make_project(tmp_path, specs={"001-alpha": {}})
     write_state(root, blank_state())
     before = state_file(root).read_bytes()
-    drive_module.load_grill()
 
     def broken(src, dst):
         raise OSError(28, "No space left on device")
@@ -714,7 +702,6 @@ def test_script_never_reads_the_lock_file_while_it_is_held(drive_module, tmp_pat
     """On Windows a locked byte range cannot be read; the fingerprint, the tree hashes and status must skip it."""
     root = make_project(tmp_path, specs={"001-alpha": {"plan": True, "tasks": (1, 1)}})
     write_state(root, blank_state(attempts=[attempt(1, phase="implement")]))
-    drive_module.load_grill()
     with hold_lock(root):
         assert (root / LOCK_REL).is_file()
         (root / "specs" / "001-alpha" / "dirty.txt").write_bytes(b"x")
@@ -751,7 +738,6 @@ class FakeMsvcrt:
 def test_windows_lock_branch(drive_module, tmp_path, monkeypatch):
     """Elsewhere FakeMsvcrt stands in for msvcrt; on Windows the real one is used."""
     m = drive_module
-    m.load_grill()
     root = make_project(tmp_path, specs={"001-alpha": {}})
     fake = FakeMsvcrt()
     if os.name != "nt":
@@ -796,7 +782,6 @@ def test_status_does_not_create_the_lock(drive_module, tmp_path):
 
 @pytest.fixture
 def m(drive_module):
-    drive_module.load_grill()
     return drive_module
 
 
@@ -2206,7 +2191,6 @@ def test_a_changed_branch_is_restored_by_the_next_start(m, tmp_path):
 
 def test_own_folder_check_retries_a_gitignore_being_replaced_on_windows(drive_module, tmp_path, monkeypatch):
     m = drive_module
-    m.load_grill()
     root = make_project(tmp_path, specs={"001-alpha": {}})
     write_state(root, blank_state())
     real_read_bytes = Path.read_bytes

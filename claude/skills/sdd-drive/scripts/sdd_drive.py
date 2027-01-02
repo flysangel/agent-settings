@@ -30,7 +30,6 @@ Nothing runs when this file is imported.
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import json
 import os
 import re
@@ -46,49 +45,6 @@ from pathlib import Path
 EXIT_OK = 0
 EXIT_FAILED = 1
 EXIT_STATE = 3
-
-# ------------------------------------------------------------------ neighbour
-
-_cache: dict[str, object] = {}
-
-
-def neighbour_path() -> Path:
-    """<this file>/../../../sdd-grill/scripts/sdd_grill.py, in the repository and once installed."""
-    return Path(os.path.abspath(__file__)).parents[2] / "sdd-grill" / "scripts" / "sdd_grill.py"
-
-
-def load_grill():
-    """sdd-grill's script as a module, or None when it is missing or fails to load."""
-    if "grill" in _cache:
-        return _cache["grill"]
-    path = neighbour_path()
-    if not path.is_file():
-        return None
-    loaded = sys.modules.get("sdd_grill")
-    loaded_file = getattr(loaded, "__file__", None)
-    if loaded_file:
-        try:
-            if os.path.samefile(loaded_file, path):
-                _cache["grill"] = loaded
-                return loaded
-        except OSError:
-            pass
-    name = "sdd_grill" if "sdd_grill" not in sys.modules else f"_sdd_drive_sdd_grill_{id(path)}"
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    try:
-        spec.loader.exec_module(module)
-    except BaseException:
-        sys.modules.pop(name, None)
-        return None
-    _cache["grill"] = module
-    return module
-
-
-def G():
-    return _cache["grill"]
-
 
 # ------------------------------------------------------------------ constants
 
@@ -117,6 +73,8 @@ FEATURE_JSON = ".specify/feature.json"
 PLAN_TEMPLATE = ".specify/templates/plan-template.md"
 TASKS_TEMPLATE = ".specify/templates/tasks-template.md"
 CONSTITUTION = ".specify/memory/constitution.md"
+SPECS_DIR = "specs"
+PLAN_INPUT_NAME = "plan-input.md"
 
 SECRET_TEXT = "(not shown: looks like a secret)"
 SECRET_PATH = "(not shown)"
@@ -141,8 +99,12 @@ TIME_FORM = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 HASH_FORM = re.compile(r"^sha256:[0-9a-f]{64}$")
 HEAD_FORM = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 TASK_ID = re.compile(r"^T\d{3,}$")
-SPEC_PREFIX = re.compile(r"^(?:\d{8}-\d{6}|\d{3,})-")  # the same prefixes as sdd-grill's spec_number
+SPEC_PREFIX = re.compile(r"^(?:\d{8}-\d{6}|\d{3,})-")  # the same prefixes as spec_number
 TASK_LINE = re.compile(r"^\s*- \[( |x|X)\] (T\d{3,})\b")
+TIMESTAMP_PREFIX = re.compile(r"^(\d{8}-\d{6})-")
+SEQUENTIAL_PREFIX = re.compile(r"^(\d{3,})-")
+CHECKLIST_ITEM = re.compile(r"\s*- \[([ xX])\](.*)")
+LINE_BREAK = re.compile(r"\r\n|\r|\n")
 PLACEHOLDER_COMMANDS = ("n/a", "none", "tbd")
 
 STATE_KEYS = ("tool", "schema", "attempts", "baseline", "baseline_reset", "tests")
@@ -176,7 +138,6 @@ USAGE = (
     " | abandon --id <n> | test --spec <dir> --agent claude|agy | keep-plan --spec <dir> | clear"
 )
 MESSAGES = {
-    "dependency": "sdd-drive needs the sdd-grill skill installed next to it",
     "speckit-missing": "Spec Kit is not set up in this project; run /sdd-init first",
     "speckit-incomplete": "Spec Kit in this project lacks skills sdd-drive needs ({}); run /sdd-update",
     "no-specs": "there is no spec under specs/",
@@ -214,7 +175,7 @@ class Failure(Exception):
 def fail(reason: str, *args, code: int | None = None, **fields) -> Failure:
     message = MESSAGES[reason].format(*args) if args else MESSAGES[reason]
     if code is None:
-        code = EXIT_STATE if reason in ("dependency", "speckit-missing", "speckit-incomplete", "no-specs",
+        code = EXIT_STATE if reason in ("speckit-missing", "speckit-incomplete", "no-specs",
                                         "state-unreadable") else EXIT_FAILED
     return Failure(reason, message, code, **fields)
 
@@ -238,7 +199,37 @@ def parse_ts(text: str) -> float:
     return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
 
 
+# ------------------------------------------------------------------- secrets
+
+# A safety net, not a replacement for the skill's instructions.
+SECRET_PATTERNS = [
+    re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"),
+    re.compile(r"(?<![A-Za-z0-9])ghp_[A-Za-z0-9]{20,}"),
+    re.compile(r"(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{20,}"),
+    re.compile(r"(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}"),
+    re.compile(r"(?<![A-Za-z0-9])xox[abpr]-[A-Za-z0-9-]{10,}"),
+    re.compile(r"(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}"),
+    # A URL with a user and a password. The scheme is the whole run of scheme characters before "://" and holds a
+    # letter; starting only where that run starts scans a long run once, not once per character.
+    re.compile(r"(?<![A-Za-z0-9+.-])[0-9+.-]*[A-Za-z][A-Za-z0-9+.-]*://[^\s/:@]+:[^\s/@]+@"),
+    re.compile(r"(?i)(?<![A-Za-z])(password|secret|token|api[_-]?key)\s*[=:]\s*\S"),
+]
+
+
+def looks_like_secret(text: str) -> bool:
+    return any(pattern.search(text) for pattern in SECRET_PATTERNS)
+
+
 # ----------------------------------------------------------------- utilities
+
+
+def normalize_newlines(data: bytes) -> bytes:
+    return data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+
+
+def content_hash(data: bytes) -> str:
+    """SHA-256 of the content with CRLF and CR turned into LF, so both platforms agree."""
+    return hashlib.sha256(normalize_newlines(data)).hexdigest()
 
 
 def dumps(data) -> bytes:
@@ -246,7 +237,7 @@ def dumps(data) -> bytes:
 
 
 def secret(text: str) -> bool:
-    return G().looks_like_secret(text)
+    return looks_like_secret(text)
 
 
 def clean_text(text: str | None, limit: int | None = None) -> str | None:
@@ -278,12 +269,12 @@ def sha(data: bytes) -> str:
 def file_sha(path: Path) -> str | None:
     if not path.is_file():
         return None
-    return "sha256:" + G().content_hash(path.read_bytes())
+    return "sha256:" + content_hash(path.read_bytes())
 
 
 def read_text(path: Path) -> str | None:
     try:
-        return G().normalize_newlines(path.read_bytes()).decode("utf-8", errors="replace")
+        return normalize_newlines(path.read_bytes()).decode("utf-8", errors="replace")
     except OSError:
         return None
 
@@ -333,6 +324,92 @@ def run_cmd(args: list[str], root: Path, **kwargs) -> subprocess.CompletedProces
     return subprocess.run(args, cwd=root, capture_output=True, stdin=subprocess.DEVNULL, **kwargs)
 
 
+# ---------------------------------------------------------------- plan input
+
+PLAN_ITEM = re.compile(r"[-*][ \t]+\[(not-a-)?constraint\][ \t]+(.*)", re.IGNORECASE | re.ASCII)
+PLAN_LABEL = re.compile(r"[-*][ \t]+\[(not-a-)?constraint\]", re.IGNORECASE | re.ASCII)
+
+
+def plan_label(item: dict) -> str:
+    return "constraint" if item["constraint"] else "not-a-constraint"
+
+
+def plan_item_hash(item: dict) -> str:
+    text = f"{plan_label(item)}\n{item['text']}"
+    return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def after_comments(line: str) -> str | None:
+    """What follows the comments a line starts with, without surrounding spaces; None when one stays open."""
+    while line.startswith("<!--"):
+        _, closed, line = line.partition("-->")
+        if not closed:
+            return None
+        line = line.strip()
+    return line
+
+
+def parse_plan_input(data: bytes) -> tuple[list[dict], dict | None]:
+    """(items, None), or ([], problem). A secret anywhere, comments included, comes before a line that is no item."""
+    try:
+        lines = normalize_newlines(data).decode("utf-8-sig").split("\n")
+    except UnicodeDecodeError:
+        return [], {"code": "encoding", "line": None}
+    for number, line in enumerate(lines, 1):
+        if looks_like_secret(line):
+            return [], {"code": "secret", "line": number}
+    found: list[tuple[int, dict]] = []
+    bad: int | None = None
+    comment: int | None = None
+    current: dict | None = None
+    for number, line in enumerate(lines, 1):
+        if comment is not None or line.startswith("<!--"):
+            current = None
+            if comment is not None:
+                if "-->" not in line:
+                    continue
+                line = line.partition("-->")[2].strip()
+            rest = after_comments(line)
+            comment = number if rest is None else None
+            if rest and bad is None:
+                bad = number
+            continue
+        if current is not None and line.startswith("  ") and line.strip() and not PLAN_LABEL.match(line.strip()):
+            current["text"] += " " + line.strip()
+            continue
+        current = None
+        if not line.strip() or line.startswith("#"):
+            continue
+        match = PLAN_ITEM.fullmatch(line)
+        if match and match.group(2).strip():
+            current = {"constraint": match.group(1) is None, "text": match.group(2).strip()}
+            found.append((number, current))
+        elif bad is None:
+            bad = number
+    for number, item in found:
+        if looks_like_secret(item["text"]):
+            return [], {"code": "secret", "line": number}
+    if bad is None:
+        bad = comment
+    if bad is not None:
+        return [], {"code": "line", "line": bad}
+    items: list[dict] = []
+    for _, item in found:
+        if item not in items:
+            items.append(item)
+    return items, None
+
+
+def read_plan_input(folder: Path) -> tuple[list[dict], dict | None]:
+    """The items of the plan-input.md in a spec folder, or its problem. A missing file has no items."""
+    path = folder / PLAN_INPUT_NAME
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        return [], {"code": "not-regular", "line": None}
+    if not path.exists():
+        return [], None
+    return parse_plan_input(path.read_bytes())
+
+
 # ------------------------------------------------------------ own folder
 
 
@@ -364,7 +441,7 @@ def own_dir_state(root: Path) -> str:
         if entry.name not in OWN_FILES and not TEMP_FILE.match(entry.name):
             return "conflict"
     gitignore = folder / GITIGNORE_NAME
-    if gitignore.exists() and G().normalize_newlines(shared(gitignore.read_bytes)) != OWN_GITIGNORE.encode("utf-8"):
+    if gitignore.exists() and normalize_newlines(shared(gitignore.read_bytes)) != OWN_GITIGNORE.encode("utf-8"):
         return "conflict"
     return "ours"
 
@@ -833,8 +910,18 @@ def git_ok(root: Path, *args: str) -> bool:
     return run_cmd(["git", *args], root).returncode == 0
 
 
+def git_head(root: Path) -> str | None:
+    """The commit HEAD points at; None outside a git repository, without commits, or without git."""
+    try:
+        done = run_cmd(["git", "rev-parse", "--verify", "--quiet", "HEAD"], root, text=True, encoding="utf-8")
+    except OSError:
+        return None
+    head = done.stdout.strip()
+    return head if done.returncode == 0 and head else None
+
+
 def head(root: Path) -> str | None:
-    return G().git_head(root)
+    return git_head(root)
 
 
 def current_branch(root: Path) -> str | None:
@@ -894,7 +981,7 @@ def worktree_fingerprint(root: Path) -> str | None:
     digest = hashlib.sha256()
     for code, path in sorted(status_entries(root)):
         target = root / path
-        content = G().content_hash(target.read_bytes()) if target.is_file() else "absent"
+        content = content_hash(target.read_bytes()) if target.is_file() else "absent"
         digest.update(f"{code}\0{content}\0".encode("utf-8"))
         digest.update(hashlib.sha256(path.encode("utf-8")).digest())
     return "sha256:" + digest.hexdigest()
@@ -978,7 +1065,7 @@ def protected_hashes(root: Path) -> dict[str, str | None]:
     if specs.is_dir():
         for folder in sorted(specs.iterdir()):
             if folder.is_dir():
-                for name in ("spec.md", G().PLAN_INPUT_NAME):
+                for name in ("spec.md", PLAN_INPUT_NAME):
                     paths[f"specs/{folder.name}/{name}"] = folder / name
                 found += checklist_files(root, folder.name)[0]
     bases = [root / d for d in PROTECTED_DIRS]
@@ -1048,11 +1135,25 @@ def tree_hashes(root: Path, git: bool) -> dict[str, str]:
 # --------------------------------------------------------------- spec state
 
 
+def spec_folders(root: Path) -> list[str]:
+    """Names of the folders directly under specs/ that hold a spec.md, sorted by name."""
+    specs = root / SPECS_DIR
+    if not specs.is_dir():
+        return []
+    return sorted(p.name for p in specs.iterdir() if p.is_dir() and (p / "spec.md").is_file())
+
+
+def spec_number(name: str) -> str | None:
+    """The number a spec folder name starts with: a timestamp, three or more digits, or None."""
+    match = TIMESTAMP_PREFIX.match(name) or SEQUENTIAL_PREFIX.match(name)
+    return match.group(1) if match else None
+
+
 def spec_dirs(root: Path) -> list[str]:
-    names = [n for n in G().spec_folders(root) if G().spec_number(n) is not None]
+    names = [n for n in spec_folders(root) if spec_number(n) is not None]
 
     def key(name: str):
-        number = G().spec_number(name)
+        number = spec_number(name)
         return (int(number.replace("-", "")), name)
 
     return sorted(names, key=key)
@@ -1158,7 +1259,7 @@ class Context:
     def plan_input(self, spec: str) -> tuple[list[dict], dict | None]:
         """The items of the spec's plan-input.md, or its problem."""
         if spec not in self._inputs:
-            self._inputs[spec] = G().read_plan_input(self.root / "specs" / spec)
+            self._inputs[spec] = read_plan_input(self.root / "specs" / spec)
         return self._inputs[spec]
 
     def unapplied(self, spec: str) -> list[dict]:
@@ -1170,7 +1271,7 @@ class Context:
         if self.applied is None and not self.frozen and spec in self.state["baseline"]:
             return []
         record = (self.applied or {"specs": {}})["specs"].get(spec, {"applied": [], "kept": []})
-        return [i for i in items if G().plan_item_hash(i) not in record["applied"] + record["kept"]]
+        return [i for i in items if plan_item_hash(i) not in record["applied"] + record["kept"]]
 
     def plan_inputs(self) -> list[dict]:
         """The specs whose plan-input.md needs the maintainer, in number order."""
@@ -1285,6 +1386,12 @@ def checklist_files(root: Path, spec: str) -> tuple[list[Path], list[Path]]:
     return files, [path for path in unlisted if path.is_dir()]
 
 
+def checklist_items(text: str) -> list[tuple[bool, str]]:
+    """The (checked, text) of every checklist item, in order."""
+    matches = (CHECKLIST_ITEM.match(line) for line in LINE_BREAK.split(text))
+    return [(match.group(1) != " ", match.group(2).strip()) for match in matches if match]
+
+
 def open_checklists(root: Path, spec: str) -> list[dict]:
     """The checklists of a spec that are not finished, by path. One that cannot be read counts as not finished."""
     files, unlisted = checklist_files(root, spec)
@@ -1293,7 +1400,7 @@ def open_checklists(root: Path, spec: str) -> list[dict]:
         if path.suffix.lower() != ".md":
             continue
         try:
-            items = G().checklist_items(path.read_bytes().decode("utf-8-sig"))
+            items = checklist_items(path.read_bytes().decode("utf-8-sig"))
             count = (len(items), sum(1 for checked, _ in items if not checked))
         except (OSError, UnicodeDecodeError):
             count = (None, None)
@@ -1416,7 +1523,7 @@ def compute_status(root: Path, state: dict, ctx: Context, locked: bool = False, 
 
 def plan_items(root: Path, spec: str) -> list[dict]:
     """The items to hand to the plan of a spec now; none when the file is missing or has a problem."""
-    items, _ = G().read_plan_input(root / "specs" / spec)
+    items, _ = read_plan_input(root / "specs" / spec)
     return items
 
 
@@ -1488,7 +1595,7 @@ def new_plan_inputs(root: Path, state: dict) -> dict:
     for spec in untouched_baseline(state):
         items = plan_items(root, spec)
         if items:
-            data["specs"][spec] = {"applied": [G().plan_item_hash(i) for i in items], "kept": []}
+            data["specs"][spec] = {"applied": [plan_item_hash(i) for i in items], "kept": []}
     return data
 
 
@@ -1527,7 +1634,7 @@ def record_applied(root: Path, spec: str, items: list[dict]) -> None:
         return  # forget_plan already removed what an earlier plan got
     if data is None:
         data = empty_plan_inputs()  # state.json exists, so the baseline had nothing to note
-    data["specs"][spec] = {"applied": [G().plan_item_hash(i) for i in items], "kept": []}
+    data["specs"][spec] = {"applied": [plan_item_hash(i) for i in items], "kept": []}
     save_plan_inputs(root, data)
 
 
@@ -1551,7 +1658,7 @@ def command_keep_plan(io: Io, options: dict) -> int:
             if data is None:
                 data = empty_plan_inputs() if ctx.frozen else new_plan_inputs(root, state)
             record = data["specs"].setdefault(spec, {"applied": [], "kept": []})
-            record["kept"] += [G().plan_item_hash(i) for i in items]
+            record["kept"] += [plan_item_hash(i) for i in items]
             save_plan_inputs(root, data)
     finally:
         lock.release()
@@ -2421,8 +2528,6 @@ def main(argv: list[str] | None = None, root: Path | None = None, stdout=None, s
         command, options = parse_args(argv)
     except Usage:
         return io.emit({"error": USAGE, "reason": "usage"}, EXIT_FAILED)
-    if load_grill() is None:
-        return io.emit({"error": MESSAGES["dependency"], "reason": "dependency"}, EXIT_STATE)
     try:
         return HANDLERS[command](io, options)
     except Usage:
