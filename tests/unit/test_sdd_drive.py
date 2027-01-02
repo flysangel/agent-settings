@@ -1482,6 +1482,39 @@ def test_a_check_that_says_it_appended_but_did_not(m, tmp_path):
     assert status(m, root)["specs"][0]["state"] == "failed"
 
 
+DECISIONS_MD = "specs/001-alpha/decisions.md"
+
+
+@pytest.mark.parametrize("existing", [True, False])
+@pytest.mark.parametrize("works,commit,expected", [
+    ([write(DECISIONS_MD)], True, ("succeeded", [])),
+    ([write(DECISIONS_MD), append()], True, ("gaps-found", [("report-mismatch", [])])),
+    ([write(DECISIONS_MD), write("src/extra.py")], True,
+     ("verify-failed", [("check-touched-files", ["src/extra.py"])])),
+    ([write("specs/002-beta/decisions.md")], True,
+     ("verify-failed", [("check-touched-files", ["specs/002-beta/decisions.md"])])),
+    ([write(DECISIONS_MD)], False, ("verify-failed", [("uncommitted", [DECISIONS_MD])])),
+    ([nothing], True, ("succeeded", [])),
+    ([lambda root, spec, phase: commit_all(root, "empty")], True, ("verify-failed", [("check-touched-files", [])])),
+])
+def test_a_check_may_change_the_decisions_of_its_own_spec(m, tmp_path, existing, works, commit, expected):
+    root = project_at(m, tmp_path, "check")
+    if existing:
+        write_tree(root, {DECISIONS_MD: "not in the agreed form\n"})
+        commit_all(root)
+        write_state(root, blank_state(attempts=read_state(root)["attempts"], tests=[
+            test_record("001-alpha", hash_of(m, root, "001-alpha"), head=head_of(root))]))
+    result = run_phase(m, root, "001-alpha", "check", "claude", both(*works), commit=commit)
+    assert outcome_of(result) == expected
+
+
+@pytest.mark.parametrize("text", [None, "not in the agreed form\n"])
+def test_an_implement_step_is_not_judged_by_the_decisions(m, tmp_path, text):
+    root = project_at(m, tmp_path, "implement")
+    work = good_work if text is None else both(good_work, write(DECISIONS_MD, text))
+    assert outcome_of(run_phase(m, root, "001-alpha", "implement", work=work)) == ("succeeded", [])
+
+
 def test_findings_are_capped_cleaned_and_parsed(m, tmp_path):
     root = project_at(m, tmp_path, "check")
     lines = ["", "## Phase 2: Convergence", "", f"- [ ] T004 Store the key {SECRET_VALUE} per FR-001 (missing)",

@@ -69,6 +69,7 @@ TASKS_TEMPLATE = ".specify/templates/tasks-template.md"
 CONSTITUTION = ".specify/memory/constitution.md"
 SPECS_DIR = "specs"
 PLAN_INPUT_NAME = "plan-input.md"
+DECISIONS_NAME = "decisions.md"
 
 SECRET_TEXT = "(not shown: looks like a secret)"
 SECRET_PATH = "(not shown)"
@@ -1870,8 +1871,10 @@ def verify_check(root: Path, step: dict, spec: str, said: str, git: bool) -> tup
         if ids is None:
             found.append(problem("check-rewrote-tasks", [tasks_rel]))
     reported = {masked(tasks_rel), *step["protected"], *protected_hashes(root)}  # the others have their own problem
-    other = [key for key in changed_keys(step["tree"], tree_hashes(root, git)) if key not in reported]
-    if other or (unchanged and git and head(root) != step["head"]):
+    changed = changed_keys(step["tree"], tree_hashes(root, git))
+    decisions = masked(f"specs/{spec}/{DECISIONS_NAME}")  # information for the maintainer; changing it is no failure
+    other = [key for key in changed if key not in reported and key != decisions]
+    if other or (unchanged and git and head(root) != step["head"] and decisions not in changed):
         found.append(problem("check-touched-files", other))
     if unchanged and said == "tasks-appended":
         found.append(problem("check-no-tasks"))
