@@ -61,7 +61,7 @@ T001 到 T007 每一個完成時，全部測試 MUST 通過：`uv run --with pyt
 
 - [X] T009 [P] 依 contracts/skill.md 與 contracts/cli.md 改寫繁體中文的 `claude/skills/sdd-drive/README.md`：移除已刪除的功能，說明 `decisions.md`、結束回報、沒有基準與舊紀錄的轉換、`state-unreadable` 的處理
 - [X] T010 [P] 更新專案根目錄的 `README.md`：`/sdd-drive` 的說明（移除基準與 `plan-input.md` 停止流程、加入自行決定的事項與不推送），以及 bot 紅線中的 `plan-input.md` 項目
-- [ ] T011 在專案根目錄執行全部測試與 `specs/028-sdd-drive-trim/quickstart.md`「自動測試」一節的 `git grep`（預期只剩辨識並刪除 `plan-inputs.json` 與讀取 schema 2 的部分），在 `claude/skills/sdd-drive/` 與 `orca/` 修掉其他殘留；T008 到 T010 之後執行
+- [X] T011 在專案根目錄執行全部測試與 `specs/028-sdd-drive-trim/quickstart.md`「自動測試」一節的 `git grep`（預期只剩辨識並刪除 `plan-inputs.json` 與讀取 schema 2 的部分），在 `claude/skills/sdd-drive/` 與 `orca/` 修掉其他殘留；T008 到 T010 之後執行
 
 ## Dependencies & Execution Order
 
