@@ -92,20 +92,48 @@ def test_installing_this_repo_with_agy_writes_the_plugin_the_shared_preferences_
     assert installed_files(env.target) == source_files(env, REPO_ROOT / "claude")
 
 
-OLD_NAME = re.compile(r"claude[-_]settings", re.IGNORECASE)
-OLD_ORIGIN_LINE = 'OLD_DEFAULT_ORIGIN = "https://github.com/flysangel/claude-settings.git"'
+def test_the_agy_source_and_the_shared_content_have_no_common_target(env):
+    # agy_source merges the two silently, so one would replace the other unnoticed.
+    own = {f"plugins/{rel}" for rel in env.deploy.scan_source(REPO_ROOT / "agy" / "plugins")}
+    shared = env.deploy.scan_source(REPO_ROOT / "claude")
+    mapped = {f"plugins/agent-settings/{rel}" for rel in shared if rel.startswith("skills/")}
+    mapped.add("plugins/agent-settings/rules/AGENTS.md")
+    assert own & mapped == set()
 
 
-def test_the_old_name_is_only_used_to_update_old_installs():
-    """FR-001: only the README section about it and the code that finds old installs may use the old name."""
+def test_no_skill_rewritten_for_agy_keeps_a_claude_variable(env):
+    source = REPO_ROOT / "claude"
+    files = env.deploy.agy_source(source, env.deploy.scan_source(source), env.agy_target)
+    # Only a SKILL.md directly in a skill folder: plugins/agent-settings/skills/<name>/SKILL.md.
+    skills = {rel: data for rel, data in files.items() if rel.split("/")[4:] == ["SKILL.md"]}
+    assert skills
+    assert [rel for rel, data in skills.items() if b"${CLAUDE_" in data] == []
+
+
+# The bot's memory and state, and Orca's own files: the bot writes them, so this repo must not ship them.
+BOT_OWN_PATHS = (
+    "MEMORY.md",
+    "memory/",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "bot.json",
+    ".agents/",
+    ".claude/",
+    ".agent-settings/",
+    "skills/sdd-watch/state.json",
+    "skills/sdd-watch/records/",
+)
+
+
+def test_the_bot_source_has_no_file_of_the_bot_or_of_orca():
+    # Tracked files only: ignored runtime files such as state.json may exist locally.
+    files = tracked("orca/project-supervisor")
+    assert files
+    names = [name.rstrip("/").lower() for name in BOT_OWN_PATHS]
     found = []
-    for rel in tracked("README.md", "tools", "claude", "agy", "orca"):
-        text = (REPO_ROOT / rel).read_text(encoding="utf-8")
-        if rel == "README.md":
-            text, sections = re.subn(r"^## [^\n]*claude-settings.*?(?=^## )", "", text, flags=re.MULTILINE | re.DOTALL)
-            assert sections == 1
-        elif rel.startswith("tools/"):
-            # The old folder names (with a leading dot) and the old default origin are how old installs are found.
-            text = text.replace(OLD_ORIGIN_LINE, "").replace(".claude-settings", "")
-        found += [f"{rel}: {line}" for line in text.splitlines() if OLD_NAME.search(line)]
+    for path in files:
+        rel = path.removeprefix("orca/project-supervisor/").lower()
+        # Each name counts both as a file and as a folder.
+        if any(rel == name or rel.startswith(f"{name}/") for name in names):
+            found.append(path)
     assert found == []

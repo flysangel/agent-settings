@@ -27,9 +27,9 @@
 
 - [X] T001 [US1] 改寫 `tools/deploy.py`，只留安裝與更新，仍只用標準函式庫：`deploy.main(argv, source, target)`、`scan_source`、`agy_source(source, shared, target)`、`IGNORED_NAMES` 的介面不變；任何參數都輸出 `usage: deploy.py` 並以 1 結束（research.md R10）；刪除 `remove`、`--replace`、備份、還原、另存、差異顯示、機密遮蔽、`created_dirs`、舊名稱搬遷，以及執行期對來源的檢查（R8，agy 的兩項 `SKILL.md` 改寫保留，`agy_source` 不再拒絕重複來源，`orca` 來源不再檢查 bot 的檔案）；安裝清單只讀寫 data-model.md 的 `安裝清單.path` 與 `安裝清單.sha256`，讀取規則照同一節與 R7；依 data-model.md「檔案的分類」建立、覆蓋、刪除與移出清單，不在清單內的既有檔案是衝突，該處不寫入、結束碼 2、其他處照常（R4、R6）；先刪除再寫入，每個檔案之後以暫存檔加 `os.replace` 存清單（R5），清掉空的上層資料夾（R12）；三處來源在第一次寫入前全部讀完，缺來源資料夾或讀寫失敗以 1 結束（R6）；略過條件照 R9；輸出照 contracts/cli.md，路徑以 `~/` 開頭（R13）；更新模組 docstring
 - [X] T002 [US1] 重寫 `tests/unit/test_deploy.py`，並刪除 `tests/unit/test_deploy_agy.py` 與 `tests/unit/test_deploy_orca.py`（仍適用的情境併入）：三處的全新安裝、更新與刪除（含整個 skill 移除後不留空資料夾、檔案改成同名資料夾）、沒有變動時 `Already up to date.` 且內容與修改時間不變、沒有 agy／沒有 Orca／沒有 bot 的 `skipped`、`.gitkeep` 與 `__pycache__` 不部署、agy 的 `SKILL.md` 改寫（LF 與 CRLF）、清單只有相對路徑與雜湊且沒變動時不重寫、直接沿用舊格式清單且 `backups/` 與 `discarded/` 逐位元組不變、任一檔案寫入後中斷再執行即完成、傳入任何參數與缺少來源時不寫入；只用 `tests/conftest.py` 的 `env`，不使用舊名稱的輔助函式
-- [ ] T003 [P] [US1] 修改 `tests/unit/test_repo_layout.py`：刪除舊名稱測試與 `OLD_NAME`、`OLD_ORIGIN_LINE`；加入 research.md R8 的三項來源檢查（agy 的 plugin 來源與共用內容沒有同一個目標；改寫後的 `SKILL.md` 沒有殘留 `${CLAUDE_`；`orca/project-supervisor/` 不含 bot 的記憶、狀態或 Orca 的檔案，比對時不分大小寫，清單寫在測試內：`MEMORY.md`、`memory/`、`AGENTS.md`、`CLAUDE.md`、`bot.json`、`.agents/`、`.claude/`、`.agent-settings/`、`skills/sdd-watch/state.json`、`skills/sdd-watch/records/`）
-- [ ] T004 [P] [US1] 修改 `tools/setup.sh`：刪除舊名稱 `claude-settings` 的變數與衝突檢查，以及檔頭 `--replace`、`remove` 的說明；參數仍原樣傳給 `deploy.py`（contracts/cli.md「指令」）
-- [ ] T005 [P] [US1] 修改 `tools/setup.ps1`：與 T004 相同的刪除，包含改用舊 clone 資料夾的處理；參數與結束碼照舊傳遞
+- [X] T003 [P] [US1] 修改 `tests/unit/test_repo_layout.py`：刪除舊名稱測試與 `OLD_NAME`、`OLD_ORIGIN_LINE`；加入 research.md R8 的三項來源檢查（agy 的 plugin 來源與共用內容沒有同一個目標；改寫後的 `SKILL.md` 沒有殘留 `${CLAUDE_`；`orca/project-supervisor/` 不含 bot 的記憶、狀態或 Orca 的檔案，比對時不分大小寫，清單寫在測試內：`MEMORY.md`、`memory/`、`AGENTS.md`、`CLAUDE.md`、`bot.json`、`.agents/`、`.claude/`、`.agent-settings/`、`skills/sdd-watch/state.json`、`skills/sdd-watch/records/`）
+- [X] T004 [P] [US1] 修改 `tools/setup.sh`：刪除舊名稱 `claude-settings` 的變數與衝突檢查，以及檔頭 `--replace`、`remove` 的說明；參數仍原樣傳給 `deploy.py`（contracts/cli.md「指令」）
+- [X] T005 [P] [US1] 修改 `tools/setup.ps1`：與 T004 相同的刪除，包含改用舊 clone 資料夾的處理；參數與結束碼照舊傳遞
 
 **Checkpoint**: `tests/unit/test_deploy.py` 與 `tests/unit/test_repo_layout.py` 通過。端對端測試到 T011、T012 才更新。
 
