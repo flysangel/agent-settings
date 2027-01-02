@@ -105,7 +105,7 @@ spec 只寫「做什麼」與「為什麼」。你提到的技術內容分成**�
 
 - 每個決定之後，進度存到 `.specify/sdd-grill/progress.json`。這個資料夾只屬於 sdd-grill，
   裡面有一份它自己寫的 `.gitignore`（內容是 `*`），所以進度不會出現在 `git status`，也不會被提交；
-  不修改 Spec Kit 的 `.specify/.gitignore` 與專案的 `.gitignore`，也不登記在 `.specify/sdd-init.json`。
+  不修改 Spec Kit 的 `.specify/.gitignore` 與專案的 `.gitignore`。
 - 中途結束、產生失敗或檢查不通過時保留進度，再次執行 `/sdd-grill` 會從上次的地方接續；文件成功產生後清除。
   確認摘要之後接續時，同樣可以選擇重新開始：只清除進度，已產生的 constitution 與 spec 原樣保留給你處理。
   檢查不通過的原因若是既有 spec 或 constitution 在期間被修改，重跑也會停在同一處：把它還原後再執行，或選擇重新開始。

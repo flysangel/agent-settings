@@ -1,76 +1,65 @@
 # sdd-update
 
-把目前專案中由 `/sdd-init` 導入的 [Spec Kit](https://github.com/github/spec-kit) 更新到當下最新的穩定版，
-並保留你改過的檔案。只由維護者啟動。
+以 [Spec Kit](https://github.com/github/spec-kit) 官方工具，把目前專案的 Spec Kit 更新到當下最新的穩定版，
+Claude 與 agy 兩家都能使用。這個 skill 只有一份規則文件，不含自己的程式。
 
-## 用法
+## 用途與啟動限制
 
-| 指令 | 作用 |
-|---|---|
-| `/sdd-update` | 更新到當下最新的穩定版 Spec Kit |
+只由維護者啟動。Claude 與 agy 用同一個指令 `/sdd-update`；`agy` 在 `PATH` 上時，`tools/deploy.py` 會把這個 skill
+安裝到 agy。更新本身不需要安裝 agy。
 
-沒有任何參數：一律更新到執行當下的最新穩定版，不能指定版本，也不能降版。
-已是最新穩定版、且專案已有 Claude 與 agy 兩家時只回報版本，不產生任何異動（只有 Claude 的專案見下一節）；
-專案的版本比最新穩定版還新時不會降版。
-
-Claude 與 agy 用同一個指令 `/sdd-update`。`agy` 在 `PATH` 上時，`tools/deploy.py` 會把這個 skill 安裝到 agy 的 plugin。
 Claude 以 skill 的設定限制只能由你啟動；agy 沒有這種設定，只能靠 skill 內的規則在開始前確認是你要求的，
 因此保證程度較 Claude 低。
 
-完成後會回報版本變化，以及每一個被更新（`updated`）、建立（`created`）、移除（`removed`）與保留（`kept`）的檔案。
+## 用法
 
-## Claude 與 agy
+```text
+/sdd-update
+```
 
-- 兩家（`.claude/skills/speckit-*` 與 `.agents/skills/speckit-*`）一起更新到同一版本。不需要安裝 agy。
-- 只有 Claude 的專案會補上 agy，版本已是最新時也會補上 agy。專案比最新穩定版還新時不補。
-- 你自己的同名 agy skill 保留不動，並附上比對副本；`.agents/skills/` 的其他內容不讀也不寫。
-- 這一版 Spec Kit 無法讓兩家並存，或兩家的目錄以符號連結指向同一位置時，指令會停止，不改動專案。
-- 寫入專案失敗時，會還原到執行前的狀態。連還原也失敗時會列出可能不完整的路徑；
-  排除原因後再次執行 `/sdd-update` 即可完成。
+沒有任何參數：一律以執行當下的最新穩定版為目標，不能指定版本，也不能降版。給了參數時只說明用法並停止。
 
 ## 前置需求
 
-- 專案已由 `/sdd-init` 導入，也就是有導入紀錄 `.specify/sdd-init.json`。沒有紀錄時會停止並請你先執行 `/sdd-init`。
-- `uv`、`git`、`bash` 都在 `PATH` 上；判定方式與 `/sdd-init` 相同。Windows 的 `bash` 是隨 Git for Windows 安裝的 Git Bash。
-- 需要網路：向 PyPI 查詢最新穩定版，並由 `uv` 下載官方工具 `specify-cli`。
-- 這個 skill 與 `sdd-init` 一起部署，執行時使用相鄰的 `sdd-init` 資料夾內的程式（紀錄的讀寫、雜湊、版本挑選與官方工具的執行）。
-  只部署 `sdd-update` 時會停止並說明。
+- 專案是 git repository，工作區沒有未提交的變更（含未追蹤的檔案），且已有 Spec Kit。
+- `uv`、`git` 與網路。
+- Windows 執行 Spec Kit 的腳本需要 Git Bash（隨 Git for Windows 安裝）。
 
-缺少工具、無法取得版本或官方工具執行失敗時，指令會說明原因並停止，專案內不產生任何異動，也不會重試或改用其他方式取得 Spec Kit。
+## 會停止的情況
 
-## 會做的事
+下列情況不會更新專案：
 
-新版的檔案全部由官方工具在專案之外的暫存目錄產生，再原樣複製到專案。逐檔的處理：
+- 不是 git repository（不會代為建立），或工作區有未提交的變更。
+- 沒有 `.specify/integration.json`。專案沒有任何 Spec Kit 檔案時，請改用 `/sdd-init`。
+- 尚未安裝的那一家已有 `speckit-*` 資料夾（避免覆蓋你自己的同名 skill）。
+- 有 Spec Kit 的檔案沒有進 git，更新後會取不回；請先提交或取消忽略。
+- 專案的 Spec Kit 版本比最新穩定版還新。
 
-| 情況 | 處理 |
-|---|---|
-| 由 `/sdd-init` 或上一次更新建立、內容沒有被修改，新版內容不同 | 換成新版（`updated`） |
-| 新版才有的檔案，或你刪掉的 Spec Kit 檔案 | 建立（`created`） |
-| 新版不再提供、內容沒有被修改 | 刪除（`removed`），因此變空的目錄一併刪除 |
-| 內容被你修改過 | 保留不動，附上新版內容的比對副本（`kept`） |
-| 不是由 `/sdd-init` 建立的同名檔案 | 保留不動，附上比對副本（`kept`） |
-| 新版不再提供、但內容被你修改過 | 保留不動，從紀錄移除，之後由你自行處理（`kept`） |
-| 與新版內容相同 | 不寫入，也不列出 |
+任何指令失敗時，回報它的訊息並停止，不重試、不改用其他方式、也不自動還原；已寫入的變動由你以 git 還原。
 
-更新完成後，導入紀錄會改寫為新版本與新版內容的雜湊，之後的 `/sdd-update` 與 `/sdd-init remove` 都依它判斷。
+## 做了什麼
 
-## 永遠不動的內容
+- 以官方工具更新已安裝的家，並補上缺少的那一家。只有一家的專案即使版本已是最新，也會補上另一家。
+- 版本已是最新且兩家都有時，只回報版本，不變動任何檔案。
+- `git check-attr` 顯示 `.specify/scripts/bash/common.sh` 的換行不是 `lf` 時，建立 `.specify/.gitattributes`。
+  它是這個 skill 自己建立的，不是 Spec Kit 的檔案。已有這個檔案時不修改，只回報要加入的那一行。
+- 以 `git add --chmod=+x` 把 `.specify/scripts/bash/*.sh` 的執行權限加入暫存區，讓另一個平台不必重新導入。
+- 完成後回報版本變化與全部變動的檔案。
+- **不提交、不 push、不還原**，也不替你合併修改。請檢視後自行提交。
 
-- `.specify/memory/`：constitution 與它的範本資訊，不論內容是否改過、新版是否不同。
-- `specs/` 與專案的其他內容。
+## 找出並取回你的修改
 
-## 比對副本
+更新會覆蓋你改過的 Spec Kit 檔案。回報會指出其中哪些是你改過的；因為更新前的內容都已提交，提交更新前可以這樣查看：
 
-- 被保留、且新版仍提供的檔案 `<原路徑>`，新版內容會寫到 `.specify/sdd-update/<原路徑>.new`，
-  例如 `.specify/sdd-update/.specify/templates/plan-template.md.new`。`kept` 那一行會寫出這個路徑。
-- 是否入庫由你決定：它們在 `git status` 中是未追蹤的檔案，sdd-update 不會把它們加入暫存區，也不會寫任何忽略規則。
-- 合併完成後可以直接刪除比對副本或整個 `.specify/sdd-update/`。已是最新穩定版時再次執行，
-  只會列出仍與比對副本不同的檔案，不會清掉比對副本。
-- 下一次實際更新到新版本時，上一次的比對副本會先被自動刪除，再寫入這一次的。所以 SHOULD NOT 把自己的內容寫在比對副本裡。
+```text
+git diff HEAD -- <檔案>    # 比較新舊內容
+git show HEAD:<檔案>       # 取得舊內容
+```
 
-## Git
+要保留哪些修改由你決定。`.specify/workflows/` 裡的修改不會特別標出，只會出現在變動清單。
 
-- 專案是 git repository 時，新建立的 `.sh` 會以 `git add --chmod=+x` 加入暫存區，讓執行權限記進 index；
-  **不會 commit**。被換成新版的檔案與其他異動都留在工作目錄，由你以 `git status` 檢視後提交。
-- 已在 index 的項目不會被改寫，所以既有 `.sh` 的執行權限維持不變。
-- 不是 repository 時不會建立 repository。
+## 其他
+
+- constitution（`.specify/memory/constitution.md`）與 `specs/` 不應因更新而改動；若有變動，會指出檔案並提醒你還原。
+- `.specify/sdd-init.json` 與 `.specify/sdd-update/` 是舊版 skill 留下的，可以自行刪除。
+- 沒有移除功能；要拿掉 Spec Kit，請用 git 還原或自行刪除。

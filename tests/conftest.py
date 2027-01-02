@@ -200,138 +200,7 @@ def env(deploy, tmp_path, capsys, monkeypatch):
     return e
 
 
-# ---------------------------------------------------------------- sdd-init
-
-SDD_INIT_PY = REPO_ROOT / "claude" / "skills" / "sdd-init" / "scripts" / "sdd_init.py"
-
-FAKE_VERSION = "9.8.7"
-
-# A small stand-in for what the official tool generates. Line endings are LF.
-FAKE_OFFICIAL_FILES: dict[str, str] = {
-    ".claude/skills/speckit-plan/SKILL.md": "---\nname: speckit-plan\n---\nplan\n",
-    ".claude/skills/speckit-specify/SKILL.md": "---\nname: speckit-specify\n---\nspecify\n",
-    ".specify/scripts/bash/common.sh": "#!/usr/bin/env bash\necho common\n",
-    ".specify/scripts/bash/setup-plan.sh": "#!/usr/bin/env bash\necho plan\n",
-    ".specify/templates/plan-template.md": "# Plan template\n\nbody\n",
-    ".specify/memory/constitution.md": "# Constitution\n\n[PRINCIPLE]\n",
-}
-
-
-def pytest_configure(config):
-    config.addinivalue_line("markers", "network: needs network access and runs the official Spec Kit tool")
-
-
-def _load_sdd_init():
-    spec = importlib.util.spec_from_file_location("sdd_init", SDD_INIT_PY)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["sdd_init"] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-@pytest.fixture(scope="session")
-def sdd_init():
-    return _load_sdd_init()
-
-
-INTEGRATION_JSON = ".specify/integration.json"
-CLAUDE_MANIFEST = ".specify/integrations/claude.manifest.json"
-AGY_MANIFEST = ".specify/integrations/agy.manifest.json"
-
-
-def _integration_json(version: str, agents: list[str]) -> str:
-    import json
-
-    data = {
-        "version": version,
-        "installed_integrations": agents,
-        "integration_settings": {agent: {"script": "sh"} for agent in agents},
-        "integration": "claude",
-    }
-    return json.dumps(data, indent=2) + "\n"
-
-
-def _manifest(version: str, agent: str) -> str:
-    return '{\n  "integration": "%s",\n  "version": "%s"\n}\n' % (agent, version)
-
-
-def _with_integrations(shared: dict[str, str], version: str, integration: str | None) -> dict[str, str]:
-    """What one official step writes ("claude" or "agy"), or what both leave behind together (None).
-
-    shared is the output of the claude step without the files that name the integrations.
-    """
-    claude = {
-        **shared,
-        ".specify/init-options.json": (
-            '{\n  "integration": "claude",\n  "script": "sh",\n  "speckit_version": "%s"\n}\n' % version
-        ),
-        INTEGRATION_JSON: _integration_json(version, ["claude"]),
-        CLAUDE_MANIFEST: _manifest(version, "claude"),
-    }
-    agy = {
-        ".agents" + rel.removeprefix(".claude"): content + "for agy\n"
-        for rel, content in shared.items()
-        if rel.startswith(".claude/skills/speckit-")
-    }
-    agy[INTEGRATION_JSON] = _integration_json(version, ["claude", "agy"])
-    agy[AGY_MANIFEST] = _manifest(version, "agy")
-    return {"claude": claude, "agy": agy, None: {**claude, **agy}}[integration]
-
-
-def _write_official(dest: Path, files: dict[str, str]) -> None:
-    """Write files the way the official tool does: .sh files are executable."""
-    write_tree(dest, files)
-    for rel in files:
-        if rel.endswith(".sh"):
-            os.chmod(dest / rel, 0o755)
-
-
-def fake_official_files(version: str = FAKE_VERSION, integration: str | None = None) -> dict[str, str]:
-    """The fake output of one official step, or of both steps when integration is None."""
-    return _with_integrations(FAKE_OFFICIAL_FILES, version, integration)
-
-
-def write_fake_official_output(dest: Path, version: str = FAKE_VERSION, integration: str | None = None) -> None:
-    """Write the fake output of one official step (or of both, when integration is None) into dest."""
-    _write_official(dest, fake_official_files(version, integration))
-
-
-def make_claude_only(root: Path) -> None:
-    """Turn a project sdd-init set up for both into an older one that only has Claude.
-
-    Deletes the agy files and their record entries, takes agy out of integration.json and gives
-    the record its older init_options. Works on the fake and on the real official output.
-    """
-    import hashlib
-    import json
-
-    def dump(data: dict) -> bytes:
-        return (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
-
-    integration = root / INTEGRATION_JSON
-    state = json.loads(integration.read_bytes())
-    state["installed_integrations"].remove("agy")
-    state["integration_settings"].pop("agy", None)
-    integration.write_bytes(dump(state))
-
-    record_path = root / ".specify" / "sdd-init.json"
-    record = json.loads(record_path.read_bytes())
-    kept = []
-    for entry in record["entries"]:
-        if entry["path"].startswith(".agents/") or entry["path"] == AGY_MANIFEST:
-            (root / entry["path"]).unlink()
-            continue
-        if entry["path"] == INTEGRATION_JSON:
-            entry["sha256"] = hashlib.sha256(integration.read_bytes()).hexdigest()
-        kept.append(entry)
-    record["entries"] = kept
-    agy_dirs = [d for d in record["created_dirs"] if d.split("/")[0] == ".agents"]
-    for directory in sorted(agy_dirs, key=len, reverse=True):
-        (root / directory).rmdir()
-    record["created_dirs"] = [d for d in record["created_dirs"] if d not in agy_dirs]
-    record["init_options"] = {"integration": "claude", "script": "sh"}
-    record_path.write_bytes(dump(record))
-
+# ------------------------------------------ temporary projects and real runs
 
 def git_run(cwd: Path, *args: str) -> str:
     import subprocess
@@ -348,7 +217,7 @@ def make_project(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
-    # sdd-init commits in a repository it creates itself, so the identity cannot live in the repository.
+    # An identity for every repository a test creates, also without this factory.
     config = home / "gitconfig"
     config.write_bytes(b"[user]\n\tname = test\n\temail = test@example.invalid\n")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
@@ -367,28 +236,8 @@ def make_project(tmp_path, monkeypatch):
     return factory
 
 
-# ------------------------------------- sdd-init: running the real script
-
-GIT_IDENTITY = ("-c", "user.name=test", "-c", "user.email=test@example.invalid")
-
-
-def find_bash() -> str:
-    """Git Bash on Windows (not the WSL launcher in System32), plain bash elsewhere."""
-    import shutil
-    import subprocess
-
-    if sys.platform == "win32":
-        done = subprocess.run(["git", "--exec-path"], capture_output=True, text=True)
-        if done.returncode == 0:
-            for parent in Path(done.stdout.strip()).parents:
-                candidate = parent / "bin" / "bash.exe"
-                if candidate.is_file():
-                    return str(candidate)
-    return shutil.which("bash") or "bash"
-
-
 def real_run_env(home: Path) -> dict[str, str]:
-    """Environment for running the real script: a temporary home, uv's real cache."""
+    """Environment for running a real script: a temporary home, uv's real cache."""
     import os
     import subprocess
 
@@ -399,135 +248,6 @@ def real_run_env(home: Path) -> dict[str, str]:
         if variable not in env:
             env[variable] = subprocess.run(command, capture_output=True, text=True, check=True).stdout.strip()
     return env
-
-
-def run_sdd_init(cwd: Path, env: dict[str, str], command: str):
-    """Run the real script the way the skill does: uv run <script> init|remove."""
-    import subprocess
-
-    return subprocess.run(
-        ["uv", "run", str(SDD_INIT_PY), command],
-        cwd=cwd,
-        env=env,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-    )
-
-
-def run_spec_kit_scripts(project: Path, env: dict[str, str]) -> None:
-    """Run the two scripts the speckit-specify and speckit-plan skills call, and check the result."""
-    import subprocess
-
-    bash = find_bash()
-    for arguments in (
-        [".specify/scripts/bash/create-new-feature.sh", "--json", "--short-name", "demo", "Demo"],
-        [".specify/scripts/bash/setup-plan.sh", "--json"],
-    ):
-        done = subprocess.run(
-            [bash, *arguments], cwd=project, env=env, capture_output=True, text=True, encoding="utf-8"
-        )
-        assert done.returncode == 0, f"{arguments[0]} failed ({done.returncode}):\n{done.stdout}\n{done.stderr}"
-    assert (project / "specs" / "001-demo" / "plan.md").is_file()
-
-
-# -------------------------------------------------------------- sdd-update
-
-SDD_UPDATE_PY = REPO_ROOT / "claude" / "skills" / "sdd-update" / "scripts" / "sdd_update.py"
-
-OLD_VERSION = "1.0.0"
-NEW_VERSION = "1.1.0"
-
-# Files both versions provide with the same content.
-_SAME_IN_BOTH: dict[str, str] = {
-    ".specify/templates/spec-template.md": "# Spec template\n\nsame in both\n",
-    ".specify/scripts/bash/setup-plan.sh": "#!/usr/bin/env bash\necho plan\n",
-}
-
-# Files both versions provide with different content, and files only one of them provides.
-_BY_VERSION: dict[str, dict[str, str]] = {
-    OLD_VERSION: {
-        ".claude/skills/speckit-plan/SKILL.md": "---\nname: speckit-plan\nversion: 1.0.0\n---\nplan\n",
-        ".claude/skills/speckit-specify/SKILL.md": "---\nname: speckit-specify\nversion: 1.0.0\n---\nspecify\n",
-        ".claude/skills/speckit-legacy/SKILL.md": "---\nname: speckit-legacy\nversion: 1.0.0\n---\nlegacy\n",
-        ".specify/templates/plan-template.md": "# Plan template\n\nold body\n",
-        ".specify/scripts/bash/common.sh": "#!/usr/bin/env bash\necho common 1.0.0\n",
-        ".specify/memory/constitution.md": "# Constitution\n\n[PRINCIPLE] old\n",
-        ".specify/memory/.constitution-template.json": '{"template": "old"}\n',
-    },
-    NEW_VERSION: {
-        ".claude/skills/speckit-plan/SKILL.md": "---\nname: speckit-plan\nversion: 1.1.0\n---\nplan\n",
-        ".claude/skills/speckit-specify/SKILL.md": "---\nname: speckit-specify\nversion: 1.1.0\n---\nspecify\n",
-        ".specify/templates/plan-template.md": "# Plan template\n\nnew body\n",
-        ".specify/scripts/bash/common.sh": "#!/usr/bin/env bash\necho common 1.1.0\n",
-        ".specify/scripts/bash/markdown_sections.py": "print('sections')\n",
-        ".specify/scripts/bash/setup-tasks.sh": "#!/usr/bin/env bash\necho tasks\n",
-        ".specify/memory/constitution.md": "# Constitution\n\n[PRINCIPLE] new\n",
-        ".specify/memory/.constitution-template.json": '{"template": "new"}\n',
-    },
-}
-
-
-def versioned_official_files(version: str, integration: str | None = None) -> dict[str, str]:
-    """The fake output of OLD_VERSION or NEW_VERSION (any other version gets the new files).
-
-    integration names one official step; None gives what both steps leave behind.
-    """
-    shared = {**_SAME_IN_BOTH, **_BY_VERSION.get(version, _BY_VERSION[NEW_VERSION])}
-    return _with_integrations(shared, version, integration)
-
-
-def write_versioned_official_output(dest: Path, version: str, integration: str | None = None) -> None:
-    """Write the fake output of version into dest: one official step, or both when integration is None."""
-    _write_official(dest, versioned_official_files(version, integration))
-
-
-def fake_versioned_official(version: str, dest: Path, integration: str) -> None:
-    """A stand-in for running the official tool: writes the fake output of one step of the requested version."""
-    write_versioned_official_output(Path(dest), version, integration)
-
-
-def init_with_version(sdd_init_module, root: Path, version: str = OLD_VERSION, run_official=fake_versioned_official) -> int:
-    """Bring Spec Kit <version> into root through sdd-init's own entry point, as if it were the latest release.
-
-    Only the version lookup is replaced; run_official may be the fake above or the real official tool.
-    """
-    import os
-
-    previous = os.getcwd()
-    os.chdir(root)
-    try:
-        return sdd_init_module.main(["init"], resolve_version=lambda: version, run_official=run_official)
-    finally:
-        os.chdir(previous)
-
-
-def _load_sdd_update():
-    spec = importlib.util.spec_from_file_location("sdd_update", SDD_UPDATE_PY)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["sdd_update"] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-@pytest.fixture(scope="session")
-def sdd_update(sdd_init):
-    # sdd_init is requested first so that sdd_update shares that very module (and the tests' patches on it).
-    return _load_sdd_update()
-
-
-def run_sdd_update(cwd: Path, env: dict[str, str], *args: str):
-    """Run the real script the way the skill does: uv run <script>."""
-    import subprocess
-
-    return subprocess.run(
-        ["uv", "run", str(SDD_UPDATE_PY), *args],
-        cwd=cwd,
-        env=env,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-    )
 
 
 # --------------------------------------------------------------- sdd-grill
