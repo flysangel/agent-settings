@@ -19,8 +19,6 @@ Usage:
     uv run sdd_drive.py abandon  --id <n>                        give up the open step; every change stays
     uv run sdd_drive.py test     --spec <dir> --agent claude|agy
                                                                  run the spec's test command and record it
-    uv run sdd_drive.py keep-plan --spec <dir>                   record that the plan stays as it is although it did
-                                                                 not get every item of plan-input.md
     uv run sdd_drive.py clear                                    reset this skill's records
 
 Run it from the root of the target project. Output is one JSON object on stdout.
@@ -39,7 +37,6 @@ import sys
 import tempfile
 import time
 from datetime import datetime, timezone
-from functools import cached_property
 from pathlib import Path
 
 EXIT_OK = 0
@@ -59,7 +56,7 @@ OWN_DIR = ".specify/sdd-drive"
 GITIGNORE_NAME = ".gitignore"
 STATE_NAME = "state.json"
 LOCK_NAME = "lock"
-PLAN_INPUTS_NAME = "plan-inputs.json"
+PLAN_INPUTS_NAME = "plan-inputs.json"  # of earlier versions: known, never read, removed
 OPEN_STEP_NAME = "open-step.json"
 BRIEF_NAME = "brief.md"
 TEST_RUN_NAME = "test-run.json"  # who runs the tests, while they run
@@ -115,13 +112,10 @@ ATTEMPT_KEYS = (
 PROBLEM_KEYS = ("code", "paths")
 TEST_KEYS = ("spec", "tasks_hash", "command", "exit_code", "head", "at")
 TEST_RUN_KEYS = ("agent", "spec", "started_at")  # test-run.json and holder
-OPEN_STEP_KEYS = ("tool", "schema", "attempt", "branch", "head", "refs", "protected", "plan_items", "tasks", "tree")
-PLAN_INPUTS_KEYS = ("tool", "schema", "specs")
-PLAN_INPUTS_SPEC_KEYS = ("applied", "kept")
-
+OPEN_STEP_KEYS = ("tool", "schema", "attempt", "branch", "head", "refs", "protected", "tasks", "tree")
 STATUS_KEYS = (
     "speckit", "agents", "git", "branch", "own_dir", "locked", "holder", "open_step", "last_attempt", "dirty", "leftovers",
-    "specs", "plan_inputs", "next",
+    "specs", "next",
 )
 NEXT_KEYS = (
     "action", "spec", "phase", "branch", "retry", "failures", "test_command", "covers", "hints", "checklists",
@@ -135,7 +129,7 @@ USAGE = (
     " [--ignore-checklists]"
     " | finish --id <n> --status completed|failed --summary <text> [--convergence converged|tasks-appended]"
     " [--kind requirements|blocked-task|tests|tooling|other --step <text> --failure-reason <text>] [--tasks <ids>]"
-    " | abandon --id <n> | test --spec <dir> --agent claude|agy | keep-plan --spec <dir> | clear"
+    " | abandon --id <n> | test --spec <dir> --agent claude|agy | clear"
 )
 MESSAGES = {
     "speckit-missing": "Spec Kit is not set up in this project; run /sdd-init first",
@@ -148,13 +142,11 @@ MESSAGES = {
     "step-open": "step {} ({} of {}) was started by {} at {} and has not ended; finish or abandon it first",
     "no-open-step": "there is no open step with this id",
     "snapshot-unreadable": "the recorded start of step {} is missing or damaged, so it cannot be verified; abandon it",
-    "plan-input": "a plan-input.md needs the maintainer; run status",
     "not-next": "{} is not the next step; run status again",
     "dirty": "the working tree has uncommitted changes that an abandoned step did not leave behind",
     "checklists-open": "checklists of {} are not finished",
     "branch-diverged": "branch {} exists and has diverged from the current HEAD",
     "no-test-command": "plan.md of {} has no usable test command on its **Testing**: line",
-    "plan-input-invalid": "specs/{}/plan-input.md cannot be used; nothing was recorded",
     "os-error": "could not write or run git: {}",
 }
 
@@ -322,92 +314,6 @@ def run_cmd(args: list[str], root: Path, **kwargs) -> subprocess.CompletedProces
     if WINDOWS:
         kwargs.setdefault("creationflags", NO_WINDOW)
     return subprocess.run(args, cwd=root, capture_output=True, stdin=subprocess.DEVNULL, **kwargs)
-
-
-# ---------------------------------------------------------------- plan input
-
-PLAN_ITEM = re.compile(r"[-*][ \t]+\[(not-a-)?constraint\][ \t]+(.*)", re.IGNORECASE | re.ASCII)
-PLAN_LABEL = re.compile(r"[-*][ \t]+\[(not-a-)?constraint\]", re.IGNORECASE | re.ASCII)
-
-
-def plan_label(item: dict) -> str:
-    return "constraint" if item["constraint"] else "not-a-constraint"
-
-
-def plan_item_hash(item: dict) -> str:
-    text = f"{plan_label(item)}\n{item['text']}"
-    return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def after_comments(line: str) -> str | None:
-    """What follows the comments a line starts with, without surrounding spaces; None when one stays open."""
-    while line.startswith("<!--"):
-        _, closed, line = line.partition("-->")
-        if not closed:
-            return None
-        line = line.strip()
-    return line
-
-
-def parse_plan_input(data: bytes) -> tuple[list[dict], dict | None]:
-    """(items, None), or ([], problem). A secret anywhere, comments included, comes before a line that is no item."""
-    try:
-        lines = normalize_newlines(data).decode("utf-8-sig").split("\n")
-    except UnicodeDecodeError:
-        return [], {"code": "encoding", "line": None}
-    for number, line in enumerate(lines, 1):
-        if looks_like_secret(line):
-            return [], {"code": "secret", "line": number}
-    found: list[tuple[int, dict]] = []
-    bad: int | None = None
-    comment: int | None = None
-    current: dict | None = None
-    for number, line in enumerate(lines, 1):
-        if comment is not None or line.startswith("<!--"):
-            current = None
-            if comment is not None:
-                if "-->" not in line:
-                    continue
-                line = line.partition("-->")[2].strip()
-            rest = after_comments(line)
-            comment = number if rest is None else None
-            if rest and bad is None:
-                bad = number
-            continue
-        if current is not None and line.startswith("  ") and line.strip() and not PLAN_LABEL.match(line.strip()):
-            current["text"] += " " + line.strip()
-            continue
-        current = None
-        if not line.strip() or line.startswith("#"):
-            continue
-        match = PLAN_ITEM.fullmatch(line)
-        if match and match.group(2).strip():
-            current = {"constraint": match.group(1) is None, "text": match.group(2).strip()}
-            found.append((number, current))
-        elif bad is None:
-            bad = number
-    for number, item in found:
-        if looks_like_secret(item["text"]):
-            return [], {"code": "secret", "line": number}
-    if bad is None:
-        bad = comment
-    if bad is not None:
-        return [], {"code": "line", "line": bad}
-    items: list[dict] = []
-    for _, item in found:
-        if item not in items:
-            items.append(item)
-    return items, None
-
-
-def read_plan_input(folder: Path) -> tuple[list[dict], dict | None]:
-    """The items of the plan-input.md in a spec folder, or its problem. A missing file has no items."""
-    path = folder / PLAN_INPUT_NAME
-    if path.is_symlink() or (path.exists() and not path.is_file()):
-        return [], {"code": "not-regular", "line": None}
-    if not path.exists():
-        return [], None
-    return parse_plan_input(path.read_bytes())
 
 
 # ------------------------------------------------------------ own folder
@@ -812,14 +718,12 @@ def open_attempt(state: dict) -> dict | None:
 
 
 def save_state(root: Path, state: dict) -> None:
-    """Write the records (same-folder temporary file, then replace); the first write freezes the baseline, and with it
-    the plan input the baseline specs hold. The files of schema 1 have no use after it."""
+    """Write the records (same-folder temporary file, then replace); the first write freezes the baseline. The files of
+    earlier versions have no use after it."""
     ensure_own_dir(root)
     validate_state(json.loads(dumps(state)))
-    if not state_path(root).exists():
-        record_baseline(root, state)  # first: state.json without plan-inputs.json means there was nothing to note
     atomic_write(state_path(root), dumps(state))
-    remove_own(root, LEGACY_NAMES)
+    remove_own(root, (PLAN_INPUTS_NAME, *LEGACY_NAMES))
 
 
 def remove_own(root: Path, names: tuple[str, ...]) -> None:
@@ -837,7 +741,7 @@ def remove_own(root: Path, names: tuple[str, ...]) -> None:
 def validate_open_step(data, attempt: dict) -> dict:
     _keys(data, OPEN_STEP_KEYS, "(top level)")
     _need(data["tool"] == "sdd-drive", "tool")
-    _need(_is_int(data["schema"]) and data["schema"] == 1, "schema")
+    _need(_is_int(data["schema"]) and data["schema"] == 2, "schema")
     _need(_is_int(data["attempt"]) and data["attempt"] == attempt["id"], "attempt")
     _need(data["branch"] is None or (isinstance(data["branch"], str) and data["branch"] != ""), "branch")
     _need(data["head"] is None or (isinstance(data["head"], str) and HEAD_FORM.match(data["head"]) is not None), "head")
@@ -847,12 +751,6 @@ def validate_open_step(data, attempt: dict) -> dict:
     for value in data["protected"].values():
         if value != UNREADABLE:
             _hash(value, "protected")
-    items = data["plan_items"]
-    _need(isinstance(items, list) and (attempt["phase"] == "plan" or not items), "plan_items")
-    for item in items:
-        _need(isinstance(item, dict) and set(item) == {"constraint", "text"} and isinstance(item["constraint"], bool),
-              "plan_items")
-        _scanned(item["text"], "plan_items")
     if attempt["phase"] != "check":
         _need(data["tasks"] is None, "tasks")
         _need(data["tree"] is None, "tree")
@@ -868,16 +766,16 @@ def validate_open_step(data, attempt: dict) -> dict:
     return data
 
 
-def take_snapshot(root: Path, attempt: dict, git: bool, items: list[dict]) -> dict:
+def take_snapshot(root: Path, attempt: dict, git: bool) -> dict:
     """The content of open-step.json for an attempt that is about to start."""
     check = attempt["phase"] == "check"
     tasks = None
     if check:
         text = read_text(root / "specs" / attempt["spec"] / "tasks.md") or ""
         tasks = {"length": len(text), "hash": sha(text.encode("utf-8")), "ids": [i for i, _ in task_entries(text)]}
-    return {"tool": "sdd-drive", "schema": 1, "attempt": attempt["id"],
+    return {"tool": "sdd-drive", "schema": 2, "attempt": attempt["id"],
             "branch": current_branch(root) if git else None, "head": head(root) if git else None,
-            "refs": remote_refs(root) if git else {}, "protected": protected_hashes(root), "plan_items": items,
+            "refs": remote_refs(root) if git else {}, "protected": protected_hashes(root),
             "tasks": tasks, "tree": tree_hashes(root, git) if check else None}
 
 
@@ -1248,39 +1146,6 @@ class Context:
         self.state = state
         self.git = is_git(root)
         self.head = head(root) if self.git else None
-        self.frozen = state_path(root).exists()  # before plan-inputs.json is read: the first write makes that one first
-        self._inputs: dict[str, tuple[list[dict], dict | None]] = {}
-
-    @cached_property
-    def applied(self) -> dict | None:
-        """plan-inputs.json, read when it is needed: a step can be abandoned without it."""
-        return read_plan_inputs(self.root)
-
-    def plan_input(self, spec: str) -> tuple[list[dict], dict | None]:
-        """The items of the spec's plan-input.md, or its problem."""
-        if spec not in self._inputs:
-            self._inputs[spec] = read_plan_input(self.root / "specs" / spec)
-        return self._inputs[spec]
-
-    def unapplied(self, spec: str) -> list[dict]:
-        """The items the existing plan did not get and the maintainer did not decide to leave out; none while the next
-        step is a plan, which gets them all."""
-        items, _ = self.plan_input(spec)
-        if not items or not plan_generated(self.root, spec) or self.next_phase(spec)[1] == "plan":
-            return []
-        if self.applied is None and not self.frozen and spec in self.state["baseline"]:
-            return []
-        record = (self.applied or {"specs": {}})["specs"].get(spec, {"applied": [], "kept": []})
-        return [i for i in items if plan_item_hash(i) not in record["applied"] + record["kept"]]
-
-    def plan_inputs(self) -> list[dict]:
-        """The specs whose plan-input.md needs the maintainer, in number order."""
-        result = []
-        for spec in spec_dirs(self.root):
-            problem, unapplied = self.plan_input(spec)[1], self.unapplied(spec)
-            if problem is not None or unapplied:
-                result.append({"spec": spec, "problem": problem, "unapplied": unapplied})
-        return result
 
     def attempts_for(self, spec: str, phase: str | None = None) -> list[dict]:
         return [a for a in self.state["attempts"] if a["spec"] == spec and (phase is None or a["phase"] == phase)]
@@ -1467,15 +1332,11 @@ def compute_status(root: Path, state: dict, ctx: Context, locked: bool = False, 
     finished = [a for a in attempts if a["outcome"] is not None]
     dirty = dirty_paths(root) if ctx.git else []
     rows = ctx.specs()
-    plan_inputs = ctx.plan_inputs()
     current = next((row for row in rows if row["state"] != "done"), None)
     busy = unfinished or opened
     if busy is not None:
         nxt = blank_next("locked" if unfinished is not None else "step-open")
         nxt["spec"], nxt["phase"] = busy["spec"], busy["phase"]
-    elif plan_inputs:
-        nxt = blank_next("plan-input")
-        nxt["spec"] = plan_inputs[0]["spec"]
     elif current is None:
         nxt = blank_next("none")
     else:
@@ -1511,158 +1372,8 @@ def compute_status(root: Path, state: dict, ctx: Context, locked: bool = False, 
         "dirty": [clean_path(p) for p in dirty],
         "leftovers": leftovers,
         "specs": rows,
-        "plan_inputs": plan_inputs,
         "next": nxt,
     }
-
-
-# -------------------------------------------------------------- plan input
-#
-# The items of specs/<name>/plan-input.md (spec 014).
-
-
-def plan_items(root: Path, spec: str) -> list[dict]:
-    """The items to hand to the plan of a spec now; none when the file is missing or has a problem."""
-    items, _ = read_plan_input(root / "specs" / spec)
-    return items
-
-
-# Which items each plan got, and which ones the maintainer decided to leave out, are kept in plan-inputs.json as hashes
-# (spec 014, data-model.md 3). It is separate from state.json, whose fields are checked strictly, and only the holder of
-# the lock writes it. What the baseline specs hold counts as applied until state.json is first written; that write notes
-# it here, so later changes are found. Without such items the file is not made.
-
-
-def plan_inputs_path(root: Path) -> Path:
-    return own_dir(root) / PLAN_INPUTS_NAME
-
-
-def validate_plan_inputs(data) -> dict:
-    _keys(data, PLAN_INPUTS_KEYS, "(top level)")
-    _need(data["tool"] == "sdd-drive", "tool")
-    _need(_is_int(data["schema"]) and data["schema"] == 1, "schema")
-    _need(isinstance(data["specs"], dict), "specs")
-    for index, (spec, record) in enumerate(data["specs"].items()):
-        path = f"specs[{index}]"  # by position: a name typed in by hand is not shown
-        _need(spec_name_ok(spec), path)
-        _keys(record, PLAN_INPUTS_SPEC_KEYS, path)
-        for key in PLAN_INPUTS_SPEC_KEYS:
-            _need(isinstance(record[key], list), f"{path}.{key}")
-            for value in record[key]:
-                _hash(value, f"{path}.{key}", nullable=False)
-        hashes = record["applied"] + record["kept"]
-        _need(len(set(hashes)) == len(hashes), path)
-    return data
-
-
-def load_plan_inputs(root: Path) -> dict | None:
-    """The validated record, or None when there is none yet. Raises Unreadable."""
-    try:
-        raw = shared(plan_inputs_path(root).read_bytes)
-    except FileNotFoundError:
-        return None
-    except OSError:
-        raise Unreadable("(file)")
-    try:
-        data = json.loads(raw.decode("utf-8"))
-    except ValueError:
-        raise Unreadable("(file)")
-    return validate_plan_inputs(data)
-
-
-def read_plan_inputs(root: Path) -> dict | None:
-    """load_plan_inputs for the commands. Raises Failure."""
-    try:
-        return load_plan_inputs(root)
-    except Unreadable as error:
-        detail = f"{PLAN_INPUTS_NAME} {error.path}"
-        raise fail("state-unreadable", detail, detail=detail)
-
-
-def untouched_baseline(state: dict) -> list[str]:
-    """The baseline specs no plan was started for since: their plan and plan-input.md came finished, together."""
-    planned = {a["spec"] for a in state["attempts"] if a["phase"] == "plan"}
-    return [spec for spec in state["baseline"] if spec not in planned]
-
-
-def empty_plan_inputs() -> dict:
-    return {"tool": "sdd-drive", "schema": 1, "specs": {}}
-
-
-def new_plan_inputs(root: Path, state: dict) -> dict:
-    """The first record while the baseline is not frozen yet: what its specs hold now counts as applied."""
-    data = empty_plan_inputs()
-    for spec in untouched_baseline(state):
-        items = plan_items(root, spec)
-        if items:
-            data["specs"][spec] = {"applied": [plan_item_hash(i) for i in items], "kept": []}
-    return data
-
-
-def save_plan_inputs(root: Path, data: dict) -> None:
-    ensure_own_dir(root)
-    validate_plan_inputs(json.loads(dumps(data)))
-    atomic_write(plan_inputs_path(root), dumps(data))
-
-
-def record_baseline(root: Path, state: dict) -> None:
-    """Before the first write of state.json: note what the baseline specs hold, when they hold anything."""
-    if os.path.lexists(plan_inputs_path(root)):
-        return
-    data = new_plan_inputs(root, state)
-    if data["specs"]:
-        save_plan_inputs(root, data)
-
-
-def forget_plan(root: Path, spec: str) -> None:
-    """When a plan starts: what an earlier plan of this spec got says nothing about the new one."""
-    try:
-        data = load_plan_inputs(root)
-    except Unreadable:
-        return  # never overwritten; status reports it
-    if data is not None and data["specs"].pop(spec, None) is not None:
-        save_plan_inputs(root, data)
-
-
-def record_applied(root: Path, spec: str, items: list[dict]) -> None:
-    """After a plan that passed the verification: it got these items."""
-    try:
-        data = load_plan_inputs(root)
-    except Unreadable:
-        return
-    if not items:
-        return  # forget_plan already removed what an earlier plan got
-    if data is None:
-        data = empty_plan_inputs()  # state.json exists, so the baseline had nothing to note
-    data["specs"][spec] = {"applied": [plan_item_hash(i) for i in items], "kept": []}
-    save_plan_inputs(root, data)
-
-
-def command_keep_plan(io: Io, options: dict) -> int:
-    root = io.root
-    spec = options["--spec"]
-    read_records(root)
-    if spec not in spec_dirs(root):
-        raise Usage
-    lock = take_lock(root)
-    try:
-        state = read_records(root)
-        refuse_open_step(state)
-        ctx = Context(root, state)
-        problem = ctx.plan_input(spec)[1]
-        if problem is not None:
-            raise fail("plan-input-invalid", spec, problem=problem)
-        items = ctx.unapplied(spec)
-        if items:
-            data = ctx.applied
-            if data is None:
-                data = empty_plan_inputs() if ctx.frozen else new_plan_inputs(root, state)
-            record = data["specs"].setdefault(spec, {"applied": [], "kept": []})
-            record["kept"] += [plan_item_hash(i) for i in items]
-            save_plan_inputs(root, data)
-    finally:
-        lock.release()
-    return io.emit({"spec": spec, "kept": items})
 
 
 # ----------------------------------------------------------- prerequisites
@@ -1694,7 +1405,7 @@ def check_speckit(root: Path, agent: str | None = None) -> None:
 
 
 def read_state(root: Path) -> tuple[dict, dict | None]:
-    """The records without plan-inputs.json, and the unfinished attempt of an earlier version. Raises Failure."""
+    """The records, and the unfinished attempt of an earlier version. Raises Failure."""
     if own_dir_state(root) == "conflict":
         raise fail("conflict")
     try:
@@ -1704,14 +1415,8 @@ def read_state(root: Path) -> tuple[dict, dict | None]:
     return (empty_state(computed_baseline(root)) if state is None else state), unfinished
 
 
-def read_all_records(root: Path) -> tuple[dict, dict | None]:
-    found = read_state(root)
-    read_plan_inputs(root)
-    return found
-
-
 def read_records(root: Path) -> dict:
-    return read_all_records(root)[0]
+    return read_state(root)[0]
 
 
 # ------------------------------------------------------------- work brief
@@ -1925,6 +1630,12 @@ convergence: <converged when nothing was found, or tasks-appended when tasks wer
 """
 
 
+def plan_input_file(root: Path, spec: str) -> bool:
+    """Whether the spec has a plan-input.md. What it holds is for the executor of the plan to judge."""
+    path = root / "specs" / spec / PLAN_INPUT_NAME
+    return path.is_file() and not path.is_symlink()
+
+
 def brief_text(root: Path, attempt: dict, git: bool, continues: bool = False) -> str:
     """The work brief of an attempt. Only the path of the skill depends on the agent."""
     spec, phase = attempt["spec"], attempt["phase"]
@@ -1940,7 +1651,7 @@ def brief_text(root: Path, attempt: dict, git: bool, continues: bool = False) ->
         "test_command": f"`{command}`" if command else "(plan.md has no test command; report failed, kind tooling)",
     }
     parts = [BRIEF_COMMON.format(**values), BRIEF_PHASE[phase].format(**values)]
-    if phase == "plan" and plan_items(root, spec):
+    if phase == "plan" and plan_input_file(root, spec):
         delete = BRIEF_PLAN_INPUT_DELETE_GIT if git else BRIEF_PLAN_INPUT_DELETE_NO_GIT
         parts.append(BRIEF_PLAN_INPUT.format(delete=delete, **values) + (BRIEF_PLAN_INPUT_RESUME if continues else ""))
     if phase == "implement":
@@ -1967,7 +1678,6 @@ ARGUMENTS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]] =
                ("--convergence", "--kind", "--step", "--failure-reason", "--tasks"), ()),
     "abandon": (("--id",), (), ()),
     "test": (("--spec", "--agent"), (), ()),
-    "keep-plan": (("--spec",), (), ()),
     "clear": ((), (), ()),
 }
 VALUES = {
@@ -2065,7 +1775,7 @@ def command_status(io: Io, options: dict) -> int:
             raise fail("no-specs")
         locked = lock_held(root)  # first: an earlier version that ends now has then written its result already
         holder = read_holder(root) if locked else None
-        state, unfinished = read_all_records(root)
+        state, unfinished = read_state(root)
         if not locked:
             unfinished = None
         elif unfinished is not None:
@@ -2089,9 +1799,7 @@ def refuse_open_step(state: dict) -> None:
 
 
 def check_next(status: dict, spec: str, phase: str) -> None:
-    """The checks start and test share: plan-input, not-next and dirty, in this order."""
-    if status["next"]["action"] == "plan-input":
-        raise fail("plan-input", plan_inputs=status["plan_inputs"])
+    """The checks start and test share: not-next and dirty, in this order."""
     if (status["next"]["spec"], status["next"]["phase"]) != (spec, phase):
         raise fail("not-next", f"{spec} {phase}")
     if status["dirty"] and not status["leftovers"]:
@@ -2131,13 +1839,10 @@ def command_start(io: Io, options: dict) -> int:
         if ctx.git:
             prepare_branch(root, spec)
         set_feature_directory(root, spec)
-        items = plan_items(root, spec) if phase == "plan" else []
-        if phase == "plan":
-            forget_plan(root, spec)
         attempt = new_attempt(state, options)
         continues = status["next"]["retry"] is not None
         atomic_write(own_dir(root) / BRIEF_NAME, brief_text(root, attempt, ctx.git, continues).encode("utf-8"))
-        save_open_step(root, take_snapshot(root, attempt, ctx.git, items), attempt)
+        save_open_step(root, take_snapshot(root, attempt, ctx.git), attempt)
         state["attempts"].append(attempt)
         save_state(root, state)  # last: only this makes the step open
     finally:
@@ -2149,7 +1854,6 @@ def command_start(io: Io, options: dict) -> int:
         "started_at": attempt["started_at"], "continues": continues, "brief": brief,
         "prompt": f"Read {brief} in the project root and do exactly what it says. It must be for step {attempt['id']};"
                   " otherwise stop and say so.",
-        "plan_input": items if phase == "plan" else None,
     })
 
 
@@ -2326,7 +2030,7 @@ def end_attempt(root: Path, state: dict, attempt: dict, outcome: str, **fields) 
     remove_own(root, (OPEN_STEP_NAME, BRIEF_NAME))
 
 
-def ended_view(root: Path, state: dict, attempt: dict, step: dict | None, git: bool) -> dict:
+def ended_view(root: Path, state: dict, attempt: dict, git: bool) -> dict:
     """The output of finish and abandon."""
     report = attempt["report"]
     failure = None
@@ -2344,7 +2048,6 @@ def ended_view(root: Path, state: dict, attempt: dict, step: dict | None, git: b
         "convergence": attempt["convergence"],
         "findings": found,
         "findings_total": total,
-        "plan_input": step["plan_items"] if step is not None and attempt["phase"] == "plan" else None,
         "dirty": [clean_path(p) for p in dirty_paths(root)] if git else [],
         "state_after": {key: row[key] for key in ("state", "next_phase", "tasks_total", "tasks_open")},
     }
@@ -2390,10 +2093,8 @@ def command_finish(io: Io, options: dict) -> int:
                 fields["convergence"] = "converged"
             elif phase == "tasks":
                 fields["task_ids"] = task_counts(root, spec)[2]
-            elif phase == "plan":
-                record_applied(root, spec, step["plan_items"])
         end_attempt(root, state, attempt, outcome, **fields)
-        view = ended_view(root, state, attempt, step, git)
+        view = ended_view(root, state, attempt, git)
     finally:
         lock.release()
     return io.emit(view)
@@ -2403,7 +2104,7 @@ def command_finish(io: Io, options: dict) -> int:
 
 
 def command_abandon(io: Io, options: dict) -> int:
-    """Give up the open step. Works without a readable snapshot and without plan-inputs.json: it is the only way out."""
+    """Give up the open step. Works without a readable snapshot: it is the only way out."""
     root = io.root
     read_state(root)
     lock = take_lock(root)
@@ -2414,7 +2115,7 @@ def command_abandon(io: Io, options: dict) -> int:
         git = is_git(root)
         found = verify_always(root, step, git) if step is not None else []
         end_attempt(root, state, attempt, "abandoned", problems=found, worktree=worktree_fingerprint(root))
-        view = ended_view(root, state, attempt, step, git)
+        view = ended_view(root, state, attempt, git)
     finally:
         lock.release()
     return io.emit(view)
@@ -2497,10 +2198,6 @@ def command_clear(io: Io, options: dict) -> int:
             refuse_open_step(state)
         # First: attempt numbers start again after the reset, so an old file would seem to belong to a new attempt.
         remove_own(root, (OPEN_STEP_NAME, BRIEF_NAME, TEST_RUN_NAME, *LEGACY_NAMES))
-        try:
-            load_plan_inputs(root)  # holds decisions of the maintainer, not failures: kept while it can be read
-        except Unreadable:
-            remove_own(root, (PLAN_INPUTS_NAME,))
         save_state(root, empty_state([], reset=True))
         for entry in folder.iterdir():
             if TEMP_FILE.match(entry.name):
@@ -2515,7 +2212,7 @@ def command_clear(io: Io, options: dict) -> int:
 HANDLERS = {
     "status": command_status, "start": command_start, "finish": command_finish,
     "abandon": command_abandon, "test": command_test,
-    "keep-plan": command_keep_plan, "clear": command_clear,
+    "clear": command_clear,
 }
 
 

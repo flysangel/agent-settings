@@ -41,8 +41,6 @@ def drive_module():
     spec = importlib.util.spec_from_file_location("sdd_drive_under_test", SCRIPT)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    # The script no longer has these two; the test files not changed yet still call them (028 T003 removes this).
-    module.load_grill = module.G = lambda: module
     return module
 
 
@@ -415,7 +413,7 @@ def changed_argv(argv: list[str], **values) -> list[str]:
 
 @pytest.mark.parametrize("argv", [
     [], ["nope"], ["status", "extra"], ["status", "--ignore-checklists"], ["test"], ["clear", "--all"], ["abandon", "--id", "1", "--force"],
-    [*TEST, "--spec", "001-alpha"], ["keep-plan"],
+    [*TEST, "--spec", "001-alpha"],
     TEST[:3], changed_argv(TEST, agent="codex"), changed_argv(TEST, spec=None), [*TEST, "--agent", "agy"], ["abandon"], ["abandon", "--id", "x"],
     START[:-1], [*START, "--ignore-checklists", "--ignore-checklists"],
     *[changed_argv(START, **{name: None}) for name in ("spec", "phase", "agent", "model", "reason")],
@@ -445,7 +443,7 @@ def test_usage_errors(drive_module, tmp_path, argv):
 
 
 @pytest.mark.parametrize("command", ["run", "watch", "cancel", "finalize", "brief", "batch-start", "batch-end",
-                                     "_drive"])
+                                     "_drive", "keep-plan"])
 def test_removed_commands_are_usage(drive_module, tmp_path, command):
     root = make_project(tmp_path, specs={"001-alpha": {}})
     result = drive(drive_module, root, command)
@@ -454,7 +452,7 @@ def test_removed_commands_are_usage(drive_module, tmp_path, command):
 
 STATUS_KEYS = ["speckit", "agents", "git", "branch", "own_dir", "locked", "holder", "open_step",
                "last_attempt", "dirty",
-               "leftovers", "specs", "plan_inputs", "next"]
+               "leftovers", "specs", "next"]
 
 
 def test_output_is_one_utf8_json_object_with_lf_and_indent_two(drive_module, tmp_path):
@@ -536,7 +534,7 @@ def test_own_dir_conflict(drive_module, tmp_path, change):
     before = tree_snapshot(root)
     result = drive(drive_module, root, "status")
     assert (result.code, result.json["reason"], result.json["own_dir"]) == (1, "conflict", "conflict")
-    for argv in (["clear"], TEST, ["keep-plan", "--spec", "001-alpha"], START, FINISH):
+    for argv in (["clear"], TEST, START, FINISH):
         result = drive(drive_module, root, *argv)
         assert (result.code, result.json["reason"]) == (1, "conflict"), argv
     assert tree_snapshot(root) == before
@@ -670,8 +668,7 @@ def test_held_lock_refuses_writers_but_not_status(drive_module, tmp_path):
         assert data["locked"] is True and data["next"]["action"] == "test"
         before = snapshot_without_lock(root)
         assert LOCK_REL not in before and ".specify/sdd-drive/state.json" in before
-        for argv in (START, FINISH, TEST, ["keep-plan", "--spec", "001-alpha"], ["clear"],
-                     ["abandon", "--id", "1"]):
+        for argv in (START, FINISH, TEST, ["clear"], ["abandon", "--id", "1"]):
             result = drive(drive_module, root, *argv)
             assert (result.code, result.json["reason"]) == (1, "locked"), argv
         assert snapshot_without_lock(root) == before
@@ -1141,10 +1138,9 @@ def test_start_prepares_and_records(m, tmp_path, agent):
         "reason": "New interface design.", "started_at": started, "continues": False,
         "brief": ".specify/sdd-drive/brief.md",
         "prompt": "Read .specify/sdd-drive/brief.md in the project root and do exactly what it says. It must be for "
-                  "step 1; otherwise stop and say so.",
-        "plan_input": []}
+                  "step 1; otherwise stop and say so."}
     assert list(result.json) == ["id", "spec", "phase", "branch", "agent", "model", "reason", "started_at", "continues",
-                                 "brief", "prompt", "plan_input"]
+                                 "brief", "prompt"]
     assert read_state(root)["attempts"] == [attempt(1, agent=agent, model="opus", reason="New interface design.",
                                                     started_at=started, outcome=None)]
     assert json.loads((root / ".specify/feature.json").read_text(encoding="utf-8")) == {
@@ -1158,7 +1154,7 @@ def test_start_prepares_and_records(m, tmp_path, agent):
 def test_start_without_git(m, tmp_path):
     root = make_project(tmp_path, git=False, specs={"001-alpha": {"plan": True}})
     result = start_step(m, root, "001-alpha", "tasks").json
-    assert (result["branch"], result["plan_input"]) == (None, None)
+    assert result["branch"] is None
     assert run_result(m, root, "001-alpha", "tasks")["outcome"] == "succeeded"
 
 
@@ -1235,8 +1231,7 @@ def test_the_refusals_of_start_come_in_the_documented_order(m, tmp_path):
     git_run(root, "switch", "--quiet", "-c", "001-alpha")
     commit_all(root, "diverged")
     git_run(root, "switch", "--quiet", start)
-    write_tree(root, {"specs/001-alpha/plan-input.md": "- [constraint] New\n",
-                      "specs/001-alpha/checklists/ux.md": "- [ ] CHK001 a\n"})
+    write_tree(root, {"specs/001-alpha/checklists/ux.md": "- [ ] CHK001 a\n"})
     commit_all(root)
     write_tree(root, {"mine.txt": "x"})
     write_state(root, blank_state(attempts=[attempt(1, phase="tasks", outcome=None)]))
@@ -1246,8 +1241,6 @@ def test_the_refusals_of_start_come_in_the_documented_order(m, tmp_path):
         assert drive(m, root, *START).json["reason"] == "locked"
     refused(m, root, "step-open", START)
     write_state(root, blank_state())
-    refused(m, root, "plan-input", START, plan_inputs=status(m, root)["plan_inputs"])
-    assert drive(m, root, "keep-plan", "--spec", "001-alpha").code == 0
     refused(m, root, "not-next", START)
     refused(m, root, "dirty", implement)
     (root / "mine.txt").unlink()
@@ -1427,12 +1420,12 @@ def test_finish_output_of_a_plan(m, tmp_path):
     result = run_phase(m, root, "001-alpha", "plan")
     assert list(result) == ["id", "spec", "phase", "agent", "model", "reason", "outcome", "counts_as_failure",
                             "duration_seconds", "summary", "failure", "problems", "convergence", "findings",
-                            "findings_total", "plan_input", "dirty", "state_after"]
+                            "findings_total", "dirty", "state_after"]
     assert 0 <= result.pop("duration_seconds") < 60
     assert result == {
         "id": 1, "spec": "001-alpha", "phase": "plan", "agent": "claude", "model": "sonnet", "reason": "Mechanical work.",
         "outcome": "succeeded", "counts_as_failure": False, "summary": "Done.", "failure": None, "problems": [],
-        "convergence": None, "findings": None, "findings_total": None, "plan_input": [], "dirty": [],
+        "convergence": None, "findings": None, "findings_total": None, "dirty": [],
         "state_after": {"state": "planned", "next_phase": "tasks", "tasks_total": 0, "tasks_open": 0}}
 
 
@@ -1780,7 +1773,7 @@ def test_a_leftover_holder_file_counts_only_while_the_lock_is_held(m, tmp_path):
     assert (data["locked"], data["holder"], data["own_dir"], data["dirty"]) == (False, None, "ours", [])
     with hold_lock(root):
         assert status(m, root)["holder"] == RUNNING
-        for argv in (START, FINISH, TEST, ["keep-plan", "--spec", "001-alpha"], ["clear"], ["abandon", "--id", "1"]):
+        for argv in (START, FINISH, TEST, ["clear"], ["abandon", "--id", "1"]):
             refusal = drive(m, root, *argv).json
             assert (refusal["reason"], refusal["holder"]) == ("locked", RUNNING), argv
     assert drive(m, root, *TEST).json["passed"] is True  # overwrites the leftover, then removes it
@@ -2071,8 +2064,7 @@ def abandon(m, root: Path, id: int) -> Result:
 def test_an_open_step_blocks_every_command_until_it_ends(m, tmp_path):
     root = make_project(tmp_path, specs={"001-alpha": {"plan": True, "tasks": (3, 0)}})
     opened = start_step(m, root, "001-alpha", "implement", "agy", "gemini").json
-    for argv in (START, changed_argv(START, phase="implement"), TEST,
-                 ["keep-plan", "--spec", "001-alpha"], ["clear"]):
+    for argv in (START, changed_argv(START, phase="implement"), TEST, ["clear"]):
         shown = refused(m, root, "step-open", argv)["open_step"]
         assert shown == {key: opened[key] for key in ("id", "spec", "phase", "agent", "model", "reason", "started_at")}
     for argv in (["finish", "--id", "7", "--status", "completed", "--summary", "s"], ["abandon", "--id", "7"]):
@@ -2098,7 +2090,7 @@ def test_abandon_keeps_the_changes_and_counts_no_failure(m, tmp_path, agent):
         "id": 1, "spec": "001-alpha", "phase": "implement", "agent": agent, "model": "sonnet",
         "reason": "Mechanical work.", "outcome": "abandoned", "counts_as_failure": False, "summary": None,
         "failure": None, "problems": [], "convergence": None, "findings": None, "findings_total": None,
-        "plan_input": None, "dirty": left,
+        "dirty": left,
         "state_after": {"state": "implementing", "next_phase": "implement", "tasks_total": 3, "tasks_open": 2}}
     assert (without_own(root), head_of(root)) == (before, start_head)
     assert sorted(p.name for p in (root / ".specify/sdd-drive").iterdir()) == [".gitignore", "lock", "state.json"]
@@ -2127,17 +2119,14 @@ def test_abandon_lists_what_no_step_may_do(m, tmp_path):
     assert read_state(root)["attempts"][-1]["problems"] == data["problems"]
 
 
-@pytest.mark.parametrize("name", ["open-step.json", "plan-inputs.json"])
-def test_abandon_works_when_another_record_is_damaged(m, tmp_path, name):
+def test_abandon_works_when_the_snapshot_is_damaged(m, tmp_path):
     root = make_project(tmp_path, specs={"001-alpha": {}})
     start_step(m, root, "001-alpha", "plan")
-    (root / ".specify/sdd-drive" / name).write_bytes(b"{broken")
+    (root / ".specify/sdd-drive/open-step.json").write_bytes(b"{broken")
     write_tree(root, {"specs/001-alpha/spec.md": "changed\n"})
-    assert finish_step(m, root).json["reason"] in ("snapshot-unreadable", "state-unreadable")
+    assert finish_step(m, root).json["reason"] == "snapshot-unreadable"
     data = abandon(m, root, 1).json
-    codes = [] if name == "open-step.json" else ["protected-changed"]
-    assert (data["outcome"], [p["code"] for p in data["problems"]]) == ("abandoned", codes)
-    assert data["plan_input"] == (None if name == "open-step.json" else [])
+    assert (data["outcome"], data["problems"]) == ("abandoned", [])
 
 
 def test_abandon_without_git(m, tmp_path):

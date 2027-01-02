@@ -47,7 +47,7 @@ NO_PUSH = "no-push://only-the-supervisor-pushes"  # the push address of the clon
 SOURCE_REF = "refs/agent-settings/source"  # the commit the maintainer handed over
 PUT_ASIDE = "refs/agent-settings/put-aside/"  # <branch>/<short commit>: work that was given up is kept here
 
-RED_LINES = ("maintainer-changes", "protected-or-diverged", "spec-change", "checklist", "plan-input",
+RED_LINES = ("maintainer-changes", "protected-or-diverged", "spec-change", "checklist",
              "usage-or-repeated-failure", "merge-confirmation")
 KINDS = ("decision", *RED_LINES)
 ABOUT_A_SPEC = ("decision", "usage-or-repeated-failure")  # questions that always belong to one spec
@@ -605,8 +605,8 @@ def facts_of(work: Work, kind: str, spec: str | None) -> dict | None:
             **head, "decisions": [e["id"] for e in own_decisions(work.events, spec)] if spec else []}
     if spec and kind == "spec-change":
         return situation(work, spec)
-    if spec and kind in ("checklist", "plan-input"):
-        place = f"specs/{spec}/" + ("checklists/" if kind == "checklist" else drive().PLAN_INPUT_NAME)
+    if spec and kind == "checklist":
+        place = f"specs/{spec}/checklists/"
         return {"files": {path: list(entry) for path, entry in tree_entries(work.need_workspace(), "HEAD").items()
                           if path.startswith(place)}}
     return None
@@ -1788,8 +1788,6 @@ def decide(work: Work, sdd: dict, delivery: dict | None, pull: dict | None,
     if refused:
         nothing = sdd.get("reason") == "no-specs" and not work.handover["specs"] and not under_way
         return "final-report" if nothing else "blocked", None
-    if nxt.get("action") == "plan-input":
-        return "plan-input", None
     if spec and not in_range(work, spec) and not specs_at(clone, f"origin/{MAIN}").get(spec):
         return "not-handed-over-spec", None
     if delivery is not None and spec != delivery["spec"]:
@@ -1807,7 +1805,7 @@ def to_decide(work: Work, under_way: dict[str, dict]) -> str | None:
         work, spec, "spec-version", branch_tip(work.workspace, spec))), None)
 
 
-ASKED_ABOUT = {"checklists": "checklist", "plan-input": "plan-input", "spec-changed": "spec-change"}  # the kind of question about an action
+ASKED_ABOUT = {"checklists": "checklist", "spec-changed": "spec-change"}  # the kind of question about an action
 
 
 def latest_decision(work: Work, action: str, spec: str | None) -> dict | None:

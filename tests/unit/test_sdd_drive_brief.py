@@ -14,8 +14,9 @@ import pytest
 
 from conftest import write_tree
 from test_sdd_drive import (  # noqa: F401  (drive_env and drive_module are fixtures)
-    AGENTS, FAILED, SKILL_DIRS, add_spec, attempt, drive_env, drive_module, finish_step, make_project, read_state,
-    run_phase, start_step,
+    AGENTS, FAILED, SKILL_DIRS, add_spec, attempt, blank_state, commit_all, drive_env, drive_module, finish_step,
+    good_work, hash_of, head_of, make_project, read_state, run_phase, start_step, state_file, status, test_record,
+    write_state,
 )
 
 SPEC = "001-alpha"
@@ -31,7 +32,6 @@ RESUME = ("First check the current state of the files", "continue from the part 
 
 @pytest.fixture
 def m(drive_module):  # noqa: F811
-    drive_module.load_grill()
     return drive_module
 
 
@@ -210,6 +210,72 @@ def test_plan_input_is_handled_item_by_item(m, root, git):
     assert "read the file again" in flat(brief(m, root, "plan", git=git, continues=True))
     for phase in ("tasks", "implement", "check"):
         assert "## Input for the plan" not in brief(m, root, phase, git=git)
+
+
+@pytest.mark.parametrize("text", ["", "# Plan input\n", "a line without a label\n", "\ufeff- [constraint] x"])
+def test_the_form_of_the_plan_input_does_not_matter(m, root, text):
+    write_tree(root, {f"{SPEC_PATH}/plan-input.md": PLAN_INPUT})
+    usual = brief(m, root, "plan")
+    write_tree(root, {f"{SPEC_PATH}/plan-input.md": text})
+    assert brief(m, root, "plan") == usual and "## Input for the plan" in usual
+
+
+def test_only_a_regular_plan_input_of_this_spec_counts(m, root):
+    before = brief(m, root, "plan")
+    assert "## Input for the plan" not in before
+    write_tree(root, {"specs/002-beta/plan-input.md": PLAN_INPUT, f"{SPEC_PATH}/plan-input.md/a.txt": "a folder"})
+    assert brief(m, root, "plan") == before
+
+
+OTHER_INPUT = "specs/002-beta/plan-input.md"
+
+
+@pytest.mark.parametrize("phase,change", [("plan", "change"), ("tasks", "add"), ("tasks", "delete"),
+                                          ("implement", "change"), ("check", "change")])
+def test_changing_any_plan_input_is_protected_changed(m, tmp_path, phase, change):
+    options = {"plan": {}, "tasks": {"plan": True}, "implement": {"plan": True, "tasks": (1, 0)},
+               "check": {"plan": True, "tasks": (1, 1)}}[phase]
+    project = make_project(tmp_path, specs={SPEC: options, "002-beta": {}})
+    if change != "add":
+        write_tree(project, {OTHER_INPUT: PLAN_INPUT})
+        commit_all(project)
+    if phase == "check":
+        write_state(project, blank_state(attempts=[attempt(1, phase="implement")],
+                                         tests=[test_record(SPEC, hash_of(m, project, SPEC), head=head_of(project))]))
+
+    def work(root: Path, spec: str, phase: str) -> None:
+        good_work(root, spec, phase)
+        if change == "delete":
+            (root / OTHER_INPUT).unlink()
+        else:
+            write_tree(root, {OTHER_INPUT: "- [constraint] Other\n"})
+
+    view = run_phase(m, project, SPEC, phase, work=work)
+    assert view["outcome"] == "verify-failed"
+    assert {"code": "protected-changed", "paths": [OTHER_INPUT]} in view["problems"]
+
+
+@pytest.mark.parametrize("text", ["no label\n", "- [constraint] Changed after the plan\n"])
+def test_a_plan_input_that_is_malformed_or_changed_after_the_plan_stops_nothing(m, tmp_path, text):
+    project = make_project(tmp_path, specs={SPEC: {}})
+    write_tree(project, {f"{SPEC_PATH}/plan-input.md": PLAN_INPUT})
+    commit_all(project)
+    assert run_phase(m, project, SPEC, "plan")["outcome"] == "succeeded"
+    write_tree(project, {f"{SPEC_PATH}/plan-input.md": text})
+    commit_all(project)
+    data = status(m, project)
+    assert (data["next"]["action"], data["next"]["phase"]) == ("start", "tasks") and "plan_inputs" not in data
+    assert run_phase(m, project, SPEC, "tasks")["outcome"] == "succeeded"
+
+
+def test_the_record_of_applied_items_is_removed_by_the_first_write(m, tmp_path):
+    project = make_project(tmp_path, specs={SPEC: {}})
+    write_state(project, blank_state())
+    old = state_file(project).with_name("plan-inputs.json")
+    old.write_bytes(b"{whatever it holds")
+    assert status(m, project)["own_dir"] == "ours" and old.exists()  # status writes nothing
+    assert start_step(m, project, SPEC, "plan").code == 0
+    assert not old.exists()
 
 
 # ======================================================== item 7: continuing

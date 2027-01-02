@@ -830,7 +830,7 @@ def test_the_gate_of_the_documents(bot):
 
 # ---------------------------------- ask, answer, adopt (cli.md, data-model.md §3 and §4, research.md R9)
 
-RED_LINE_KINDS = ["maintainer-changes", "protected-or-diverged", "spec-change", "checklist", "plan-input",
+RED_LINE_KINDS = ["maintainer-changes", "protected-or-diverged", "spec-change", "checklist",
                   "usage-or-repeated-failure", "merge-confirmation"]
 
 
@@ -961,21 +961,25 @@ def test_status_question_due_waiting_and_an_open_step(bot):
     assert listed(read_status(bot, "worker-unknown")) == [(red, False)]
 
 
+def test_a_recorded_question_about_plan_input_is_still_read(bot):
+    """Earlier versions asked about plan-input.md; this kind is not asked any more."""
+    bot.ok("handover")
+    bot.refused("usage", *ask_args(kind="plan-input"))
+    number = bot.ask("checklist")
+    path = bot.record_file()
+    path.write_bytes(path.read_bytes().replace(b'"checklist"', b'"plan-input"'))
+    assert [q["kind"] for q in read_status(bot, "waiting")["questions"]] == ["plan-input"]
+    bot.refused("red-line", "adopt", "--question", number, "--why", "沒有回覆")
+    bot.ok("answer", "--question", number, "--text", "保留")
+    assert read_status(bot, "start")["questions"] == []
+
+
 def answer_of_a_stop(bot, kind: str) -> None:
     """The maintainer is asked about what stopped sdd-drive; the answer shows in status, the action stays."""
     question = bot.ask(kind, background="要怎麼處理？")
     assert read_status(bot, "waiting")["answer"] is None
     event = bot.ok("answer", "--question", question, "--text", "我來處理")["event"]
-    assert read_status(bot, kind if kind == "plan-input" else "checklists")["answer"] == event
-
-
-def test_status_plan_input(bot):
-    bot.commit_source({"specs/001-alpha/plan-input.md": "# Plan input\n\n- [constraint] 只使用標準函式庫\n"}, push=True)
-    bot.ok("handover")
-    status = read_status(bot, "plan-input")
-    assert status["sdd_drive"]["next"]["action"] == "plan-input"
-    assert status["sdd_drive"]["open_step"] is None and status["answer"] is None
-    answer_of_a_stop(bot, "plan-input")
+    assert read_status(bot, "checklists")["answer"] == event
 
 
 def test_status_checklists(bot):
@@ -1547,12 +1551,9 @@ def test_a_question_does_not_stop_the_end_of_a_merge_that_happened(bot):
     assert bot.git("branch", "--format=%(refname:short)") == "main"
 
 
-@pytest.mark.parametrize("files, action, mine, other", [
-    ({"checklists/a.md": "# A\n\n- [ ] CHK001 Is it clear?\n"}, "checklists", "checklist", "plan-input"),
-    ({"plan-input.md": "# Plan input\n\n- [constraint] 只使用標準函式庫\n"}, "plan-input", "plan-input", "checklist"),
-], ids=["checklists", "plan-input"])
-def test_status_shows_only_the_answer_about_what_stopped_the_work(bot, files, action, mine, other):
-    bot.commit_source({f"specs/001-alpha/{name}": text for name, text in files.items()}, push=True)
+def test_status_shows_only_the_answer_about_what_stopped_the_work(bot):
+    action, mine, other = "checklists", "checklist", "merge-confirmation"
+    bot.commit_source({"specs/001-alpha/checklists/a.md": "# A\n\n- [ ] CHK001 Is it clear?\n"}, push=True)
     bot.ok("handover")
     bot.answered(other, text="可以")
     assert read_status(bot, action)["answer"] is None
@@ -1563,12 +1564,10 @@ def test_status_shows_only_the_answer_about_what_stopped_the_work(bot, files, ac
     assert read_status(bot, action)["answer"] == answer
 
 
-@pytest.mark.parametrize("kind, path, first, second", [
-    ("checklist", "checklists/a.md", "# A\n\n- [ ] CHK001 One?\n", "# A\n\n- [ ] CHK001 One?\n- [ ] CHK002 Two?\n"),
-    ("plan-input", "plan-input.md", "# Plan input\n\n- [constraint] 甲\n", "# Plan input\n\n- [constraint] 乙\n"),
-], ids=["checklist", "plan-input"])
-def test_an_answer_holds_only_for_the_files_it_was_about(bot, kind, path, first, second):
-    action = "checklists" if kind == "checklist" else kind
+def test_an_answer_holds_only_for_the_files_it_was_about(bot):
+    action, kind, path = "checklists", "checklist", "checklists/a.md"
+    first = "# A\n\n- [ ] CHK001 One?\n"
+    second = first + "- [ ] CHK002 Two?\n"
     bot.commit_source({f"specs/001-alpha/{path}": first}, push=True)
     bot.ok("handover")
     question = bot.answered(kind, text="照做")

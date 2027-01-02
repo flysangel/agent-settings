@@ -26,7 +26,6 @@ LEGACY_FILES = ("cancel", "batches.json", "plan-handover.json")
 
 @pytest.fixture
 def m(drive_module):  # noqa: F811
-    drive_module.load_grill()
     return drive_module
 
 
@@ -125,7 +124,7 @@ def test_an_unparsable_file_stops_every_command_but_clear(m, tmp_path):
     root = make_project(tmp_path, specs={SPEC: {}})
     write_state(root, blank_state())
     state_file(root).write_bytes(b"{not json")
-    for argv in (["status"], START, FINISH, ["test", "--spec", SPEC, "--agent", "claude"], ["keep-plan", "--spec", SPEC]):
+    for argv in (["status"], START, FINISH, ["test", "--spec", SPEC, "--agent", "claude"]):
         result = drive(m, root, *argv)
         assert (result.code, result.json["reason"]) == (3, "state-unreadable"), argv
     assert state_file(root).read_bytes() == b"{not json"
@@ -347,11 +346,11 @@ def test_the_start_is_recorded(m, tmp_path):
     bare_remote(tmp_path, root)
     assert start_step(m, root, SPEC, "tasks").code == 0
     step = open_step(root)
-    assert list(step) == ["tool", "schema", "attempt", "branch", "head", "refs", "protected", "plan_items", "tasks",
-                          "tree"]
+    assert list(step) == ["tool", "schema", "attempt", "branch", "head", "refs", "protected", "tasks", "tree"]
+    assert step["schema"] == 2
     assert (step["attempt"], step["branch"], step["head"]) == (1, SPEC, head_of(root))
     assert set(step["refs"].values()) == {head_of(root)}  # since git 2.48 origin/HEAD is there too
-    assert (step["plan_items"], step["tasks"], step["tree"]) == ([], None, None)
+    assert (step["tasks"], step["tree"]) == (None, None)
     for rel in (".specify/memory/constitution.md", f"specs/{SPEC}/spec.md", ".specify/templates/plan-template.md",
                 ".claude/skills/speckit-plan/SKILL.md", ".agents/skills/speckit-plan/SKILL.md"):
         assert step["protected"][rel].startswith("sha256:"), rel
@@ -394,7 +393,7 @@ def test_names_that_look_like_secrets_are_kept_as_hashes(m, tmp_path):
 
 
 DAMAGE = [
-    lambda s: s.update(tool="x"), lambda s: s.update(schema=2), lambda s: s.update(attempt=9), lambda s: s.pop("refs"),
+    lambda s: s.update(tool="x"), lambda s: s.update(schema=1), lambda s: s.update(attempt=9), lambda s: s.pop("refs"),
     lambda s: s.update(branch=""), lambda s: s.update(head="abc"), lambda s: s.update(refs={"a": "b"}),
     lambda s: s.update(protected={}), lambda s: s["protected"].update(x="abc"), lambda s: s.update(plan_items=[{}]),
     lambda s: s.update(tasks=None), lambda s: s["tasks"].update(length="1"), lambda s: s["tasks"].update(ids=None),
