@@ -22,7 +22,7 @@
 
 **Storage**: 檔案。bot 資料夾內每個專案一份只附加的 JSON Lines（見 [data-model.md](./data-model.md)）；專用工作目錄是獨立的 clone
 
-**Testing**: `uv run --with pytest pytest`；GitHub Actions 既有的 `test` job 在 `ubuntu-latest` 與 `windows-latest` 執行同一指令
+**Testing**: 本機 `uv run --with pytest pytest`；GitHub Actions 既有的 `test` job 在 `ubuntu-latest` 與 `windows-latest` 以 `pytest-xdist` 平行執行同一批測試（`uv run --with pytest --with pytest-xdist pytest -v -n auto`，research R13）
 
 **Target Platform**: Linux 與 Windows
 
@@ -49,7 +49,7 @@
 | IV. 先確認再寫入 | bot 不產生或修改 constitution 與 spec，需要修改時是紅線 | 通過 | 通過 |
 | V. 個人使用、repo 公開 | PR、回報與紀錄拒絕疑似機密；對外文字另外檢查信箱與本機路徑；紀錄不入庫 | 通過 | 通過 |
 | VI. 文件語言 | `SKILL.md` 為英文並附繁體中文 README；`SOUL.md` 是規則，維持繁體中文 | 通過 | 通過 |
-| VII. uv 與標準函式庫 | 兩個腳本都以 `uv run` 執行，`dependencies = []`；pytest 只用於測試 | 通過 | 通過 |
+| VII. uv 與標準函式庫 | 兩個腳本都以 `uv run` 執行，`dependencies = []`；pytest 與 pytest-xdist 只用於測試 | 通過 | 通過 |
 | VIII. SDD 流程與監督分層 | bot 派工、push 與合併，`sdd-drive` 判定；每份 spec 一個以 `main` 為 base 的 PR；跨家驗證提供之前，高風險的 PR 記錄原因並等維護者確認（research R7） | 通過 | 通過 |
 
 沒有違反事項，不需要 Complexity Tracking。
@@ -74,6 +74,7 @@ specs/022-bot-supervision/
 ### Source Code (repository root)
 
 ```text
+.github/workflows/ci.yml             # test job 以 pytest-xdist 平行執行
 claude/CLAUDE.md                     # push 規則加上例外
 orca/
 ├── README.md                        # 部署的檔案、bot 的紀錄與專用工作目錄
@@ -99,4 +100,5 @@ README.md                            # 如何交付專案與 bot 的行為
 ```
 
 **Structure Decision**: 監督的程式與規則都在 `orca/project-supervisor/`，沿用 021 的部署方式。`claude/skills/sdd-drive/` 不變，
-維護者直接使用 `/sdd-drive` 的行為也不變。CI 設定不需要修改。
+維護者直接使用 `/sdd-drive` 的行為也不變。CI 設定只修改 `test` job 的執行指令，改為平行執行；
+測試內容、兩個平台的範圍與其他 job 不變（research R13）。

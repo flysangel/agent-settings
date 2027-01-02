@@ -123,6 +123,9 @@
 
 - **Decision**: 以暫存的 bare repo 作為 `origin`，實際執行 git；`gh`、`orca` 與時鐘以測試替身取代；`sdd_drive.py` 的紀錄使用真正的程式產生。既有的部署與內容測試配合更新。
 - **Rationale**: FR-018。push、分支與目錄隔離是主要風險，必須以真正的 git 驗證；GitHub 與 Orca 無法在 CI 使用。實際監督一個專案列為人工驗收。
+- **Decision**: CI 的 `test` job 以 `pytest-xdist` 平行執行（`--with pytest-xdist`、`-n auto`）。測試內容與兩個平台的範圍不變，兩個平台使用同一指令；`cross-platform-produce` 與 `cross-platform` job 不變。本機指令仍是 `uv run --with pytest pytest`。
+- **Rationale**: 本功能的測試在 Windows 上要啟動大量 git，逐項執行超過一小時（commit 45b3410）。`pytest-xdist` 與 pytest 相同，只在執行測試時由 `uv run --with` 提供，腳本的 `dependencies` 仍是 `[]`（原則 VII）。平行執行時測試分散在多個程序、順序不固定，所以測試不得依賴執行順序或共用可寫入的狀態。
+- **Alternatives considered**: 維持逐項執行：Windows 的回饋超過一小時。只在 Windows 平行：兩個平台的執行方式不同，只在其中一邊出現的失敗難以比對。減少測試或在 Windows 略過：違反原則 II 與 FR-018。
 
 ## R14. 實作時的決定
 

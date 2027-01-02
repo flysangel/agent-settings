@@ -305,4 +305,4 @@ US3 與 US4 每個檔案各有相依順序，依編號進行。
 
 ## Phase 15: Convergence
 
-- [ ] T086 確認並記錄 `.github/workflows/ci.yml` 的 `test` job 改以 `pytest-xdist` 平行執行（`--with pytest-xdist`、`-n auto`）：目前 `plan.md` 仍寫 CI 的 `test` job 執行 `uv run --with pytest pytest` 同一指令，且「CI 設定不需要修改」，只有 commit 45b3410 的訊息說明原因（Windows 逐項執行超過一小時）。保留時更新 `plan.md` 的 Testing、Project Structure 與 Structure Decision，並在 `research.md` R13 記下決定、理由與沒有選擇的做法；不保留時還原該行。測試內容與兩個平台的範圍不變 per plan: Testing 與 Structure Decision (unrequested)
+- [X] T086 確認並記錄 `.github/workflows/ci.yml` 的 `test` job 改以 `pytest-xdist` 平行執行（`--with pytest-xdist`、`-n auto`）：目前 `plan.md` 仍寫 CI 的 `test` job 執行 `uv run --with pytest pytest` 同一指令，且「CI 設定不需要修改」，只有 commit 45b3410 的訊息說明原因（Windows 逐項執行超過一小時）。保留時更新 `plan.md` 的 Testing、Project Structure 與 Structure Decision，並在 `research.md` R13 記下決定、理由與沒有選擇的做法；不保留時還原該行。測試內容與兩個平台的範圍不變 per plan: Testing 與 Structure Decision (unrequested)
