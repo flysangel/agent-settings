@@ -74,6 +74,7 @@ ORCA_UNMANAGED = (
     ".claude/",
     f"{STATE_DIR}/",
     "skills/sdd-watch/state.json",
+    "skills/sdd-watch/records/",
 )
 
 # What looks like a secret: a copy of the list in claude/skills/sdd-grill/scripts/sdd_grill.py (a test compares
