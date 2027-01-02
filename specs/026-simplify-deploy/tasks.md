@@ -25,8 +25,8 @@
 **Independent Test**: 在暫時的家目錄執行一次，三處與 repo 相同；改 repo 後再執行，三處跟著一致；沒有變動時再執行，
 不寫入任何檔案。
 
-- [ ] T001 [US1] 改寫 `tools/deploy.py`，只留安裝與更新，仍只用標準函式庫：`deploy.main(argv, source, target)`、`scan_source`、`agy_source(source, shared, target)`、`IGNORED_NAMES` 的介面不變；任何參數都輸出 `usage: deploy.py` 並以 1 結束（research.md R10）；刪除 `remove`、`--replace`、備份、還原、另存、差異顯示、機密遮蔽、`created_dirs`、舊名稱搬遷，以及執行期對來源的檢查（R8，agy 的兩項 `SKILL.md` 改寫保留，`agy_source` 不再拒絕重複來源，`orca` 來源不再檢查 bot 的檔案）；安裝清單只讀寫 data-model.md 的 `安裝清單.path` 與 `安裝清單.sha256`，讀取規則照同一節與 R7；依 data-model.md「檔案的分類」建立、覆蓋、刪除與移出清單，不在清單內的既有檔案是衝突，該處不寫入、結束碼 2、其他處照常（R4、R6）；先刪除再寫入，每個檔案之後以暫存檔加 `os.replace` 存清單（R5），清掉空的上層資料夾（R12）；三處來源在第一次寫入前全部讀完，缺來源資料夾或讀寫失敗以 1 結束（R6）；略過條件照 R9；輸出照 contracts/cli.md，路徑以 `~/` 開頭（R13）；更新模組 docstring
-- [ ] T002 [US1] 重寫 `tests/unit/test_deploy.py`，並刪除 `tests/unit/test_deploy_agy.py` 與 `tests/unit/test_deploy_orca.py`（仍適用的情境併入）：三處的全新安裝、更新與刪除（含整個 skill 移除後不留空資料夾、檔案改成同名資料夾）、沒有變動時 `Already up to date.` 且內容與修改時間不變、沒有 agy／沒有 Orca／沒有 bot 的 `skipped`、`.gitkeep` 與 `__pycache__` 不部署、agy 的 `SKILL.md` 改寫（LF 與 CRLF）、清單只有相對路徑與雜湊且沒變動時不重寫、直接沿用舊格式清單且 `backups/` 與 `discarded/` 逐位元組不變、任一檔案寫入後中斷再執行即完成、傳入任何參數與缺少來源時不寫入；只用 `tests/conftest.py` 的 `env`，不使用舊名稱的輔助函式
+- [X] T001 [US1] 改寫 `tools/deploy.py`，只留安裝與更新，仍只用標準函式庫：`deploy.main(argv, source, target)`、`scan_source`、`agy_source(source, shared, target)`、`IGNORED_NAMES` 的介面不變；任何參數都輸出 `usage: deploy.py` 並以 1 結束（research.md R10）；刪除 `remove`、`--replace`、備份、還原、另存、差異顯示、機密遮蔽、`created_dirs`、舊名稱搬遷，以及執行期對來源的檢查（R8，agy 的兩項 `SKILL.md` 改寫保留，`agy_source` 不再拒絕重複來源，`orca` 來源不再檢查 bot 的檔案）；安裝清單只讀寫 data-model.md 的 `安裝清單.path` 與 `安裝清單.sha256`，讀取規則照同一節與 R7；依 data-model.md「檔案的分類」建立、覆蓋、刪除與移出清單，不在清單內的既有檔案是衝突，該處不寫入、結束碼 2、其他處照常（R4、R6）；先刪除再寫入，每個檔案之後以暫存檔加 `os.replace` 存清單（R5），清掉空的上層資料夾（R12）；三處來源在第一次寫入前全部讀完，缺來源資料夾或讀寫失敗以 1 結束（R6）；略過條件照 R9；輸出照 contracts/cli.md，路徑以 `~/` 開頭（R13）；更新模組 docstring
+- [X] T002 [US1] 重寫 `tests/unit/test_deploy.py`，並刪除 `tests/unit/test_deploy_agy.py` 與 `tests/unit/test_deploy_orca.py`（仍適用的情境併入）：三處的全新安裝、更新與刪除（含整個 skill 移除後不留空資料夾、檔案改成同名資料夾）、沒有變動時 `Already up to date.` 且內容與修改時間不變、沒有 agy／沒有 Orca／沒有 bot 的 `skipped`、`.gitkeep` 與 `__pycache__` 不部署、agy 的 `SKILL.md` 改寫（LF 與 CRLF）、清單只有相對路徑與雜湊且沒變動時不重寫、直接沿用舊格式清單且 `backups/` 與 `discarded/` 逐位元組不變、任一檔案寫入後中斷再執行即完成、傳入任何參數與缺少來源時不寫入；只用 `tests/conftest.py` 的 `env`，不使用舊名稱的輔助函式
 - [ ] T003 [P] [US1] 修改 `tests/unit/test_repo_layout.py`：刪除舊名稱測試與 `OLD_NAME`、`OLD_ORIGIN_LINE`；加入 research.md R8 的三項來源檢查（agy 的 plugin 來源與共用內容沒有同一個目標；改寫後的 `SKILL.md` 沒有殘留 `${CLAUDE_`；`orca/project-supervisor/` 不含 bot 的記憶、狀態或 Orca 的檔案，比對時不分大小寫，清單寫在測試內：`MEMORY.md`、`memory/`、`AGENTS.md`、`CLAUDE.md`、`bot.json`、`.agents/`、`.claude/`、`.agent-settings/`、`skills/sdd-watch/state.json`、`skills/sdd-watch/records/`）
 - [ ] T004 [P] [US1] 修改 `tools/setup.sh`：刪除舊名稱 `claude-settings` 的變數與衝突檢查，以及檔頭 `--replace`、`remove` 的說明；參數仍原樣傳給 `deploy.py`（contracts/cli.md「指令」）
 - [ ] T005 [P] [US1] 修改 `tools/setup.ps1`：與 T004 相同的刪除，包含改用舊 clone 資料夾的處理；參數與結束碼照舊傳遞
@@ -42,8 +42,8 @@
 **Independent Test**: 安裝後改一個已安裝的檔案再執行，該檔案回到 repo 版本、輸出帶 `(modified since install)`、
 沒有任何新副本。
 
-- [ ] T006 [US2] 在 `tools/deploy.py` 依 data-model.md「檔案的分類」與 research.md R3 完成修改的判定：用 `安裝清單.sha256` 分辨是否改過，覆蓋與刪除改過的檔案時加 ` (modified since install)`；內容已等於 repo 版本時不寫入不列出，只補記雜湊；安裝後被刪除的檔案三處都重新建立
-- [ ] T007 [US2] 在 `tests/unit/test_deploy.py` 加入：三處多個改過的檔案全部覆蓋、各剛好一行、結束碼 0、沒有新副本、輸出不含檔案內容；改過且 repo 已移除的檔案刪除並標示；bot 的修改已收回 repo 時不寫入不列出；安裝後被刪除的檔案重新建立
+- [X] T006 [US2] 在 `tools/deploy.py` 依 data-model.md「檔案的分類」與 research.md R3 完成修改的判定：用 `安裝清單.sha256` 分辨是否改過，覆蓋與刪除改過的檔案時加 ` (modified since install)`；內容已等於 repo 版本時不寫入不列出，只補記雜湊；安裝後被刪除的檔案三處都重新建立
+- [X] T007 [US2] 在 `tests/unit/test_deploy.py` 加入：三處多個改過的檔案全部覆蓋、各剛好一行、結束碼 0、沒有新副本、輸出不含檔案內容；改過且 repo 已移除的檔案刪除並標示；bot 的修改已收回 repo 時不寫入不列出；安裝後被刪除的檔案重新建立
 
 **Checkpoint**: US1 與 US2 的測試通過。
 
@@ -55,8 +55,8 @@
 
 **Independent Test**: 在安裝位置先放同名檔案再執行，該檔案不變、路徑被列出；移走後再執行即安裝。
 
-- [ ] T008 [US3] 在 `tools/deploy.py` 補齊 research.md R6 與 data-model.md 的其餘衝突：失效的 symlink、要放檔案處是資料夾、需要資料夾處是檔案（含安裝位置與其上層；本次會刪除的自己的檔案除外）、多個同名的 bot（每個資料夾一行）；每一處先完整檢查，有衝突就列出全部 `conflict` 行與 contracts/cli.md「輸出」的說明行，總結行的規則照同一節
-- [ ] T009 [US3] 在 `tests/unit/test_deploy.py` 加入：三處各自有別人的同名檔案（含內容相同）時該處不寫入且清單不變、結束碼 2、另兩處安裝、處理後再執行即安裝；T008 的每一種佔用；兩個同名 bot；同一處同時有衝突與改過的檔案時只列衝突、改過的不動；清單遺失、損壞或 `status` 不是 `complete` 時既有檔案列為衝突；只有舊名稱 `claude-settings` 的安裝時列為衝突且舊資料夾不變
+- [X] T008 [US3] 在 `tools/deploy.py` 補齊 research.md R6 與 data-model.md 的其餘衝突：失效的 symlink、要放檔案處是資料夾、需要資料夾處是檔案（含安裝位置與其上層；本次會刪除的自己的檔案除外）、多個同名的 bot（每個資料夾一行）；每一處先完整檢查，有衝突就列出全部 `conflict` 行與 contracts/cli.md「輸出」的說明行，總結行的規則照同一節
+- [X] T009 [US3] 在 `tests/unit/test_deploy.py` 加入：三處各自有別人的同名檔案（含內容相同）時該處不寫入且清單不變、結束碼 2、另兩處安裝、處理後再執行即安裝；T008 的每一種佔用；兩個同名 bot；同一處同時有衝突與改過的檔案時只列衝突、改過的不動；清單遺失、損壞或 `status` 不是 `complete` 時既有檔案列為衝突；只有舊名稱 `claude-settings` 的安裝時列為衝突且舊資料夾不變
 
 **Checkpoint**: 三個 story 的單元測試全部通過。
 
