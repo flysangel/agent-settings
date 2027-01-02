@@ -14,6 +14,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -262,14 +263,16 @@ if os.name == "nt":
 else:
     import fcntl
     fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-print("locked", flush=True)
+print("locked", os.getpid(), flush=True)
 sys.stdin.readline()
 """
 
 
 @contextlib.contextmanager
 def hold_lock(root: Path):
-    """Another process holds .specify/sdd-drive/lock until the block ends.
+    """Another process holds .specify/sdd-drive/lock until the block ends; yields the Popen and the pid of the holder.
+
+    On Windows the python.exe of a virtual environment is a launcher: the lock belongs to its child, not to the Popen.
 
     Inside the block every platform behaves like Windows: reading the lock file fails (windows_lock_reads).
     """
@@ -280,9 +283,10 @@ def hold_lock(root: Path):
     holder = subprocess.Popen([PY, "-c", LOCK_HOLDER, str(folder / "lock")], stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE)
     try:
-        assert holder.stdout.readline().strip() == b"locked"
+        word, pid = holder.stdout.readline().split()
+        assert word == b"locked"
         with pytest.MonkeyPatch.context() as patch, windows_lock_reads(patch, root):
-            yield holder
+            yield holder, int(pid)
     finally:
         if holder.poll() is None:
             holder.stdin.close()
@@ -769,11 +773,15 @@ def test_windows_lock_branch(drive_module, tmp_path, monkeypatch):
 
 def test_lock_is_released_when_the_holder_is_killed(drive_module, tmp_path):
     root = make_project(tmp_path, specs={"001-alpha": {}})
-    with hold_lock(root) as holder:
+    with hold_lock(root) as (holder, pid):
         assert status(drive_module, root)["locked"] is True
-        holder.kill()
+        os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))  # on Windows SIGTERM is TerminateProcess
         holder.wait(timeout=30)
-        assert status(drive_module, root)["locked"] is False
+        # Windows may release the lock of a killed process a little later.
+        deadline = time.monotonic() + 30
+        while (locked := status(drive_module, root)["locked"]) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert locked is False
 
 
 def test_status_does_not_create_the_lock(drive_module, tmp_path):

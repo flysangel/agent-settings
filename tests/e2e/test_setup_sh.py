@@ -17,7 +17,6 @@ from _common import (
     commit_change,
     make_bot,
     make_source_repo,
-    use_old_names,
 )
 
 pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="setup.sh is the Linux bootstrap")
@@ -32,7 +31,11 @@ def run(env, *args):
     return subprocess.run([BASH, str(SETUP), *args], env=env, capture_output=True, text=True)
 
 
-def test_install_update_and_remove(tmp_path):
+def files_under(folder):
+    return {path.relative_to(folder).as_posix(): path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+
+
+def test_install_and_update(tmp_path):
     home = tmp_path / "home"
     home.mkdir()
     repo = make_source_repo(tmp_path)
@@ -43,9 +46,7 @@ def test_install_update_and_remove(tmp_path):
     for rel in HOME_FILES:
         assert (home / ".claude" / rel).read_bytes() == (repo / "claude" / rel).read_bytes()
     assert (home / ".agent-settings" / ".git").is_dir()
-    assert (home / ".claude" / ".agent-settings").is_dir()
-    assert not (home / ".claude-settings").exists()
-    assert not (home / ".claude" / ".claude-settings").exists()
+    assert (home / ".claude" / ".agent-settings" / "manifest.json").is_file()
 
     result = run(env)
     assert result.returncode == 0, result.stderr
@@ -54,12 +55,26 @@ def test_install_update_and_remove(tmp_path):
     commit_change(repo, "CLAUDE.md", "# Changed\n")
     result = run(env)
     assert result.returncode == 0, result.stderr
-    assert "updated   CLAUDE.md" in result.stdout
-    assert (home / ".claude" / "CLAUDE.md").read_text(encoding="utf-8") == "# Changed\n"
+    assert "updated   ~/.claude/CLAUDE.md" in result.stdout.splitlines()
+    assert (home / ".claude" / "CLAUDE.md").read_bytes() == b"# Changed\n"
 
-    result = run(env, "remove")
+
+def test_a_modified_file_is_overwritten_and_listed(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    repo = make_source_repo(tmp_path)
+    env = base_env(home, repo)
+    result = run(env)
     assert result.returncode == 0, result.stderr
-    assert not (home / ".claude").exists()
+    installed = set(files_under(home / ".claude"))
+    (home / ".claude" / "CLAUDE.md").write_bytes(b"edited\n")
+
+    result = run(env)
+
+    assert result.returncode == 0, result.stderr
+    assert "updated   ~/.claude/CLAUDE.md (modified since install)" in result.stdout.splitlines()
+    assert (home / ".claude" / "CLAUDE.md").read_bytes() == (repo / "claude" / "CLAUDE.md").read_bytes()
+    assert set(files_under(home / ".claude")) == installed
 
 
 def test_agy_is_installed_and_updated_with_claude(tmp_path):
@@ -89,73 +104,62 @@ def test_agy_is_installed_and_updated_with_claude(tmp_path):
     result = run(env)
     assert result.returncode == 0, result.stderr
     lines = result.stdout.splitlines()
-    assert "updated   CLAUDE.md" in lines
+    assert "updated   ~/.claude/CLAUDE.md" in lines
     assert "updated   ~/.gemini/config/plugins/agent-settings/rules/AGENTS.md" in lines
     assert lines[-1] == "Installed: 2 updated."
     assert (home / ".claude" / "CLAUDE.md").read_bytes() == b"# Changed\n"
     assert preferences.read_bytes() == b"# Changed\n"
 
 
-def test_agy_conflict_stops_both_parts_and_remove_restores_the_original(tmp_path):
+def test_an_agy_conflict_stops_only_agy(tmp_path):
     home = tmp_path / "home"
     config = home / ".gemini" / "config"
     plugin = config / "plugins" / "agent-settings" / "plugin.json"
     plugin.parent.mkdir(parents=True)
     plugin.write_bytes(b"mine\n")
-    (config / "hooks.json").write_bytes(b"{}\n")
     repo = make_source_repo(tmp_path)
     env = base_env(home, repo, agy=True)
+    original = files_under(config)
 
     result = run(env)
     assert result.returncode == 2, result.stderr
     assert "conflict  ~/.gemini/config/plugins/agent-settings/plugin.json (not installed by this tool)" in result.stdout.splitlines()
-    assert plugin.read_bytes() == b"mine\n"
-    assert not (home / ".claude").exists()
+    assert files_under(config) == original
     assert not (config / ".agent-settings").exists()
+    for rel in HOME_FILES:
+        assert (home / ".claude" / rel).read_bytes() == (repo / "claude" / rel).read_bytes()
 
-    result = run(env, "--replace")
+    plugin.unlink()
+    result = run(env)
     assert result.returncode == 0, result.stderr
-    backup = config / ".agent-settings" / "backups" / "plugins" / "agent-settings" / "plugin.json"
-    assert backup.read_bytes() == b"mine\n"
     assert plugin.read_bytes() == (repo / "agy" / "plugins" / "agent-settings" / "plugin.json").read_bytes()
-    assert (home / ".claude" / "CLAUDE.md").exists()
-
-    result = run(env, "remove")
-    assert result.returncode == 0, result.stderr
-    assert "restored  ~/.gemini/config/plugins/agent-settings/plugin.json" in result.stdout.splitlines()
-    assert not (home / ".claude").exists()
-    left = sorted(path.relative_to(config).as_posix() for path in config.rglob("*") if path.is_file())
-    assert left == ["hooks.json", "plugins/agent-settings/plugin.json"]
-    assert (config / "hooks.json").read_bytes() == b"{}\n"
-    assert plugin.read_bytes() == b"mine\n"
+    assert (config / "plugins" / "agent-settings" / "rules" / "AGENTS.md").read_bytes() == (repo / "claude" / "CLAUDE.md").read_bytes()
+    assert (config / ".agent-settings" / "manifest.json").is_file()
 
 
-def test_bot_conflict_replace_update_and_remove(tmp_path):
+def test_a_bot_conflict_stops_only_the_bot(tmp_path):
     home = tmp_path / "home"
     bot = make_bot(home)
     repo = make_source_repo(tmp_path)
     env = base_env(home, repo)
-
-    def bot_files():
-        return {path.relative_to(bot).as_posix(): path.read_bytes() for path in bot.rglob("*") if path.is_file()}
-
-    original = bot_files()
+    original = files_under(bot)
     assert set(original) == {"bot.json", *BOT_FILES}
 
     result = run(env)
     assert result.returncode == 2, result.stderr
     assert "conflict  ~/.orca/bots/project-supervisor/SOUL.md (not installed by this tool)" in result.stdout.splitlines()
-    assert not (home / ".claude").exists()
-    assert bot_files() == original
+    assert files_under(bot) == original
     assert not (bot / ".agent-settings").exists()
+    for rel in HOME_FILES:
+        assert (home / ".claude" / rel).read_bytes() == (repo / "claude" / rel).read_bytes()
 
-    result = run(env, "--replace")
+    (bot / "SOUL.md").unlink()
+    result = run(env)
     assert result.returncode == 0, result.stderr
     source = bot_source(repo)
     assert source
     for rel, content in source.items():
         assert (bot / rel).read_bytes() == content
-    assert (bot / ".agent-settings" / "backups" / "SOUL.md").read_bytes() == original["SOUL.md"]
     for rel, content in original.items():
         if rel != "SOUL.md":
             assert (bot / rel).read_bytes() == content
@@ -164,91 +168,31 @@ def test_bot_conflict_replace_update_and_remove(tmp_path):
     assert result.returncode == 0, result.stderr
     assert result.stdout.splitlines()[-1] == "Already up to date."
 
-    result = run(env, "remove")
-    assert result.returncode == 0, result.stderr
-    assert bot_files() == original
-    assert not (home / ".claude").exists()
 
-
-def test_conflict_exit_code_and_replace_are_passed_through(tmp_path):
+def test_a_conflict_in_claude_is_passed_through_as_exit_code_2(tmp_path):
     home = tmp_path / "home"
     (home / ".claude").mkdir(parents=True)
-    (home / ".claude" / "CLAUDE.md").write_text("mine\n", encoding="utf-8")
+    (home / ".claude" / "CLAUDE.md").write_bytes(b"mine\n")
     env = base_env(home, make_source_repo(tmp_path))
 
     result = run(env)
-    assert result.returncode == 2
-    assert "conflict  CLAUDE.md (not installed by this tool)" in result.stdout
-    assert (home / ".claude" / "CLAUDE.md").read_text(encoding="utf-8") == "mine\n"
 
-    result = run(env, "--replace")
-    assert result.returncode == 0, result.stderr
-    assert (home / ".claude" / ".agent-settings" / "backups" / "CLAUDE.md").read_text(encoding="utf-8") == "mine\n"
+    assert result.returncode == 2, result.stderr
+    assert "conflict  ~/.claude/CLAUDE.md (not installed by this tool)" in result.stdout.splitlines()
+    assert (home / ".claude" / "CLAUDE.md").read_bytes() == b"mine\n"
 
 
-def test_old_install_is_updated_and_migrated(tmp_path):
-    home = tmp_path / "home"
-    (home / ".claude").mkdir(parents=True)
-    (home / ".claude" / "CLAUDE.md").write_text("mine\n", encoding="utf-8")
-    repo = make_source_repo(tmp_path)
-    env = base_env(home, repo)
-    result = run(env, "--replace")
-    assert result.returncode == 0, result.stderr
-    use_old_names(home)
-    commit_change(repo, "CLAUDE.md", "# Changed\n")
-
-    result = run(env)
-
-    assert result.returncode == 0, result.stderr
-    lines = result.stdout.splitlines()
-    assert "migrated  ~/.claude-settings -> ~/.agent-settings" in lines
-    assert "migrated  ~/.claude/.claude-settings -> ~/.claude/.agent-settings" in lines
-    assert "updated   CLAUDE.md" in lines
-    assert "conflict" not in result.stdout
-    assert not (home / ".claude-settings").exists()
-    assert not (home / ".claude" / ".claude-settings").exists()
-    assert (home / ".agent-settings" / ".git").is_dir()
-
-    result = run(env)
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines() == [SKIPPED, SKIPPED_ORCA, "Already up to date."]
-
-    result = run(env, "remove")
-    assert result.returncode == 0, result.stderr
-    assert (home / ".claude" / "CLAUDE.md").read_text(encoding="utf-8") == "mine\n"
-
-
-CLONES = (".agent-settings", "conflict  ~/.claude-settings and ~/.agent-settings both exist")
-RECORDS = (".claude/.agent-settings", "conflict  ~/.claude/.claude-settings and ~/.claude/.agent-settings both exist")
-
-
-@pytest.mark.parametrize("pairs", [[CLONES], [RECORDS], [CLONES, RECORDS]], ids=["clone", "record", "both"])
-def test_old_and_new_names_together_stop_before_git(tmp_path, pairs):
+@pytest.mark.parametrize("argument", ["remove", "--replace"])
+def test_arguments_are_refused(tmp_path, argument):
     home = tmp_path / "home"
     home.mkdir()
-    repo = make_source_repo(tmp_path)
-    env = base_env(home, repo)
-    result = run(env)
-    assert result.returncode == 0, result.stderr
-    use_old_names(home)
-    for new_folder, _ in pairs:
-        (home / new_folder).mkdir()
-    commit_change(repo, "CLAUDE.md", "# Changed\n")
+    env = base_env(home, make_source_repo(tmp_path))
 
-    def old_head():
-        command = ["git", "-C", str(home / ".claude-settings"), "rev-parse", "HEAD"]
-        return subprocess.run(command, capture_output=True, text=True, check=True).stdout
+    result = run(env, argument)
 
-    head = old_head()
-    expected = [line for _, line in pairs] + ["Nothing was written. Keep only one of each pair, then run this again."]
-
-    for args in ((), ("--replace",), ("remove",)):
-        result = run(env, *args)
-        assert result.returncode == 2, result.stderr
-        assert result.stdout.splitlines() == expected
-
-    assert old_head() == head
-    assert (home / ".claude" / "CLAUDE.md").read_text(encoding="utf-8") == HOME_FILES["CLAUDE.md"]
+    assert result.returncode == 1
+    assert "usage: deploy.py" in result.stderr
+    assert not (home / ".claude").exists()
 
 
 def test_missing_commands_are_all_listed_and_nothing_is_written(tmp_path):

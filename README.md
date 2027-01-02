@@ -15,6 +15,7 @@
 > agy 已有相同的個人偏好與 push 攔截（spec 017），5 個 SDD skill 也能在 agy 使用（spec 020）。
 > Orca bot 的規則與 skill 也由同一行指令部署（spec 021）。
 > bot 監督到合併（spec 022）。
+> 部署工具只留安裝與更新（spec 026）。
 
 ## 安裝與更新
 
@@ -33,7 +34,7 @@ irm https://raw.githubusercontent.com/flysangel/agent-settings/main/tools/setup.
 ```
 
 指令會把 repo 取得到 `~/.agent-settings`，再把 `claude/` 的內容安裝到 `~/.claude`。
-再執行一次同一行指令就是更新；沒有變更時不會產生任何異動。
+再執行一次同一行指令就是更新；沒有變更時不會產生任何異動。指令沒有其他選項。
 
 `PATH` 上有 `agy` 時，同一行指令也把 agy 的部分安裝到 `~/.gemini/config/plugins/agent-settings`。
 沒有時輸出一行 `skipped`，其餘照常安裝，結束碼仍是 0；之後才安裝 agy，再執行一次同一行指令即可。
@@ -45,74 +46,40 @@ agy 自己的全域檔案（`hooks.json`、`AGENTS.md`、`config.json`、`GEMINI
 這個工具不會建立 bot，也不會更動 bot 的記憶與 Orca 自己的檔案。bot 已有不是本工具部署的規則時，依下方的衝突處理。
 細節見 [orca/README.md](orca/README.md)。
 
-## 從舊名稱 claude-settings 更新
+## 更新會覆蓋修改
 
-這個專案原本叫 `claude-settings`。用舊名稱安裝過的電腦，執行一次上方的安裝指令即可，
-不需要先移除。指令會搬移下列兩個資料夾，每搬移一項輸出一行 `migrated`：
+這個工具安裝的檔案記錄在各安裝位置的安裝清單。更新時，清單內的檔案即使被改過也會換成 repo 的版本，
+被刪除的會重新建立，repo 不再提供的會刪除。
+改過而被覆蓋或刪除的檔案，輸出時標示 `(modified since install)`。指令不保留副本，也不顯示差異；repo 的舊版內容從 git 找回。
 
-| 內容 | 舊位置 | 新位置 |
-|---|---|---|
-| repo 的 clone | `~/.claude-settings` | `~/.agent-settings` |
-| 安裝紀錄與備份 | `~/.claude/.claude-settings` | `~/.claude/.agent-settings` |
-
-已安裝的檔案不會被當成衝突，之後移除時仍會還原先前備份的原檔。
-有衝突時不會搬移任何資料夾，處理方式見下一節。
-
-執行時終端機不要停在 `~/.claude-settings` 內：Windows 會因此無法搬移而停止，離開該資料夾後再執行一次即可。
-
-同一項內容的舊位置與新位置都存在時，指令會列出兩個路徑，以結束碼 2 停止，不寫入任何檔案；加上 `--replace` 也一樣。
-請確認哪一份才是正確的，把另一份移到別處，再執行一次。安裝紀錄的資料夾內有原檔的備份，不要沒看內容就刪除。
+要保留修改，先把它收回 repo 再更新。bot 會修改自己的規則，更新前請先把要保留的內容收回 `orca/project-supervisor/`。
 
 ## 遇到既有檔案
 
-`~/.claude` 內有不是這個工具安裝的同名檔案，或這個工具安裝的檔案被你手動改過時，
-指令會列出所有衝突並停止，**不寫入任何檔案**。
-agy 與 bot 的部分也一樣：三部分會先一起檢查，任一部分有衝突，三部分都不寫入。
+要安裝的位置已有同名檔案，而且不在安裝清單內，就是衝突，內容相同也一樣。
+安裝清單遺失或損壞時，既有的同名檔案都會列為衝突。
 
-bot 會修改自己的規則，所以部署後被刪除的檔案也算衝突。指令會列出內容差異（`-` 是專案、`+` 是 bot；
-疑似機密的行會隱藏）。要保留 bot 的修改，先把它收回 `orca/project-supervisor/` 再更新；要放棄則用 `--replace`。
-同名的 bot 超過一個時以結束碼 2 停止，不寫入任何檔案；加上 `--replace` 也一樣。請只保留一個同名的 bot 再執行。
+Claude、agy 與 bot 三處各自處理：有衝突的那一處會列出所有衝突，**不寫入任何檔案**；其餘照常安裝，結束碼是 2。
+沒有強制取代的選項：把列出的檔案移走或刪除，再執行一次同一行指令。
 
-確定要取代時加上 `--replace`，原檔會先備份：
+同名的 bot 超過一個時，只有 bot 這一處停止。請只保留一個同名的 bot 再執行。
 
-Linux：
+## 手動移除
 
-```text
-curl -fsSL https://raw.githubusercontent.com/flysangel/agent-settings/main/tools/setup.sh | bash -s -- --replace
-```
+沒有移除指令，請依下列步驟進行：
 
-Windows PowerShell：
+1. 開啟各安裝位置的安裝清單，刪除 `entries` 列出的檔案。`path` 是相對於安裝位置的路徑。
 
-```text
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/flysangel/agent-settings/main/tools/setup.ps1))) --replace
-```
+   | 部分 | 安裝位置 | 安裝清單 |
+   |---|---|---|
+   | Claude | `~/.claude` | `~/.claude/.agent-settings/manifest.json` |
+   | agy | `~/.gemini/config` | `~/.gemini/config/.agent-settings/manifest.json` |
+   | bot | `~/.orca/bots/<資料夾>` | `~/.orca/bots/<資料夾>/.agent-settings/manifest.json` |
 
-| 被取代的內容 | 存放位置 | 移除時 |
-|---|---|---|
-| 不是這個工具安裝的原檔 | `~/.claude/.agent-settings/backups/` | 還原到原位 |
-| 你對已安裝檔案的手動修改 | `~/.claude/.agent-settings/discarded/<時間>/` | 保留，不還原 |
-| agy 部分：不是這個工具安裝的原檔 | `~/.gemini/config/.agent-settings/backups/` | 還原到原位 |
-| agy 部分：你對已安裝檔案的手動修改 | `~/.gemini/config/.agent-settings/discarded/<時間>/` | 保留，不還原 |
-| bot 部分：不是這個工具安裝的原檔 | `~/.orca/bots/<資料夾>/.agent-settings/backups/` | 還原到原位 |
-| bot 部分：bot 或你對已安裝檔案的修改 | `~/.orca/bots/<資料夾>/.agent-settings/discarded/<時間>/` | 保留，不還原 |
+2. 需要舊版備份時，先從同一個 `.agent-settings/` 內的 `backups/` 與 `discarded/` 取回，再刪除 `.agent-settings/`。
+3. 刪除 `~/.agent-settings` 這份 clone。
 
-## 移除
-
-Linux：
-
-```text
-curl -fsSL https://raw.githubusercontent.com/flysangel/agent-settings/main/tools/setup.sh | bash -s -- remove
-```
-
-Windows PowerShell：
-
-```text
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/flysangel/agent-settings/main/tools/setup.ps1))) remove
-```
-
-Claude、agy 與 bot 三部分一起移除；agy 已經解除安裝時也一樣。bot 部分依安裝紀錄移除，bot 改名後也能移除；記憶保留。
-只刪除這個工具安裝的檔案，並還原備份的原檔；`~/.claude`、`~/.gemini/config` 與 bot 資料夾的其他內容不受影響。
-`~/.agent-settings` 這份 clone 不會被刪除，需要時請自行刪除。
+`backups/` 與 `discarded/` 是舊版工具留下的，只有用舊版安裝過的電腦才可能有。現在的工具不讀取也不刪除它們，由你自行處理。
 
 ## agy worker 的 push 攔截
 
@@ -262,16 +229,16 @@ bot 會做的事：
 
 | 碼 | 意義 |
 |---|---|
-| 0 | 成功 |
-| 1 | 執行失敗，例如無法取得 repo 或沒有寫入權限 |
-| 2 | 有衝突或手動修改，或新舊名稱並存，或有多個同名的 bot，沒有寫入任何檔案 |
-| 3 | 缺少必要指令 |
+| 0 | 沒有衝突；略過的部分不影響 |
+| 1 | 執行失敗，例如無法取得 repo、沒有寫入權限，或加了參數 |
+| 2 | 至少一處有衝突（包含多個同名的 bot）；該處沒有寫入，其餘已安裝 |
+| 3 | 缺少 `git` 或 `uv` |
 
 ## 開發
 
 ```text
-uv run --with pytest pytest                      全部（整合測試需要網路）
-uv run --with pytest pytest -m "not network"     只跑不需要網路的測試
+uv run --with pytest --with pytest-xdist pytest -n auto     全部（整合測試需要網路）
+uv run --with pytest pytest -m "not network"                只跑不需要網路的測試
 ```
 
 規格與設計文件在 `specs/`，專案原則在 `.specify/memory/constitution.md`。
