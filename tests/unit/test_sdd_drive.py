@@ -412,7 +412,7 @@ def changed_argv(argv: list[str], **values) -> list[str]:
 
 
 @pytest.mark.parametrize("argv", [
-    [], ["nope"], ["status", "extra"], ["status", "--ignore-checklists"], ["test"], ["clear", "--all"], ["abandon", "--id", "1", "--force"],
+    [], ["nope"], ["status", "extra"], ["status", "--ignore-checklists"], ["test"], ["abandon", "--id", "1", "--force"],
     [*TEST, "--spec", "001-alpha"],
     TEST[:3], changed_argv(TEST, agent="codex"), changed_argv(TEST, spec=None), [*TEST, "--agent", "agy"], ["abandon"], ["abandon", "--id", "x"],
     START[:-1], [*START, "--ignore-checklists", "--ignore-checklists"],
@@ -443,7 +443,7 @@ def test_usage_errors(drive_module, tmp_path, argv):
 
 
 @pytest.mark.parametrize("command", ["run", "watch", "cancel", "finalize", "brief", "batch-start", "batch-end",
-                                     "_drive", "keep-plan"])
+                                     "_drive", "keep-plan", "clear"])
 def test_removed_commands_are_usage(drive_module, tmp_path, command):
     root = make_project(tmp_path, specs={"001-alpha": {}})
     result = drive(drive_module, root, command)
@@ -512,12 +512,15 @@ def test_own_dir_none_ours_conflict(drive_module, tmp_path):
     (root / ".specify" / "sdd-drive" / "lock").write_bytes(b"")
     (root / ".specify" / "sdd-drive" / ".state.json.abc.tmp").write_bytes(b"{}")
     assert status(drive_module, root)["own_dir"] == "ours"
-    for name in ("open-step.json", "brief.md", "cancel", "batches.json", "plan-handover.json",
-                 ".open-step.json.a.tmp", ".brief.md.b.tmp", "..gitignore.def.tmp", ".cancel.ghi.tmp"):
+    for name in ("open-step.json", "brief.md", "plan-inputs.json", ".open-step.json.a.tmp", ".brief.md.b.tmp",
+                 "..gitignore.def.tmp"):
         (root / ".specify" / "sdd-drive" / name).write_bytes(b"")
     assert status(drive_module, root)["own_dir"] == "ours"
-    (root / ".specify" / "sdd-drive" / ".other.jkl.tmp").write_bytes(b"")
-    assert drive(drive_module, root, "status").json["own_dir"] == "conflict"
+    for name in (".other.jkl.tmp", "cancel", "batches.json", "plan-handover.json"):  # the last three are of schema 1
+        stranger = root / ".specify" / "sdd-drive" / name
+        stranger.write_bytes(b"")
+        assert drive(drive_module, root, "status").json["own_dir"] == "conflict", name
+        stranger.unlink()
 
 
 @pytest.mark.parametrize("change", ["stranger", "gitignore", "folder"])
@@ -534,7 +537,7 @@ def test_own_dir_conflict(drive_module, tmp_path, change):
     before = tree_snapshot(root)
     result = drive(drive_module, root, "status")
     assert (result.code, result.json["reason"], result.json["own_dir"]) == (1, "conflict", "conflict")
-    for argv in (["clear"], TEST, START, FINISH):
+    for argv in (TEST, START, FINISH):
         result = drive(drive_module, root, *argv)
         assert (result.code, result.json["reason"]) == (1, "conflict"), argv
     assert tree_snapshot(root) == before
@@ -645,7 +648,7 @@ def test_state_write_replaces_through_a_temporary_file(drive_module, tmp_path, m
         raise OSError(28, "No space left on device")
 
     monkeypatch.setattr(drive_module.os, "replace", broken)
-    result = drive(drive_module, root, "clear")
+    result = drive(drive_module, root, *START)
     assert (result.code, result.json["reason"]) == (1, "os-error")
     assert state_file(root).read_bytes() == before
     assert [p.name for p in state_file(root).parent.iterdir() if p.name.endswith(".tmp")] == []
@@ -653,7 +656,7 @@ def test_state_write_replaces_through_a_temporary_file(drive_module, tmp_path, m
 
 def test_atomic_write_leaves_no_temporary_file(drive_module, tmp_path):
     root = make_project(tmp_path, specs={"001-alpha": {}})
-    drive(drive_module, root, "clear")
+    assert drive(drive_module, root, *START).code == 0
     assert [p.name for p in state_file(root).parent.iterdir() if p.name.endswith(".tmp")] == []
 
 
@@ -668,7 +671,7 @@ def test_held_lock_refuses_writers_but_not_status(drive_module, tmp_path):
         assert data["locked"] is True and data["next"]["action"] == "test"
         before = snapshot_without_lock(root)
         assert LOCK_REL not in before and ".specify/sdd-drive/state.json" in before
-        for argv in (START, FINISH, TEST, ["clear"], ["abandon", "--id", "1"]):
+        for argv in (START, FINISH, TEST, ["abandon", "--id", "1"]):
             result = drive(drive_module, root, *argv)
             assert (result.code, result.json["reason"]) == (1, "locked"), argv
         assert snapshot_without_lock(root) == before
@@ -1773,7 +1776,7 @@ def test_a_leftover_holder_file_counts_only_while_the_lock_is_held(m, tmp_path):
     assert (data["locked"], data["holder"], data["own_dir"], data["dirty"]) == (False, None, "ours", [])
     with hold_lock(root):
         assert status(m, root)["holder"] == RUNNING
-        for argv in (START, FINISH, TEST, ["clear"], ["abandon", "--id", "1"]):
+        for argv in (START, FINISH, TEST, ["abandon", "--id", "1"]):
             refusal = drive(m, root, *argv).json
             assert (refusal["reason"], refusal["holder"]) == ("locked", RUNNING), argv
     assert drive(m, root, *TEST).json["passed"] is True  # overwrites the leftover, then removes it
@@ -1795,13 +1798,6 @@ def test_the_holder_is_null_when_it_cannot_be_told(m, tmp_path, content):
         assert (data["locked"], data["holder"]) == (True, None)
         refusal = drive(m, root, *TEST).json
         assert refusal["reason"] == "locked" and refusal["holder"] is None
-
-
-def test_clear_removes_a_leftover_holder_file(m, tmp_path):
-    root = ready_for_test(tmp_path)
-    write_tree(root, {RUN_REL: json.dumps(RUNNING)})
-    assert drive(m, root, "clear").json["cleared"] is True
-    assert not (root / RUN_REL).exists()
 
 
 @pytest.mark.parametrize("first,second", [("agy", "claude"), ("claude", "agy")])
@@ -1925,17 +1921,6 @@ def test_baseline_with_an_implement_attempt_follows_the_normal_rules(m, tmp_path
     assert (row["baseline"], row["next_phase"]) == (False, "check")
 
 
-def test_after_clear_there_is_no_baseline(m, tmp_path):
-    root = make_project(tmp_path, specs={"001-alpha": {"plan": True, "tasks": (2, 2)}})
-    assert first_row(m, root)["baseline"] is True
-    assert drive(m, root, "clear").json == {"cleared": True, "baseline_reset": True}
-    state = read_state(root)
-    assert (state["baseline"], state["baseline_reset"]) == ([], True)
-    assert first_row(m, root)["baseline"] is False
-    assert drive(m, root, *TEST).json["passed"] is True
-    assert first_row(m, root)["next_phase"] == "check"
-
-
 def test_first_status_matches_the_written_baseline(m, tmp_path):
     root = make_project(tmp_path, specs={"001-alpha": {"plan": True, "tasks": (1, 1)},
                                          "002-beta": {"plan": True, "tasks": (1, 1)},
@@ -1945,51 +1930,6 @@ def test_first_status_matches_the_written_baseline(m, tmp_path):
     assert read_state(root)["baseline"] == ["001-alpha", "002-beta"]
     assert [r["baseline"] for r in status(m, root)["specs"]] == before == [True, True, False]
     assert [r["state"] for r in status(m, root)["specs"]] == ["done", "done", "tasked"]
-
-
-# ======================================================== clear
-
-
-def test_clear_writes_an_empty_record(m, tmp_path):
-    root = make_project(tmp_path, specs={"001-alpha": {"plan": True, "tasks": (1, 1)}})
-    write_state(root, blank_state(baseline=["001-alpha"], attempts=[attempt(1)]))
-    folder = root / ".specify/sdd-drive"
-    for name in ("cancel", "batches.json", "plan-handover.json", "open-step.json", "brief.md", ".state.json.x.tmp",
-                 ".cancel.y.tmp", ".brief.md.z.tmp"):
-        (folder / name).write_bytes(b"")
-    assert status(m, root)["own_dir"] == "ours"
-    result = drive(m, root, "clear")
-    assert result.code == 0 and result.json == {"cleared": True, "baseline_reset": True}
-    assert read_state(root) == blank_state(baseline=[], baseline_reset=True)
-    assert sorted(p.name for p in folder.iterdir()) == [".gitignore", "lock", "state.json"]
-    assert status(m, root)["specs"][0]["baseline"] is False
-    assert drive(m, root, "clear").json == {"cleared": True, "baseline_reset": True}
-
-
-def test_clear_works_when_the_record_is_unreadable_and_creates_gitignore(m, tmp_path):
-    root = make_project(tmp_path, specs={"001-alpha": {}})
-    folder = root / ".specify/sdd-drive"
-    folder.mkdir(parents=True)
-    (folder / "state.json").write_bytes(b"{broken")
-    (folder / "open-step.json").write_bytes(b"{broken")
-    assert drive(m, root, "status").json["reason"] == "state-unreadable"
-    assert drive(m, root, "clear").code == 0
-    assert (folder / ".gitignore").read_bytes() == OWN_GITIGNORE and not (folder / "open-step.json").exists()
-    assert status(m, root)["next"]["action"] == "start"
-
-
-def test_clear_refuses_an_open_step_the_lock_and_a_conflict(m, tmp_path):
-    root = make_project(tmp_path, specs={"001-alpha": {}})
-    start_step(m, root, "001-alpha", "plan")
-    before = tree_snapshot(root)
-    refused(m, root, "step-open", ["clear"])
-    assert tree_snapshot(root) == before
-    with hold_lock(root):
-        assert drive(m, root, "clear").json["reason"] == "locked"
-    (root / ".specify/sdd-drive/mine.txt").write_bytes(b"x")
-    before = tree_snapshot(root)
-    assert drive(m, root, "clear").json["reason"] == "conflict"
-    assert tree_snapshot(root) == before
 
 
 # ======================================================== every spec, in number order
@@ -2064,7 +2004,7 @@ def abandon(m, root: Path, id: int) -> Result:
 def test_an_open_step_blocks_every_command_until_it_ends(m, tmp_path):
     root = make_project(tmp_path, specs={"001-alpha": {"plan": True, "tasks": (3, 0)}})
     opened = start_step(m, root, "001-alpha", "implement", "agy", "gemini").json
-    for argv in (START, changed_argv(START, phase="implement"), TEST, ["clear"]):
+    for argv in (START, changed_argv(START, phase="implement"), TEST):
         shown = refused(m, root, "step-open", argv)["open_step"]
         assert shown == {key: opened[key] for key in ("id", "spec", "phase", "agent", "model", "reason", "started_at")}
     for argv in (["finish", "--id", "7", "--status", "completed", "--summary", "s"], ["abandon", "--id", "7"]):

@@ -19,7 +19,6 @@ Usage:
     uv run sdd_drive.py abandon  --id <n>                        give up the open step; every change stays
     uv run sdd_drive.py test     --spec <dir> --agent claude|agy
                                                                  run the spec's test command and record it
-    uv run sdd_drive.py clear                                    reset this skill's records
 
 Run it from the root of the target project. Output is one JSON object on stdout.
 Nothing runs when this file is imported.
@@ -60,9 +59,7 @@ PLAN_INPUTS_NAME = "plan-inputs.json"  # of earlier versions: known, never read,
 OPEN_STEP_NAME = "open-step.json"
 BRIEF_NAME = "brief.md"
 TEST_RUN_NAME = "test-run.json"  # who runs the tests, while they run
-LEGACY_NAMES = ("cancel", "batches.json", "plan-handover.json")  # of schema 1: known, never read, removed
-OWN_FILES = (GITIGNORE_NAME, STATE_NAME, LOCK_NAME, PLAN_INPUTS_NAME, OPEN_STEP_NAME, BRIEF_NAME, TEST_RUN_NAME,
-             *LEGACY_NAMES)
+OWN_FILES = (GITIGNORE_NAME, STATE_NAME, LOCK_NAME, PLAN_INPUTS_NAME, OPEN_STEP_NAME, BRIEF_NAME, TEST_RUN_NAME)
 OWN_GITIGNORE = "# Created by sdd-drive. Local run records; never committed.\n*\n"
 # atomic_write's temporary files
 TEMP_FILE = re.compile(r"^\.(" + "|".join(re.escape(name) for name in OWN_FILES if name != LOCK_NAME) + r")\..+\.tmp$")
@@ -85,7 +82,6 @@ PROBLEM_CODES = (
     "pushed", "uncommitted", "check-no-tasks", "check-rewrote-tasks", "check-touched-files", "report-mismatch",
 )
 HINT_CODES = ("report-mismatch",)  # problems that do not make a step fail
-LEGACY_INTERRUPTED = ("usage-limit", "api-error", "interrupted", "launch-failed", None)  # outcomes of schema 1
 CONVERGENCES = ("converged", "tasks-appended")
 FAILURE_KINDS = ("requirements", "blocked-task", "tests", "tooling", "other")
 REASON_LIMIT, STEP_LIMIT, TEXT_LIMIT = 300, 200, 1000
@@ -129,14 +125,16 @@ USAGE = (
     " [--ignore-checklists]"
     " | finish --id <n> --status completed|failed --summary <text> [--convergence converged|tasks-appended]"
     " [--kind requirements|blocked-task|tests|tooling|other --step <text> --failure-reason <text>] [--tasks <ids>]"
-    " | abandon --id <n> | test --spec <dir> --agent claude|agy | clear"
+    " | abandon --id <n> | test --spec <dir> --agent claude|agy"
 )
 MESSAGES = {
     "speckit-missing": "Spec Kit is not set up in this project; run /sdd-init first",
     "speckit-incomplete": "Spec Kit in this project lacks skills sdd-drive needs ({}); run /sdd-update",
     "no-specs": "there is no spec under specs/",
     "conflict": ".specify/sdd-drive/ holds files sdd-drive did not create; nothing was read or written",
-    "state-unreadable": "the records in .specify/sdd-drive/ are unreadable at {}",
+    "state-unreadable": "the records in .specify/sdd-drive/ are unreadable at {}; nothing was changed. When no step is "
+                        "running, the maintainer deletes .specify/sdd-drive/ by hand; every spec is then tested and "
+                        "checked once more",
     "secret": "the reason or the model looks like a secret; nothing was written",
     "locked": "another sdd-drive command is running in this project",
     "step-open": "step {} ({} of {}) was started by {} at {} and has not ended; finish or abandon it first",
@@ -650,65 +648,20 @@ def validate_state(data) -> dict:
     return data
 
 
-# Fields of a schema 1 attempt that are kept as they are.
-LEGACY_KEPT = ("id", "spec", "phase", "model", "reason", "started_at", "ended_at", "outcome", "report", "worktree",
-               "task_ids", "convergence", "tasks_hash", "appended")
-
-
-def convert_schema1(data: dict) -> tuple[dict, dict | None]:
-    """The records of the version that started its own child sessions, in the form of schema 2, and the attempt without
-    a result, if any. Only the fields that are needed are read; validate_state checks the result."""
-    for key in ("tool", "attempts", "baseline", "baseline_reset", "tests"):
-        _need(key in data, key)
-    _need(isinstance(data["attempts"], list), "attempts")
-    attempts, unfinished = [], None
-    for index, old in enumerate(data["attempts"]):
-        path = f"attempts[{index}]"
-        _need(isinstance(old, dict), path)
-        for key in (*LEGACY_KEPT, "detail"):
-            _need(key in old, f"{path}.{key}")
-        new = {key: old.get(key) for key in ATTEMPT_KEYS}
-        new["agent"] = "claude"
-        detail = old["detail"]
-        _need(detail is None or (isinstance(detail, dict) and "code" in detail and "paths" in detail), path + ".detail")
-        new["problems"] = ([{"code": detail["code"], "paths": detail["paths"]}]
-                           if detail is not None and detail["code"] in PROBLEM_CODES else [])
-        if old["outcome"] in LEGACY_INTERRUPTED:
-            new["outcome"] = "abandoned"
-            if new["ended_at"] is None:
-                new["ended_at"] = new["started_at"]
-        else:
-            new["worktree"] = None
-        if old["outcome"] is None:
-            unfinished = new
-        attempts.append(new)
-    state = {"tool": data["tool"], "schema": 2, "attempts": attempts}
-    state.update({key: data[key] for key in ("baseline", "baseline_reset", "tests")})
-    return state, unfinished
-
-
 def state_path(root: Path) -> Path:
     return own_dir(root) / STATE_NAME
 
 
-def load_records(root: Path) -> tuple[dict | None, dict | None]:
-    """The validated records (None when there are none yet) and the attempt without a result of a schema 1 file, which
-    the records hold as abandoned. Nothing is written. Raises Unreadable."""
+def load_state(root: Path) -> dict | None:
+    """The validated records, or None when there are none yet. Raises Unreadable."""
     path = state_path(root)
     if not path.is_file():
-        return None, None
+        return None
     try:
         data = json.loads(shared(path.read_bytes).decode("utf-8"))
     except (OSError, ValueError):
         raise Unreadable("(file)")
-    unfinished = None
-    if isinstance(data, dict) and _is_int(data.get("schema")) and data["schema"] == 1:
-        data, unfinished = convert_schema1(data)
-    return validate_state(data), unfinished
-
-
-def load_state(root: Path) -> dict | None:
-    return load_records(root)[0]
+    return validate_state(data)
 
 
 def open_attempt(state: dict) -> dict | None:
@@ -723,7 +676,7 @@ def save_state(root: Path, state: dict) -> None:
     ensure_own_dir(root)
     validate_state(json.loads(dumps(state)))
     atomic_write(state_path(root), dumps(state))
-    remove_own(root, (PLAN_INPUTS_NAME, *LEGACY_NAMES))
+    remove_own(root, (PLAN_INPUTS_NAME,))
 
 
 def remove_own(root: Path, names: tuple[str, ...]) -> None:
@@ -1323,20 +1276,18 @@ def blank_next(action: str) -> dict:
     return {key: (action if key == "action" else None) for key in NEXT_KEYS}
 
 
-def compute_status(root: Path, state: dict, ctx: Context, locked: bool = False, unfinished: dict | None = None,
+def compute_status(root: Path, state: dict, ctx: Context, locked: bool = False,
                    holder: dict | None = None) -> dict:
-    """The status object (after the prerequisites passed). unfinished: the attempt without a result of an earlier
-    version that still holds the lock; state does not hold it."""
+    """The status object (after the prerequisites passed)."""
     attempts = state["attempts"]
     opened = open_attempt(state)
     finished = [a for a in attempts if a["outcome"] is not None]
     dirty = dirty_paths(root) if ctx.git else []
     rows = ctx.specs()
     current = next((row for row in rows if row["state"] != "done"), None)
-    busy = unfinished or opened
-    if busy is not None:
-        nxt = blank_next("locked" if unfinished is not None else "step-open")
-        nxt["spec"], nxt["phase"] = busy["spec"], busy["phase"]
+    if opened is not None:
+        nxt = blank_next("step-open")
+        nxt["spec"], nxt["phase"] = opened["spec"], opened["phase"]
     elif current is None:
         nxt = blank_next("none")
     else:
@@ -1404,19 +1355,15 @@ def check_speckit(root: Path, agent: str | None = None) -> None:
         raise fail("speckit-incomplete", names, agents=agents)
 
 
-def read_state(root: Path) -> tuple[dict, dict | None]:
-    """The records, and the unfinished attempt of an earlier version. Raises Failure."""
+def read_records(root: Path) -> dict:
+    """The records, or empty ones. Raises Failure."""
     if own_dir_state(root) == "conflict":
         raise fail("conflict")
     try:
-        state, unfinished = load_records(root)
+        state = load_state(root)
     except Unreadable as error:
         raise fail("state-unreadable", error.path, detail=error.path)
-    return (empty_state(computed_baseline(root)) if state is None else state), unfinished
-
-
-def read_records(root: Path) -> dict:
-    return read_state(root)[0]
+    return empty_state(computed_baseline(root)) if state is None else state
 
 
 # ------------------------------------------------------------- work brief
@@ -1678,7 +1625,6 @@ ARGUMENTS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]] =
                ("--convergence", "--kind", "--step", "--failure-reason", "--tasks"), ()),
     "abandon": (("--id",), (), ()),
     "test": (("--spec", "--agent"), (), ()),
-    "clear": ((), (), ()),
 }
 VALUES = {
     "--spec": spec_name_ok,
@@ -1773,14 +1719,10 @@ def command_status(io: Io, options: dict) -> int:
         check_speckit(root)
         if not spec_dirs(root):
             raise fail("no-specs")
-        locked = lock_held(root)  # first: an earlier version that ends now has then written its result already
+        locked = lock_held(root)
         holder = read_holder(root) if locked else None
-        state, unfinished = read_state(root)
-        if not locked:
-            unfinished = None
-        elif unfinished is not None:
-            state["attempts"] = [a for a in state["attempts"] if a is not unfinished]
-        status = compute_status(root, state, Context(root, state), locked, unfinished, holder)
+        state = read_records(root)
+        status = compute_status(root, state, Context(root, state), locked, holder)
     except Failure as error:
         if error.reason in ("conflict", "state-unreadable"):
             base["own_dir"] = own_dir_state(root)
@@ -2106,10 +2048,10 @@ def command_finish(io: Io, options: dict) -> int:
 def command_abandon(io: Io, options: dict) -> int:
     """Give up the open step. Works without a readable snapshot: it is the only way out."""
     root = io.root
-    read_state(root)
+    read_records(root)
     lock = take_lock(root)
     try:
-        state = read_state(root)[0]
+        state = read_records(root)
         attempt = ending_attempt(state, options)
         step = load_open_step(root, attempt)
         git = is_git(root)
@@ -2180,39 +2122,11 @@ def command_test(io: Io, options: dict) -> int:
                     "output_tail": tail})
 
 
-# ------------------------------------------------------------------- clear
-
-
-def command_clear(io: Io, options: dict) -> int:
-    root = io.root
-    if own_dir_state(root) == "conflict":
-        raise fail("conflict")
-    lock = take_lock(root)
-    try:
-        folder = own_dir(root)
-        try:
-            state = load_state(root)
-        except Unreadable:
-            state = None
-        if state is not None:
-            refuse_open_step(state)
-        # First: attempt numbers start again after the reset, so an old file would seem to belong to a new attempt.
-        remove_own(root, (OPEN_STEP_NAME, BRIEF_NAME, TEST_RUN_NAME, *LEGACY_NAMES))
-        save_state(root, empty_state([], reset=True))
-        for entry in folder.iterdir():
-            if TEMP_FILE.match(entry.name):
-                entry.unlink()
-    finally:
-        lock.release()
-    return io.emit({"cleared": True, "baseline_reset": True})
-
-
 # -------------------------------------------------------------------- main
 
 HANDLERS = {
     "status": command_status, "start": command_start, "finish": command_finish,
     "abandon": command_abandon, "test": command_test,
-    "clear": command_clear,
 }
 
 

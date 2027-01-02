@@ -1,7 +1,6 @@
 """Unit tests for the files claude/skills/sdd-drive/scripts/sdd_drive.py keeps in .specify/sdd-drive/ (spec 019).
 
-The contract is specs/019-sdd-drive-slim/data-model.md: state.json with schema 2, the conversion of schema 1, and
-open-step.json. The fake projects and the isolation of HOME and git come from test_sdd_drive.py.
+The contract is specs/019-sdd-drive-slim/data-model.md: state.json and open-step.json. The fake projects and the isolation of HOME and git come from test_sdd_drive.py.
 """
 
 from __future__ import annotations
@@ -14,14 +13,13 @@ import pytest
 from conftest import git_run, tree_snapshot, write_tree
 from test_sdd_drive import (  # noqa: F401  (drive_env and drive_module are fixtures)
     FAILED, FINISH, OWN_GITIGNORE, SECRET_TEXT, SECRET_VALUE, START, T0, T1, add_spec, attempt, bare_remote,
-    blank_state, commit_all, drive, drive_env, drive_module, finish_step, hash_of, head_of, hold_lock, make_project,
+    blank_state, commit_all, drive, drive_env, drive_module, finish_step, hash_of, head_of, make_project,
     read_state, run_phase, start_step, state_file, status, tasks_text, test_record, write_state,
 )
 
 SPEC = "001-alpha"
 HASH = "sha256:" + "a" * 64
 UUID = "11111111-1111-4111-8111-111111111111"
-LEGACY_FILES = ("cancel", "batches.json", "plan-handover.json")
 
 
 @pytest.fixture
@@ -120,16 +118,27 @@ def test_an_invalid_field_is_named_without_its_value(m, tmp_path, path, change):
     assert state_file(root).read_bytes() == before
 
 
-def test_an_unparsable_file_stops_every_command_but_clear(m, tmp_path):
+def test_an_unparsable_file_stops_every_command_and_is_kept(m, tmp_path):
     root = make_project(tmp_path, specs={SPEC: {}})
     write_state(root, blank_state())
     state_file(root).write_bytes(b"{not json")
     for argv in (["status"], START, FINISH, ["test", "--spec", SPEC, "--agent", "claude"]):
         result = drive(m, root, *argv)
         assert (result.code, result.json["reason"]) == (3, "state-unreadable"), argv
+        for words in ("no step is running", "the maintainer deletes .specify/sdd-drive/", "tested and checked once more"):
+            assert words in result.json["error"]
     assert state_file(root).read_bytes() == b"{not json"
-    assert drive(m, root, "clear").code == 0
-    assert status(m, root)["next"]["action"] == "start"
+
+
+def test_records_of_schema_1_are_unreadable_and_kept(m, tmp_path):
+    root = make_project(tmp_path, specs={SPEC: {}})
+    write_state(root, {"tool": "sdd-drive", "schema": 1, "attempts": [], "baseline": [], "baseline_reset": False,
+                       "launch": None, "driver": None, "tests": []})
+    before = tree_snapshot(root)
+    for argv in (["status"], START, FINISH, ["abandon", "--id", "1"]):
+        result = drive(m, root, *argv)
+        assert (result.code, result.json["reason"]) == (3, "state-unreadable"), argv
+    assert tree_snapshot(root) == before
 
 
 def test_a_record_with_every_field_reads_back(m, tmp_path):
@@ -179,154 +188,7 @@ def test_the_files_of_other_tools_are_untouched(m, tmp_path):
     commit_all(root)
     before = {p: (root / p).read_bytes() for p in (".specify/sdd-drive-state.json", ".specify/.gitignore")}
     assert run_phase(m, root, SPEC, "plan")["outcome"] == "succeeded"
-    assert drive(m, root, "clear").code == 0
     assert {p: (root / p).read_bytes() for p in before} == before
-
-
-# ======================================================== schema 1
-
-
-def old_attempt(id: int = 1, spec: str = SPEC, phase: str = "plan", outcome: str | None = "succeeded",
-                **changes) -> dict:
-    record = {
-        "id": id, "spec": spec, "phase": phase, "session_id": UUID, "resume": False, "model": "opus",
-        "model_used": ["claude-opus-test"], "reason": "Design work.", "started_at": T0,
-        "ended_at": None if outcome is None else T1, "outcome": outcome, "detail": None, "report": None,
-        "worktree": None, "task_ids": None, "convergence": None, "tasks_hash": None, "appended": None, "auto": False,
-        "limit": None, "auto_resume": None, "permission_denials": [],
-    }
-    record.update(changes)
-    return record
-
-
-def old_state(baseline=(), **changes) -> dict:
-    state = {"tool": "sdd-drive", "schema": 1, "attempts": [], "baseline": list(baseline), "baseline_reset": False,
-             "launch": None, "driver": None, "tests": []}
-    state.update(changes)
-    return state
-
-
-def detail(code: str, *paths: str) -> dict:
-    return {"code": code, "paths": list(paths), "text": "why"}
-
-
-@pytest.mark.parametrize("outcome", ["succeeded", "failed", "verify-failed", "gaps-found"])
-def test_results_are_kept(m, tmp_path, outcome):
-    root = make_project(tmp_path, specs={SPEC: {}})
-    report = {"status": "failed", "summary": "s", "failure": {"kind": "other", "step": "a", "reason": "b"}}
-    write_state(root, old_state(attempts=[old_attempt(4, outcome=outcome, report=report, worktree=HASH, tasks_hash=HASH,
-                                                      detail=detail("protected-changed", "a", "b"))]))
-    assert m.load_state(root)["attempts"] == [
-        attempt(4, outcome=outcome, report=report, tasks_hash=HASH,
-                problems=[{"code": "protected-changed", "paths": ["a", "b"]}])]
-
-
-@pytest.mark.parametrize("outcome", ["usage-limit", "api-error", "interrupted", "launch-failed", None])
-def test_interruptions_become_abandoned(m, tmp_path, outcome):
-    root = make_project(tmp_path, specs={SPEC: {}})
-    write_state(root, old_state(attempts=[
-        old_attempt(1, outcome=outcome, worktree=HASH, detail=detail("no-result"),
-                    limit={"waitable": False, "types": [], "resets_at": None, "overage_status": None})]))
-    ended = T0 if outcome is None else T1
-    assert m.load_state(root)["attempts"] == [attempt(1, outcome="abandoned", ended_at=ended, worktree=HASH)]
-    data = status(m, root)
-    assert (data["open_step"], data["specs"][0]["failures"]) == (None, {})
-    assert (data["next"]["action"], data["next"]["phase"], data["next"]["retry"]) == ("start", "plan", "abandoned")
-
-
-def test_old_leftovers_are_still_recognised(m, tmp_path):
-    root = make_project(tmp_path, specs={SPEC: {"plan": True, "tasks": (3, 1)}})
-    write_tree(root, {"half.txt": "x"})
-    write_state(root, old_state(attempts=[
-        old_attempt(1, phase="implement", outcome="interrupted", worktree=m.worktree_fingerprint(root))]))
-    assert status(m, root)["leftovers"] is True
-    assert start_step(m, root, SPEC, "implement").code == 0
-
-
-def this_repo(m, root: Path) -> dict:
-    """Records in the form the earlier version left in this repository: baseline, finished specs, gaps and a run that
-    never ended."""
-    return old_state(
-        baseline=["001-alpha"],
-        attempts=[old_attempt(1, "002-beta", "implement", task_ids=["T001", "T002"]),
-                  old_attempt(2, "002-beta", "check", "verify-failed", detail=detail("check-rewrote-tasks", "x")),
-                  old_attempt(3, "002-beta", "check", "gaps-found", convergence="tasks-appended", appended=["T002"]),
-                  old_attempt(4, "002-beta", "check", convergence="converged", tasks_hash=hash_of(m, root, "002-beta")),
-                  old_attempt(5, "003-gamma", "plan", None)],
-        driver={"token": UUID, "pid": 1, "phase": "running", "attempt": 5, "waiting_until": None, "started_at": T0},
-        tests=[test_record("001-alpha", hash_of(m, root, "001-alpha"), head="0" * 40)])
-
-
-def repo_like(tmp_path: Path) -> Path:
-    finished = {"plan": True, "tasks": (2, 2)}
-    return make_project(tmp_path, specs={"001-alpha": finished, "002-beta": finished, "003-gamma": {}})
-
-
-def test_finished_specs_stay_finished_and_status_changes_nothing(m, tmp_path):
-    root = repo_like(tmp_path)
-    write_state(root, this_repo(m, root))
-    for name in LEGACY_FILES:
-        own(root, name).write_bytes(b"{}")
-    before = tree_snapshot(root)
-    data = status(m, root)
-    assert [(r["state"], r["baseline"]) for r in data["specs"]] == [("done", True), ("done", False),
-                                                                    ("not-started", False)]
-    assert data["specs"][1]["failures"] == {"check": 2}
-    assert (data["next"]["action"], data["next"]["spec"], data["next"]["phase"]) == ("start", "003-gamma", "plan")
-    assert tree_snapshot(root) == before
-
-
-def test_the_first_write_saves_the_new_form_and_removes_the_old_files(m, tmp_path):
-    root = repo_like(tmp_path)
-    write_state(root, this_repo(m, root))
-    for name in LEGACY_FILES:
-        own(root, name).write_bytes(b"{}")
-    converted = m.load_state(root)
-    started = start_step(m, root, "003-gamma", "plan")
-    assert (started.code, started.json["id"], started.json["continues"]) == (0, 6, True)
-    data = read_state(root)
-    assert data["schema"] == 2 and data["attempts"][:5] == converted["attempts"]
-    assert (data["baseline"], data["baseline_reset"]) == (["001-alpha"], False)
-    assert data["tests"] == converted["tests"] and len(data["tests"]) == 1
-    assert not [name for name in LEGACY_FILES if own(root, name).exists()]
-    assert not own(root, "plan-inputs.json").exists()
-
-
-def test_an_earlier_version_that_still_runs_is_shown_and_blocks(m, tmp_path):
-    root = repo_like(tmp_path)
-    write_state(root, this_repo(m, root))
-    before = state_file(root).read_bytes()
-    with hold_lock(root):
-        data = status(m, root)
-        assert data["locked"] is True and data["last_attempt"]["id"] == 4
-        assert data["next"] == {key: {"action": "locked", "spec": "003-gamma", "phase": "plan"}.get(key)
-                                for key in data["next"]}
-        assert start_step(m, root, "003-gamma", "plan").json["reason"] == "locked"
-    assert state_file(root).read_bytes() == before
-    assert status(m, root)["next"]["action"] == "start"
-
-
-@pytest.mark.parametrize("path,change", [
-    ("attempts", lambda s: s.pop("attempts")),
-    ("baseline", lambda s: s.pop("baseline")),
-    ("attempts[0]", lambda s: s["attempts"].insert(0, 1)),
-    ("attempts[0].detail", lambda s: s["attempts"][0].update(detail="x")),
-    ("attempts[0].report", lambda s: s["attempts"][0].pop("report")),
-    ("attempts[0].outcome", lambda s: s["attempts"][0].update(outcome="great")),
-    ("attempts[0].reason", lambda s: s["attempts"][0].update(reason="token=" + SECRET_VALUE)),
-    ("attempts[1].id", lambda s: s["attempts"].append(old_attempt(1))),
-])
-def test_damaged_old_records_are_unreadable_and_kept(m, tmp_path, path, change):
-    root = make_project(tmp_path, specs={SPEC: {}})
-    state = old_state(attempts=[old_attempt(1)])
-    change(state)
-    write_state(root, state)
-    before = state_file(root).read_bytes()
-    for argv in (["status"], START):
-        result = drive(m, root, *argv)
-        assert (result.code, result.json["reason"], result.json["detail"]) == (3, "state-unreadable", path)
-        assert SECRET_VALUE not in result.text
-    assert state_file(root).read_bytes() == before
 
 
 # ======================================================== open-step.json
