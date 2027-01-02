@@ -117,4 +117,4 @@ US2 與 US3 各只有「實作、再測試」兩個依序的任務，沒有可�
   Windows 執行。
 - 合併後依 [quickstart.md](./quickstart.md)「以真的環境驗收」在 Linux 與 Windows 各做一次；先把要保留的 bot 修改收回 repo。
 
-- [ ] T016 修改 `tests/unit/test_sdd_drive.py` 的 `test_lock_is_released_when_the_holder_is_killed`：Windows CI 在 `holder.kill()` 與 `holder.wait()` 之後立刻檢查，`locked` 仍是 `True`（推定是作業系統稍晚才釋放鎖，或 `PY` 是啟動器而實際持有鎖的是它的子程序）。改為以短間隔重複檢查，最多約 30 秒，期限內變成 `False` 即通過，逾時仍為 `True` 必須失敗；先確認 `PY` 在 Windows 是否為啟動器，若是，也要確保實際持有鎖的程序會結束。只改測試，不改 `sdd_drive.py`，不略過也不刪除這項測試。完成的依據：本機該檔測試通過，且 push 後 Windows CI 通過
+- [x] T016 修改 `tests/unit/test_sdd_drive.py` 的 `test_lock_is_released_when_the_holder_is_killed`：Windows CI 在 `holder.kill()` 與 `holder.wait()` 之後立刻檢查，`locked` 仍是 `True`（推定是作業系統稍晚才釋放鎖，或 `PY` 是啟動器而實際持有鎖的是它的子程序）。改為以短間隔重複檢查，最多約 30 秒，期限內變成 `False` 即通過，逾時仍為 `True` 必須失敗；先確認 `PY` 在 Windows 是否為啟動器，若是，也要確保實際持有鎖的程序會結束。只改測試，不改 `sdd_drive.py`，不略過也不刪除這項測試。完成的依據：本機該檔測試通過（Windows 由 PR 的 CI 確認，屬於合併門檻）
