@@ -16,6 +16,7 @@
 > Orca bot 的規則與 skill 也由同一行指令部署（spec 021）。
 > bot 監督到合併（spec 022）。
 > 部署工具只留安裝與更新（spec 026）。
+> `sdd-init` 與 `sdd-update` 改為只有規則，由 agent 直接執行 Spec Kit 官方工具（spec 027）。
 
 ## 安裝與更新
 
@@ -98,23 +99,20 @@ Claude、agy 與 bot 三處各自處理：有衝突的那一處會列出所有�
 
 | 指令 | 作用 |
 |---|---|
-| `/sdd-init` | 導入當下最新穩定版的 Spec Kit；既有檔案不會被覆蓋，重複執行不產生異動 |
-| `/sdd-init remove` | 移除 `/sdd-init` 建立且之後沒有被修改過的檔案；`specs/` 與你改過的檔案都會保留 |
+| `/sdd-init` | 以官方工具導入當下最新穩定版的 Spec Kit；沒有參數，已導入過的專案請改用 `/sdd-update` |
 
-導入、更新與移除都同時涵蓋 Claude（`.claude/skills/speckit-*`）與 agy（`.agents/skills/speckit-*`），
-兩家使用同一版本，不需要安裝 agy。只有 Claude 的既有專案執行 `/sdd-update` 就會補上 agy。
+導入與更新都同時涵蓋 Claude（`.claude/skills/speckit-*`）與 agy（`.agents/skills/speckit-*`），
+兩家使用同一版本，不需要安裝 agy。只有其中一家的既有專案執行 `/sdd-update` 就會補上另一家。
 
-專案不在任何 git repository 內時，`/sdd-init` 會建立 repository，並產生一個只含導入檔案的初始 commit；
-你原有的檔案不會被提交，執行 `/sdd-drive` 前請自行提交。已在 repository 內時不建立也不 commit；
-無法確定是否在 repository 內時不建立，並說明原因。初始 commit 沿用你的 git 身分、預設分支、簽章與 hook，
-失敗時保留導入的檔案並列出下一步。`/sdd-init remove` 保留 repository 與所有 commit。
+執行前，專案必須已是 git repository，而且沒有未提交的變更（包含未追蹤的檔案）；不符合時不寫入任何檔案就停止。
+完成後列出全部變動的檔案，由你檢視後自行提交；`/sdd-init` 不會 commit 或 push。
 
 ### 與 Spec Kit 官方流程的對照
 
 | 階段 | Spec Kit 官方（含 git extension） | 本專案 |
 |---|---|---|
-| 導入 | `specify init` | `/sdd-init` |
-| 建立 repository | constitution 之前自動執行 `speckit.git.initialize` | 已由 `/sdd-init` 提供 |
+| 建立 repository | constitution 之前自動執行 `speckit.git.initialize` | 由你在 `/sdd-init` 之前自行建立 |
+| 導入 | `specify init` | `/sdd-init`，結果由你檢視後自行提交 |
 | constitution | `/speckit-constitution` | `/sdd-grill` 或 `/sdd-rebuild` 呼叫它 |
 | 功能分支 | specify 之前自動執行 `speckit.git.feature` | `/sdd-drive` 開始做每份 spec 時建立 |
 | spec | `/speckit-specify`，一次一份 | `/sdd-grill` 或 `/sdd-rebuild` 呼叫它，一次可多份 |
@@ -124,7 +122,7 @@ Claude、agy 與 bot 三處各自處理：有衝突的那一處會列出所有�
 本專案不安裝官方的 git extension：它在每次 specify 之前建立分支，與 `/sdd-grill` 一次產生多份 spec、
 `/sdd-drive` 自行建立分支的流程重疊。它的初始 commit 也會提交目錄內所有檔案，可能把機密一併提交。
 
-前置需求是 `uv`、`git`、`bash` 都在 `PATH` 上，並且可以連線到 PyPI。Windows 的 `bash` 是隨 Git for Windows 安裝的 Git Bash。
+前置需求是 `uv`、`git` 與網路。在 Windows 執行 Spec Kit 的腳本需要 Git Bash（隨 Git for Windows 安裝）。
 在任一平台導入並提交的專案，在另一個平台 clone 後不需要重新導入。細節見
 [claude/skills/sdd-init/README.md](claude/skills/sdd-init/README.md)。
 
@@ -132,15 +130,14 @@ Claude、agy 與 bot 三處各自處理：有衝突的那一處會列出所有�
 
 | 指令 | 作用 |
 |---|---|
-| `/sdd-update` | 把 `/sdd-init` 導入的 Spec Kit 更新到當下最新的穩定版；沒有參數，不能指定版本或降版 |
+| `/sdd-update` | 把專案的 Spec Kit 更新到當下最新的穩定版；沒有參數，不能指定版本或降版 |
 
-沒有被修改的 Spec Kit 檔案會換成新版，新版新增的檔案會被建立，不再提供的會被移除；
-你改過的檔案保留不動，新版內容另存在 `.specify/sdd-update/<原路徑>.new` 供比對。
-`.specify/memory/`（constitution）與 `specs/` 永遠不動。
-已是最新穩定版且兩家都有時不產生任何異動；只有 Claude 時仍會補上 agy。
+更新會覆蓋你改過的 Spec Kit 檔案。完成後列出全部變動的檔案，並指出其中哪些是你改過的；
+舊內容都在 git 中，由你比較後決定要保留什麼，再自行提交。constitution 與 `specs/` 不應因更新而改動，若有變動會提醒你還原。
+已是最新穩定版且兩家都有時不產生任何異動；缺少其中一家時仍會補上。
 
-前置需求：專案已由 `/sdd-init` 導入；`uv`、`git`、`bash` 都在 `PATH` 上（Windows 的 `bash` 是 Git Bash）；
-可以連線到 PyPI。細節見 [claude/skills/sdd-update/README.md](claude/skills/sdd-update/README.md)。
+前置需求：專案已導入 Spec Kit，是 git repository 且沒有未提交的變更；`uv`、`git` 與網路（Windows 另需 Git Bash）。
+細節見 [claude/skills/sdd-update/README.md](claude/skills/sdd-update/README.md)。
 
 ## 從需求追問出 constitution 與 spec
 
@@ -237,8 +234,7 @@ bot 會做的事：
 ## 開發
 
 ```text
-uv run --with pytest --with pytest-xdist pytest -n auto     全部（整合測試需要網路）
-uv run --with pytest pytest -m "not network"                只跑不需要網路的測試
+uv run --with pytest --with pytest-xdist pytest -n auto     全部（測試本身不需要網路；第一次執行時 uv 會下載 pytest）
 ```
 
 規格與設計文件在 `specs/`，專案原則在 `.specify/memory/constitution.md`。

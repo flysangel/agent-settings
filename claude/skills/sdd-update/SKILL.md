@@ -177,7 +177,8 @@ Then tell the maintainer:
   remind the maintainer to restore them; do not restore them yourself.
 - If `git check-ignore` printed anything: those Spec Kit files are ignored, so they will not be in git and the other
   platform will not get them until the maintainer stops ignoring them.
-- If step 5 left a line to add to `.specify/.gitattributes`: that line.
+- If step 5 created `.specify/.gitattributes`: that this skill made it and that it is not a Spec Kit file. If step 5 left
+  a line to add to it: that line.
 - If `.specify/sdd-init.json` or `.specify/sdd-update/` exists: it was left by an older version of this skill and can be
   deleted by the maintainer. Do not read or delete it.
 - The next step: review the changes and commit them.
