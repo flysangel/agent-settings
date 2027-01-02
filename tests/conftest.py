@@ -932,8 +932,7 @@ class Bot:
 
     def start(self, spec: str, phase: str = "implement") -> int:
         """Register a step in the clone; its ID."""
-        return self.drive("start", "--spec", spec, "--phase", phase, "--agent", "claude", "--model", "sonnet",
-                          "--reason", "Work.")["id"]
+        return self.drive("start", "--spec", spec, "--phase", phase, "--agent", "claude")["id"]
 
     def finish(self, step: int, *more: str) -> dict:
         return self.drive("finish", "--id", str(step), "--status", "completed", "--summary", "Done.", *more)

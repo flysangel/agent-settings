@@ -893,10 +893,10 @@ def command_dispatch(work: Work, options) -> dict:
     if not step or step["id"] != options.step:
         raise Failure("not-ready", "this is not the open step of sdd-drive")
     session = session_id(options.session)
-    work.check(session)
+    work.check(session, options.model, options.reason)
     return {"event": work.add_once("dispatch", ("step", "started_at", "spec", "phase"), spec=step["spec"],
                                    phase=step["phase"], step=step["id"], started_at=step["started_at"],
-                                   agent=step["agent"], model=step["model"], session=session, reason=step["reason"])}
+                                   agent=step["agent"], model=options.model, session=session, reason=options.reason)}
 
 
 # ------------------------------------------------------------------ the documents of a handover
@@ -2043,7 +2043,7 @@ def make_parser() -> Parser:
         target(command(name))
     sub = command("dispatch")
     sub.add_argument("--step", required=True, type=positive)
-    text(sub, "--session")
+    text(sub, "--session", "--model", "--reason")
     sub = command("judge")
     target(sub)
     sub.add_argument("--item", required=True, choices=("platforms", "leftovers", "acceptance", "risk"))

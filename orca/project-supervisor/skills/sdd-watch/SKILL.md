@@ -157,12 +157,12 @@ spec up, for example because its pull request has conflicts, ask once more in th
 
 ## Starting a step
 
-`sdd_drive.next` has the spec, the phase, the `hints` and, in `retry`, the result that makes this a repetition.
+`sdd_drive.next` has the spec, the phase and, in `retry`, the result that makes this a repetition.
 
 1. Choose the model: `opus` for plan and check, `sonnet` for tasks; for implement `sonnet` when the work is mechanical,
    `opus` for new design or after a failure. Write the reason as one English sentence of at most 300 characters.
-2. Run `sdd-drive start --spec <spec> --phase <phase> --agent claude --model <model> --reason '<reason>'`. Keep the
-   `id` and the `prompt` it prints. When it is refused, no step was registered: launch nothing.
+2. Run `sdd-drive start --spec <spec> --phase <phase> --agent claude`. Keep the `id` and the `prompt` it prints.
+   When it is refused, no step was registered: launch nothing.
 3. Launch one executor, with the `prompt` verbatim:
 
    ```text
@@ -171,7 +171,8 @@ spec up, for example because its pull request has conflicts, ask once more in th
 
    When the reply is lost, repeat the same command with `--retry-launch <operationId>` from the error. Never launch a
    second one.
-4. Run `supervise dispatch --step <id> --session <Orca session ID of the launched agent>`.
+4. Run `supervise dispatch --step <id> --session <Orca session ID of the launched agent> --model <model>
+   --reason '<reason>'`, with the model and the reason of point 1.
 5. End the round. Do not wait for the executor; the periodic check wakes you.
 
 `branch-diverged` from `start` is the red line `protected-or-diverged`. After any other refusal, go back to `status`.

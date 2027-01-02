@@ -43,7 +43,7 @@ def root(tmp_path):
 
 
 def brief(m, root: Path, phase: str, agent: str = "claude", git: bool = True, continues: bool = False) -> str:
-    return m.brief_text(root, attempt(7, SPEC, phase, None, agent=agent, model="sonnet"), git, continues)
+    return m.brief_text(root, attempt(7, SPEC, phase, None, agent=agent), git, continues)
 
 
 def flat(text: str) -> str:

@@ -24,13 +24,14 @@ from conftest import START_TIME, SUPERVISE_PY, snapshot, write_tree
 # --------------------------------------------------------------------- helpers
 
 UNTIL = "2030-01-01T00:00:00Z"
+WHY = ("--model", "sonnet", "--reason", "Work.")  # of dispatch
 
 # Every command except handover, with all its required options, so that none of them is a usage error.
 AFTER_HANDOVER = [
     ("status",),
     ("docs",),
     ("sync",),
-    ("dispatch", "--step", "1", "--session", "s1"),
+    ("dispatch", "--step", "1", "--session", "s1", *WHY),
     ("deliver", "--spec", "001-alpha"),
     ("deliver", "--docs"),
     ("judge", "--spec", "001-alpha", "--item", "platforms", "--value", "pass", "--why", "read"),
@@ -91,6 +92,8 @@ def test_usage_errors_print_one_json_and_exit_1(bot, capsys):
         ["status", "--project", project, "--no-such-option"],
         ["status", "--project"],
         ["wait", "--project", project, "--until", UNTIL, "--reason"],
+        ["dispatch", "--project", project, "--step", "1", "--session", "s1", "--model", "sonnet"],
+        ["dispatch", "--project", project, "--step", "1", "--session", "s1", "--reason", "Work."],
     ]
     for args in cases:
         out = io.BytesIO()
@@ -436,7 +439,7 @@ def test_status_docs_while_main_has_no_spec(make_bot):
 def test_status_test_and_blocked_for_a_finished_spec_that_was_not_handed_over(make_bot):
     bot = make_bot({"001-alpha": "done"})
     assert bot.ok("handover")["specs"] == []
-    status = read_status(bot, "test")  # a baseline spec is tested first
+    status = read_status(bot, "test")  # a spec that was finished before is tested first
     assert next_step(status) == ("001-alpha", "test")
     assert [(row["spec"], row["handed_over"]) for row in status["specs"]] == [("001-alpha", False)]
 
@@ -448,21 +451,21 @@ def test_status_test_and_blocked_for_a_finished_spec_that_was_not_handed_over(ma
 def test_dispatch_and_status_of_an_open_step_leftovers_dirty_and_testing(bot):
     bot.ok("handover")
     before = record_bytes(bot)
-    bot.refused("not-ready", "dispatch", "--step", "1", "--session", "s1")  # no open step
+    bot.refused("not-ready", "dispatch", "--step", "1", "--session", "s1", *WHY)  # no open step
     assert record_bytes(bot) == before
 
     step = bot.start("001-alpha")
     status = read_status(bot, "worker-unknown")  # nobody is recorded for the step
-    bot.refused("not-ready", "dispatch", "--step", str(step + 1), "--session", "s1")
+    bot.refused("not-ready", "dispatch", "--step", str(step + 1), "--session", "s1", *WHY)
     assert record_bytes(bot) == before
 
-    event = bot.ok("dispatch", "--step", str(step), "--session", "s1")["event"]
+    event = bot.ok("dispatch", "--step", str(step), "--session", "s1", *WHY)["event"]
     assert fields_of(event) == {"type": "dispatch", "spec": "001-alpha", "phase": "implement", "step": step,
                                 "agent": "claude", "model": "sonnet", "session": "s1", "reason": "Work.",
                                 "started_at": status["sdd_drive"]["open_step"]["started_at"]}
     assert bot.events("dispatch") == [event]
     written = record_bytes(bot)
-    assert bot.ok("dispatch", "--step", str(step), "--session", "s1")["event"] == event
+    assert bot.ok("dispatch", "--step", str(step), "--session", "s1", *WHY)["event"] == event
     assert record_bytes(bot) == written
 
     # An uncommitted change of a running step is not `dirty`.
@@ -480,14 +483,14 @@ def test_dispatch_and_status_of_an_open_step_leftovers_dirty_and_testing(bot):
     read_status(bot, "worker-unknown")
 
     # The form `orca agent launch` prints names the same session.
-    bot.ok("dispatch", "--step", str(step), "--session", "s9")
-    bot.ok("dispatch", "--step", str(step), "--session", "orca_session_id:s1")
+    bot.ok("dispatch", "--step", str(step), "--session", "s9", *WHY)
+    bot.ok("dispatch", "--step", str(step), "--session", "orca_session_id:s1", *WHY)
     bot.agents = {"s1": "working"}
     read_status(bot, "worker-running")
 
     # What the abandoned step left is continued; any other uncommitted change is not.
     bot.drive("abandon", "--id", str(step))
-    bot.refused("not-ready", "dispatch", "--step", str(step), "--session", "s1")
+    bot.refused("not-ready", "dispatch", "--step", str(step), "--session", "s1", *WHY)
     assert next_step(read_status(bot, "start")) == ("001-alpha", "implement")
     write_tree(bot.workspace, {"src/other.txt": "somebody else\n"})
     read_status(bot, "dirty")
@@ -1493,8 +1496,12 @@ def test_a_spec_the_maintainer_merged_counts_as_merged(bot):
     bot.ok("handover")
     bot.commit_source(bot.spec_files("001-alpha", "done"), push=True)
     bot.ok("sync")
-    assert read_status(bot, "test")["specs"][0]["merged"] is False  # sdd-drive decides, and has not tested it yet
+    assert read_status(bot, "test")["specs"][0]["merged"] is False  # sdd-drive decides, and has not tested and checked it yet
     assert bot.drive("test", "--spec", "001-alpha", "--agent", "claude")["passed"]
+    assert next_step(read_status(bot, "start")) == ("001-alpha", "check")
+    assert bot.finish(bot.start("001-alpha", "check"), "--convergence", "converged")["outcome"] == "succeeded"
+    read_status(bot, "sync")  # the check left main for the branch of the spec
+    bot.ok("sync")
     status = read_status(bot, "final-report")
     assert status["specs"][0]["merged"] is True and not bot.events("merge")
     assert "`001-alpha`：已合併" in bot.ok("report", "--final")["text"]
@@ -1504,7 +1511,7 @@ def test_a_step_of_a_new_clone_has_no_executor_of_the_old_one(bot, monkeypatch):
     """sdd-drive counts from 1 again in a new clone, so the number alone does not tell which step it is."""
     bot.ok("handover")
     step = bot.start("001-alpha")
-    bot.ok("dispatch", "--step", str(step), "--session", "old")
+    bot.ok("dispatch", "--step", str(step), "--session", "old", *WHY)
     bot.agents = {}
     read_status(bot, "worker-ended")
     bot.workspace.rename(bot.tmp / "away")
@@ -1516,7 +1523,7 @@ def test_a_step_of_a_new_clone_has_no_executor_of_the_old_one(bot, monkeypatch):
 
     bot.agents = {"old": "working"}
     read_status(bot, "worker-unknown")
-    event = bot.ok("dispatch", "--step", str(step), "--session", "old")["event"]  # the same words, another step
+    event = bot.ok("dispatch", "--step", str(step), "--session", "old", *WHY)["event"]  # the same words, another step
     first, second = bot.events("dispatch")
     assert second == event and first["started_at"] != second["started_at"]
     read_status(bot, "worker-running")

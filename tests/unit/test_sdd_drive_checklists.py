@@ -47,7 +47,7 @@ def without_own(root: Path) -> dict:
 
 
 def start(m, root: Path, *extra: str, phase: str = "implement", agent: str = "claude"):
-    return start_step(m, root, SPEC, phase, agent, "sonnet", "Work.", *extra)
+    return start_step(m, root, SPEC, phase, agent, *extra)
 
 
 # ======================================================== status

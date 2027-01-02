@@ -10,7 +10,7 @@ subagent or a worker) does a step, and the coordinator calls start before it and
 Usage:
     uv run sdd_drive.py status                                   prerequisites, state of every spec, next step
     uv run sdd_drive.py start    --spec <dir> --phase plan|tasks|implement|check --agent claude|agy
-                                 --model <model> --reason <text> [--ignore-checklists]
+                                 [--ignore-checklists]
                                                                  register a step and write its work brief
     uv run sdd_drive.py finish   --id <n> --status completed|failed --summary <text>
                                  [--convergence converged|tasks-appended]
@@ -84,9 +84,8 @@ PROBLEM_CODES = (
 HINT_CODES = ("report-mismatch",)  # problems that do not make a step fail
 CONVERGENCES = ("converged", "tasks-appended")
 FAILURE_KINDS = ("requirements", "blocked-task", "tests", "tooling", "other")
-REASON_LIMIT, STEP_LIMIT, TEXT_LIMIT = 300, 200, 1000
+STEP_LIMIT, TEXT_LIMIT = 200, 1000
 
-MODEL = re.compile(r"^[A-Za-z0-9._\[\]-]{1,64}\Z")
 ID_FORM = re.compile(r"^[1-9][0-9]{0,8}\Z")
 TIME_FORM = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 HASH_FORM = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -100,10 +99,10 @@ CHECKLIST_ITEM = re.compile(r"\s*- \[([ xX])\](.*)")
 LINE_BREAK = re.compile(r"\r\n|\r|\n")
 PLACEHOLDER_COMMANDS = ("n/a", "none", "tbd")
 
-STATE_KEYS = ("tool", "schema", "attempts", "baseline", "baseline_reset", "tests")
+STATE_KEYS = ("tool", "schema", "attempts", "tests")
 ATTEMPT_KEYS = (
-    "id", "spec", "phase", "agent", "model", "reason", "started_at", "ended_at", "outcome", "report", "problems",
-    "worktree", "task_ids", "convergence", "tasks_hash", "appended",
+    "id", "spec", "phase", "agent", "started_at", "ended_at", "outcome", "report", "problems", "worktree", "task_ids",
+    "convergence", "tasks_hash", "appended",
 )
 PROBLEM_KEYS = ("code", "paths")
 TEST_KEYS = ("spec", "tasks_hash", "command", "exit_code", "head", "at")
@@ -114,14 +113,14 @@ STATUS_KEYS = (
     "specs", "next",
 )
 NEXT_KEYS = (
-    "action", "spec", "phase", "branch", "retry", "failures", "test_command", "covers", "hints", "checklists",
+    "action", "spec", "phase", "branch", "retry", "failures", "test_command", "covers", "checklists",
 )
-OPEN_KEYS = ("id", "spec", "phase", "agent", "model", "reason", "started_at")
-LAST_KEYS = ("id", "spec", "phase", "agent", "model", "outcome", "ended_at")
+OPEN_KEYS = ("id", "spec", "phase", "agent", "started_at")
+LAST_KEYS = ("id", "spec", "phase", "agent", "outcome", "ended_at")
 
 USAGE = (
     "usage: sdd_drive.py status"
-    " | start --spec <dir> --phase plan|tasks|implement|check --agent claude|agy --model <model> --reason <text>"
+    " | start --spec <dir> --phase plan|tasks|implement|check --agent claude|agy"
     " [--ignore-checklists]"
     " | finish --id <n> --status completed|failed --summary <text> [--convergence converged|tasks-appended]"
     " [--kind requirements|blocked-task|tests|tooling|other --step <text> --failure-reason <text>] [--tasks <ids>]"
@@ -135,7 +134,6 @@ MESSAGES = {
     "state-unreadable": "the records in .specify/sdd-drive/ are unreadable at {}; nothing was changed. When no step is "
                         "running, the maintainer deletes .specify/sdd-drive/ by hand; every spec is then tested and "
                         "checked once more",
-    "secret": "the reason or the model looks like a secret; nothing was written",
     "locked": "another sdd-drive command is running in this project",
     "step-open": "step {} ({} of {}) was started by {} at {} and has not ended; finish or abandon it first",
     "no-open-step": "there is no open step with this id",
@@ -477,9 +475,8 @@ class Unreadable(Exception):
         self.path = path
 
 
-def empty_state(baseline: list[str], reset: bool = False) -> dict:
-    return {"tool": "sdd-drive", "schema": 2, "attempts": [], "baseline": list(baseline), "baseline_reset": reset,
-            "tests": []}
+def empty_state() -> dict:
+    return {"tool": "sdd-drive", "schema": 3, "attempts": [], "tests": []}
 
 
 def _need(cond: bool, path: str) -> None:
@@ -599,9 +596,6 @@ def validate_attempt(attempt, path: str, last: bool) -> None:
     _need(spec_name_ok(attempt["spec"]), path + ".spec")
     _need(attempt["phase"] in PHASES, path + ".phase")
     _need(isinstance(attempt["agent"], str) and attempt["agent"] in AGENT_SKILLS, path + ".agent")
-    _need(isinstance(attempt["model"], str) and MODEL.match(attempt["model"]) is not None, path + ".model")
-    _need(text_ok(attempt["reason"], REASON_LIMIT), path + ".reason")
-    _scanned(attempt["reason"], path + ".reason")
     _time(attempt["started_at"], path + ".started_at")
     outcome = attempt["outcome"]
     _need(outcome in OUTCOMES or (outcome is None and last), path + ".outcome")  # only the last one may be open
@@ -622,7 +616,7 @@ def validate_attempt(attempt, path: str, last: bool) -> None:
 def validate_state(data) -> dict:
     _keys(data, STATE_KEYS, "(top level)")
     _need(data["tool"] == "sdd-drive", "tool")
-    _need(_is_int(data["schema"]) and data["schema"] == 2, "schema")
+    _need(_is_int(data["schema"]) and data["schema"] == 3, "schema")
     _need(isinstance(data["attempts"], list), "attempts")
     last_id = 0
     for index, attempt in enumerate(data["attempts"]):
@@ -630,10 +624,6 @@ def validate_state(data) -> dict:
         validate_attempt(attempt, path, index == len(data["attempts"]) - 1)
         _need(attempt["id"] > last_id, path + ".id")
         last_id = attempt["id"]
-    baseline = data["baseline"]
-    _need(isinstance(baseline, list) and all(spec_name_ok(b) for b in baseline) and len(set(baseline)) == len(baseline),
-          "baseline")
-    _need(isinstance(data["baseline_reset"], bool), "baseline_reset")
     _need(isinstance(data["tests"], list), "tests")
     for index, test in enumerate(data["tests"]):
         path = f"tests[{index}]"
@@ -648,12 +638,23 @@ def validate_state(data) -> dict:
     return data
 
 
+def convert_schema2(data: dict) -> dict:
+    """The records of the version before in the form of schema 3: without the fields that are gone."""
+    def without(value, *keys: str):
+        return {k: v for k, v in value.items() if k not in keys} if isinstance(value, dict) else value
+
+    state = dict(without(data, "baseline", "baseline_reset"), schema=3)
+    if isinstance(state.get("attempts"), list):
+        state["attempts"] = [without(attempt, "model", "reason") for attempt in state["attempts"]]
+    return state
+
+
 def state_path(root: Path) -> Path:
     return own_dir(root) / STATE_NAME
 
 
 def load_state(root: Path) -> dict | None:
-    """The validated records, or None when there are none yet. Raises Unreadable."""
+    """The validated records, or None when there are none yet. Nothing is written. Raises Unreadable."""
     path = state_path(root)
     if not path.is_file():
         return None
@@ -661,6 +662,8 @@ def load_state(root: Path) -> dict | None:
         data = json.loads(shared(path.read_bytes).decode("utf-8"))
     except (OSError, ValueError):
         raise Unreadable("(file)")
+    if isinstance(data, dict) and _is_int(data.get("schema")) and data["schema"] == 2:
+        data = convert_schema2(data)
     return validate_state(data)
 
 
@@ -671,8 +674,7 @@ def open_attempt(state: dict) -> dict | None:
 
 
 def save_state(root: Path, state: dict) -> None:
-    """Write the records (same-folder temporary file, then replace); the first write freezes the baseline. The files of
-    earlier versions have no use after it."""
+    """Write the records (same-folder temporary file, then replace)."""
     ensure_own_dir(root)
     validate_state(json.loads(dumps(state)))
     atomic_write(state_path(root), dumps(state))
@@ -1080,17 +1082,6 @@ def test_command(root: Path, spec: str) -> tuple[str | None, str | None]:
     return None, "missing"
 
 
-def computed_baseline(root: Path) -> list[str]:
-    """Specs whose tasks exist and are all checked (used until the records are first written, D23)."""
-    result = []
-    for spec in spec_dirs(root):
-        if tasks_generated(root, spec):
-            total, open_, _ = task_counts(root, spec)
-            if total and not open_:
-                result.append(spec)
-    return result
-
-
 class Context:
     """Everything status needs, computed once from the files and the records."""
 
@@ -1102,9 +1093,6 @@ class Context:
 
     def attempts_for(self, spec: str, phase: str | None = None) -> list[dict]:
         return [a for a in self.state["attempts"] if a["spec"] == spec and (phase is None or a["phase"] == phase)]
-
-    def is_baseline(self, spec: str) -> bool:
-        return spec in self.state["baseline"] and not self.attempts_for(spec, "implement")
 
     def failures(self, spec: str) -> dict:
         counts = {key: 0 for key in FAILURE_KEYS}
@@ -1119,14 +1107,11 @@ class Context:
         return attempts[-1] if attempts else None
 
     def done(self, spec: str) -> bool:
-        """All tasks checked, and tasks.md as it is now passed a test (baseline) or a convergence check."""
+        """All tasks checked, and tasks.md as it is now passed a convergence check."""
         total, open_, _ = task_counts(self.root, spec)
         if not tasks_generated(self.root, spec) or open_:
             return False
         current = tasks_hash(self.root, spec)
-        if self.is_baseline(spec):
-            tests = self.tests_for(spec, current)
-            return bool(tests) and tests[-1]["exit_code"] == 0
         return any(a["outcome"] == "succeeded" and a["convergence"] == "converged" and a["tasks_hash"] == current
                    for a in self.attempts_for(spec, "check"))
 
@@ -1143,9 +1128,9 @@ class Context:
         if open_:
             return "implement"
         tests = self.tests_for(spec, tasks_hash(self.root, spec))
-        if not self.is_baseline(spec) and self.git:
+        if self.git:
             tests = [t for t in tests if t["head"] == self.head]
-        if not self.is_baseline(spec) and tests and tests[-1]["exit_code"] == 0:
+        if tests and tests[-1]["exit_code"] == 0:
             return "check"
         return "test"
 
@@ -1187,8 +1172,8 @@ class Context:
             tests = [t for t in self.state["tests"] if t["spec"] == spec]
             if tests and tests[-1]["exit_code"] != 0:
                 state = "failed"
-        return {"spec": spec, "state": state, "next_phase": phase, "baseline": self.is_baseline(spec),
-                "tasks_total": total, "tasks_open": open_, "failures": self.failures(spec)}
+        return {"spec": spec, "state": state, "next_phase": phase, "tasks_total": total, "tasks_open": open_,
+                "failures": self.failures(spec)}
 
     def specs(self) -> list[dict]:
         return [self.spec_state(spec) for spec in spec_dirs(self.root)]
@@ -1225,30 +1210,6 @@ def open_checklists(root: Path, spec: str) -> list[dict]:
         counts[path.relative_to(root).as_posix()] = count
     return [{"path": clean_path(rel), "total": total, "open": open_}
             for rel, (total, open_) in sorted(counts.items()) if open_ != 0]
-
-
-def hints(root: Path, ctx: Context, row: dict, phase: str) -> dict:
-    spec = row["spec"]
-    spec_text = read_text(root / "specs" / spec / "spec.md") or ""
-    plan = root / "specs" / spec / "plan.md"
-    contracts = root / "specs" / spec / "contracts"
-    models: list[str] = []
-    for attempt in ctx.state["attempts"]:
-        if attempt["model"] not in models:
-            models.append(attempt["model"])
-    result = {
-        "requirements": len(set(re.findall(r"\bFR-\d+\b", spec_text))),
-        "user_stories": len(re.findall(r"^#{2,4}\s+User Story\b", spec_text, re.MULTILINE)),
-        "plan_bytes": plan.stat().st_size if plan.is_file() else 0,
-        "contracts": sum(1 for p in contracts.iterdir() if p.is_file()) if contracts.is_dir() else 0,
-        "tasks_total": row["tasks_total"],
-        "tasks_open": row["tasks_open"],
-        "phase_failures": row["failures"].get(phase, 0),
-        "models_used": models,
-    }
-    if phase == "check":
-        result["check_failures"] = row["failures"].get("check", 0)
-    return result
 
 
 def covers(ctx: Context, rows: list[dict], spec: str, command: str | None) -> list[str]:
@@ -1302,7 +1263,6 @@ def compute_status(root: Path, state: dict, ctx: Context, locked: bool = False,
             nxt["covers"] = covers(ctx, rows, spec, command) if command else [spec]
         else:
             nxt["retry"] = ctx.next_phase(spec)[0]
-            nxt["hints"] = hints(root, ctx, current, phase)
             if phase == "implement":
                 nxt["checklists"] = open_checklists(root, spec)
     leftovers = False
@@ -1363,7 +1323,7 @@ def read_records(root: Path) -> dict:
         state = load_state(root)
     except Unreadable as error:
         raise fail("state-unreadable", error.path, detail=error.path)
-    return empty_state(computed_baseline(root)) if state is None else state
+    return empty_state() if state is None else state
 
 
 # ------------------------------------------------------------- work brief
@@ -1620,7 +1580,7 @@ def brief_text(root: Path, attempt: dict, git: bool, continues: bool = False) ->
 # command: (required options, optional options, flags)
 ARGUMENTS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]] = {
     "status": ((), (), ()),
-    "start": (("--spec", "--phase", "--agent", "--model", "--reason"), (), ("--ignore-checklists",)),
+    "start": (("--spec", "--phase", "--agent"), (), ("--ignore-checklists",)),
     "finish": (("--id", "--status", "--summary"),
                ("--convergence", "--kind", "--step", "--failure-reason", "--tasks"), ()),
     "abandon": (("--id",), (), ()),
@@ -1630,8 +1590,6 @@ VALUES = {
     "--spec": spec_name_ok,
     "--phase": lambda value: value in PHASES,
     "--agent": lambda value: value in AGENT_SKILLS,
-    "--model": lambda value: MODEL.match(value) is not None,
-    "--reason": lambda value: text_ok(value, REASON_LIMIT),
     "--id": lambda value: ID_FORM.match(value) is not None,
     "--status": lambda value: value in ("completed", "failed"),
     "--summary": lambda value: text_ok(value, TEXT_LIMIT),
@@ -1753,8 +1711,8 @@ def new_attempt(state: dict, options: dict) -> dict:
     attempt = {key: None for key in ATTEMPT_KEYS}
     attempt.update({
         "id": state["attempts"][-1]["id"] + 1 if state["attempts"] else 1, "spec": options["--spec"],
-        "phase": options["--phase"], "agent": options["--agent"], "model": options["--model"],
-        "reason": options["--reason"], "started_at": utc_now(), "problems": [],
+        "phase": options["--phase"], "agent": options["--agent"], "started_at": utc_now(),
+        "problems": [],
     })
     return attempt
 
@@ -1762,8 +1720,6 @@ def new_attempt(state: dict, options: dict) -> dict:
 def command_start(io: Io, options: dict) -> int:
     root = io.root
     spec, phase = options["--spec"], options["--phase"]
-    if secret(options["--reason"]) or secret(options["--model"]):
-        raise fail("secret")
     check_speckit(root, options["--agent"])
     if not spec_dirs(root):
         raise fail("no-specs")
@@ -1792,8 +1748,7 @@ def command_start(io: Io, options: dict) -> int:
     brief = f"{OWN_DIR}/{BRIEF_NAME}"
     return io.emit({
         "id": attempt["id"], "spec": spec, "phase": phase, "branch": spec if ctx.git else None,
-        "agent": attempt["agent"], "model": attempt["model"], "reason": attempt["reason"],
-        "started_at": attempt["started_at"], "continues": continues, "brief": brief,
+        "agent": attempt["agent"], "started_at": attempt["started_at"], "continues": continues, "brief": brief,
         "prompt": f"Read {brief} in the project root and do exactly what it says. It must be for step {attempt['id']};"
                   " otherwise stop and say so.",
     })
@@ -1981,7 +1936,7 @@ def ended_view(root: Path, state: dict, attempt: dict, git: bool) -> dict:
     found, total = findings(root, attempt)
     row = Context(root, state).spec_state(attempt["spec"])
     return {
-        **{key: attempt[key] for key in ("id", "spec", "phase", "agent", "model", "reason", "outcome")},
+        **{key: attempt[key] for key in ("id", "spec", "phase", "agent", "outcome")},
         "counts_as_failure": attempt["outcome"] in FAILURE_OUTCOMES,
         "duration_seconds": max(0, int(parse_ts(attempt["ended_at"]) - parse_ts(attempt["started_at"]))),
         "summary": report["summary"] if report is not None else None,

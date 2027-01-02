@@ -496,7 +496,7 @@ def register_every_step(bot) -> None:
 
     def registered(spec: str, phase: str = "implement") -> int:
         step = start(spec, phase)
-        bot.ok("dispatch", "--step", str(step), "--session", f"s{step}")
+        bot.ok("dispatch", "--step", str(step), "--session", f"s{step}", "--model", "sonnet", "--reason", "Work.")
         return step
 
     bot.start = registered

@@ -1,6 +1,7 @@
-"""Unit tests for the files claude/skills/sdd-drive/scripts/sdd_drive.py keeps in .specify/sdd-drive/ (spec 019).
+"""Unit tests for the files claude/skills/sdd-drive/scripts/sdd_drive.py keeps in .specify/sdd-drive/ (specs 019 and 028).
 
-The contract is specs/019-sdd-drive-slim/data-model.md: state.json and open-step.json. The fake projects and the isolation of HOME and git come from test_sdd_drive.py.
+The contract is specs/028-sdd-drive-trim/data-model.md: state.json with schema 3, the conversion of schema 2, and
+open-step.json. The fake projects and the isolation of HOME and git come from test_sdd_drive.py.
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ import pytest
 
 from conftest import git_run, tree_snapshot, write_tree
 from test_sdd_drive import (  # noqa: F401  (drive_env and drive_module are fixtures)
-    FAILED, FINISH, OWN_GITIGNORE, SECRET_TEXT, SECRET_VALUE, START, T0, T1, add_spec, attempt, bare_remote,
+    FAILED, FINISH, OWN_GITIGNORE, SECRET_TEXT, SECRET_VALUE, START, T0, T1, attempt, bare_remote,
     blank_state, commit_all, drive, drive_env, drive_module, finish_step, hash_of, head_of, make_project,
     read_state, run_phase, start_step, state_file, status, tasks_text, test_record, write_state,
 )
@@ -31,18 +32,18 @@ def own(root: Path, name: str) -> Path:
     return root / ".specify" / "sdd-drive" / name
 
 
-# ======================================================== schema 2
+# ======================================================== schema 3
 
 
-def test_the_first_write_creates_the_folder_and_freezes_the_form(m, tmp_path):
+def test_the_first_write_creates_the_folder(m, tmp_path):
     root = make_project(tmp_path, specs={SPEC: {}})
     assert start_step(m, root, SPEC, "plan").code == 0
     assert own(root, ".gitignore").read_bytes() == OWN_GITIGNORE
     assert sorted(p.name for p in own(root, "").iterdir()) == [
         ".gitignore", "brief.md", "lock", "open-step.json", "state.json"]
     data = read_state(root)
-    assert list(data) == ["tool", "schema", "attempts", "baseline", "baseline_reset", "tests"]
-    assert (data["tool"], data["schema"]) == ("sdd-drive", 2)
+    assert list(data) == ["tool", "schema", "attempts", "tests"]
+    assert (data["tool"], data["schema"]) == ("sdd-drive", 3)
     assert list(data["attempts"][0]) == list(attempt())
     assert git_run(root, "status", "--porcelain", "--ignored", ".specify/sdd-drive").startswith("!!")
     assert finish_step(m, root).code == 0
@@ -56,7 +57,7 @@ def first(**changes):
 BAD_FIELDS = [
     ("(top level)", lambda s: s.update(driver=None)),
     ("tool", lambda s: s.update(tool="other")),
-    ("schema", lambda s: s.update(schema=3)),
+    ("schema", lambda s: s.update(schema=4)),
     ("schema", lambda s: s.update(schema=True)),
     ("attempts", lambda s: s.update(attempts={})),
     ("attempts[0]", first(session_id=UUID)),
@@ -67,11 +68,7 @@ BAD_FIELDS = [
     ("attempts[0].phase", first(phase="test")),
     ("attempts[0].agent", first(agent="codex")),
     ("attempts[0].agent", first(agent=["claude"])),
-    ("attempts[0].model", first(model="bad model")),
-    ("attempts[0].reason", first(reason="")),
-    ("attempts[0].reason", first(reason="x" * 301)),
-    ("attempts[0].reason", first(reason="a\nb")),
-    ("attempts[0].reason", first(reason="token=" + SECRET_VALUE)),
+    ("attempts[0]", first(model="opus")),
     ("attempts[0].started_at", first(started_at="2026-11-21 10:00")),
     ("attempts[0].ended_at", first(ended_at=None)),
     ("attempts[1].ended_at", lambda s: s["attempts"][1].update(outcome=None)),
@@ -91,8 +88,7 @@ BAD_FIELDS = [
     ("attempts[0].convergence", first(convergence="yes")),
     ("attempts[0].tasks_hash", first(tasks_hash="abc")),
     ("attempts[0].appended", first(appended="T001")),
-    ("baseline", lambda s: s.update(baseline=[SPEC, SPEC])),
-    ("baseline_reset", lambda s: s.update(baseline_reset="yes")),
+    ("(top level)", lambda s: s.update(baseline=[SPEC])),
     ("tests", lambda s: s.update(tests=None)),
     ("tests[0]", lambda s: s["tests"][0].update(agent="claude")),
     ("tests[0].spec", lambda s: s["tests"][0].update(spec="nonumber")),
@@ -146,16 +142,16 @@ def test_a_record_with_every_field_reads_back(m, tmp_path):
     report = {"status": "failed", "summary": "s", "failure": {"kind": "other", "step": "a", "reason": "b"},
               "tasks": ["T001"]}
     write_state(root, blank_state(
-        attempts=[attempt(1, agent="agy", model="gemini-3.1-pro[1m]", outcome="failed", report=report,
+        attempts=[attempt(1, agent="agy", outcome="failed", report=report,
                           problems=[{"code": "pushed", "paths": []}, {"code": "protected-changed", "paths": ["a"]}]),
                   attempt(3, phase="check", outcome="gaps-found", convergence="tasks-appended",
                           task_ids=["T001", "T002"], appended=["T002"], tasks_hash=HASH),
                   attempt(4, outcome="abandoned", worktree=HASH), attempt(7, outcome=None)],
         tests=[test_record(SPEC, HASH, head="d" * 40)]))
     data = status(m, root)
-    assert data["open_step"] == {"id": 7, "spec": SPEC, "phase": "plan", "agent": "claude", "model": "opus",
-                                 "reason": "Design work.", "started_at": T0}
-    assert data["last_attempt"] == {"id": 4, "spec": SPEC, "phase": "plan", "agent": "claude", "model": "opus",
+    assert data["open_step"] == {"id": 7, "spec": SPEC, "phase": "plan", "agent": "claude",
+                                 "started_at": T0}
+    assert data["last_attempt"] == {"id": 4, "spec": SPEC, "phase": "plan", "agent": "claude",
                                     "outcome": "abandoned", "ended_at": T1}
 
 
@@ -171,17 +167,6 @@ def test_secrets_of_the_report_are_replaced_before_writing(m, tmp_path):
                       "failure": {"kind": "tooling", "step": SECRET_TEXT, "reason": SECRET_TEXT}}
 
 
-def test_the_baseline_is_frozen_by_the_first_write(m, tmp_path):
-    root = make_project(tmp_path, specs={SPEC: {"plan": True, "tasks": (2, 2)},
-                                         "002-beta": {"plan": True, "tasks": (2, 1)}})
-    assert [row["baseline"] for row in status(m, root)["specs"]] == [True, False]
-    assert drive(m, root, "test", "--spec", SPEC, "--agent", "claude").json["passed"]
-    add_spec(root, "002-beta", plan=True, tasks=(2, 2))  # finished by hand later: it never joins
-    commit_all(root)
-    assert read_state(root)["baseline"] == [SPEC]
-    assert [row["baseline"] for row in status(m, root)["specs"]] == [True, False]
-
-
 def test_the_files_of_other_tools_are_untouched(m, tmp_path):
     root = make_project(tmp_path, specs={SPEC: {}})
     write_tree(root, {".specify/sdd-drive-state.json": "{broken", ".specify/.gitignore": "sdd-drive-state.json\n"})
@@ -189,6 +174,74 @@ def test_the_files_of_other_tools_are_untouched(m, tmp_path):
     before = {p: (root / p).read_bytes() for p in (".specify/sdd-drive-state.json", ".specify/.gitignore")}
     assert run_phase(m, root, SPEC, "plan")["outcome"] == "succeeded"
     assert {p: (root / p).read_bytes() for p in before} == before
+
+
+# ======================================================== schema 2
+
+
+def older(state: dict, baseline=()) -> dict:
+    """The same records as the version before wrote them."""
+    attempts = [{k: v for key, value in a.items() for k, v in
+                 ([(key, value), ("model", "opus"), ("reason", "Design.")] if key == "agent" else [(key, value)])}
+                for a in state["attempts"]]
+    return {"tool": "sdd-drive", "schema": 2, "attempts": attempts, "baseline": list(baseline),
+            "baseline_reset": False, "tests": state["tests"]}
+
+
+def two_specs(m, tmp_path: Path) -> tuple[Path, dict]:
+    """001 was part of the baseline and only tested, 002 was checked, 003 is next."""
+    finished = {"plan": True, "tasks": (2, 2)}
+    root = make_project(tmp_path, specs={"001-alpha": finished, "002-beta": finished, "003-gamma": {}})
+    hashes = {name: hash_of(m, root, name) for name in ("001-alpha", "002-beta")}
+    return root, blank_state(
+        attempts=[attempt(1, "002-beta", "implement", task_ids=["T001", "T002"]),
+                  attempt(2, "002-beta", "check", convergence="converged", tasks_hash=hashes["002-beta"])],
+        tests=[test_record("001-alpha", hashes["001-alpha"], head=head_of(root))])
+
+
+def test_schema_2_is_read_without_the_old_fields_and_saved_by_the_next_write(m, tmp_path):
+    root, state = two_specs(m, tmp_path)
+    write_state(root, older(state, baseline=["001-alpha"]))
+    before = tree_snapshot(root)
+    data = status(m, root)
+    # The result of 002 is kept; the baseline does not finish 001 any more.
+    assert [row["state"] for row in data["specs"]] == ["implementing", "done", "not-started"]
+    assert (data["next"]["spec"], data["next"]["phase"]) == ("001-alpha", "check")
+    assert tree_snapshot(root) == before  # status writes nothing
+    assert start_step(m, root, "001-alpha", "check").json["id"] == 3
+    saved = read_state(root)
+    assert list(saved) == ["tool", "schema", "attempts", "tests"] and saved["schema"] == 3
+    assert saved["attempts"][:2] == state["attempts"] and saved["tests"] == state["tests"]
+
+
+def test_an_open_step_of_schema_2_is_still_open_and_can_be_given_up(m, tmp_path):
+    root = make_project(tmp_path, specs={SPEC: {"plan": True}})
+    write_state(root, older(blank_state(attempts=[attempt(1), attempt(2, phase="tasks", outcome=None)])))
+    own(root, "open-step.json").write_bytes(b'{"tool": "sdd-drive", "schema": 1}')
+    data = status(m, root)
+    assert (data["next"]["action"], data["open_step"]["id"]) == ("step-open", 2)
+    assert start_step(m, root, SPEC, "tasks").json["reason"] == "step-open"
+    assert finish_step(m, root).json["reason"] == "snapshot-unreadable"
+    assert read_state(root)["schema"] == 2  # a refusal writes nothing
+    assert drive(m, root, "abandon", "--id", "2").json["outcome"] == "abandoned"
+    assert read_state(root)["schema"] == 3
+    assert status(m, root)["next"]["retry"] == "abandoned"
+
+
+@pytest.mark.parametrize("path,change", [
+    ("attempts", lambda s: s.update(attempts=None)), ("attempts", lambda s: s["tests"] and s.update(attempts={})),
+    ("attempts[0]", lambda s: s["attempts"].insert(0, 1)), ("(top level)", lambda s: s.pop("tests")),
+    ("attempts[0].outcome", lambda s: s["attempts"][0].update(outcome="great")),
+])
+def test_damaged_records_of_schema_2_are_unreadable_and_kept(m, tmp_path, path, change):
+    root, state = two_specs(m, tmp_path)
+    state = older(state)
+    change(state)
+    write_state(root, state)
+    before = state_file(root).read_bytes()
+    result = drive(m, root, "status")
+    assert (result.code, result.json["reason"], result.json["detail"]) == (3, "state-unreadable", path)
+    assert state_file(root).read_bytes() == before
 
 
 # ======================================================== open-step.json
