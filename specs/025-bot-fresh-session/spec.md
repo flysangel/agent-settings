@@ -1,6 +1,6 @@
 # Feature Specification: bot 監督時每份 spec 使用新的 session
 
-**Feature Branch**: `024-bot-fresh-session`
+**Feature Branch**: `025-bot-fresh-session`
 
 **Created**: 2027-01-01
 
@@ -81,7 +81,7 @@
 
 - **FR-005**: 步驟中途用完 context 時，bot MUST 開新的 session 從未完成的任務接續，且 MUST NOT 重做已完成的任務。
 - **FR-006**: 該輪至少多完成一項任務時 MUST NOT 計為失敗；沒有任何進展時 MUST 計入同一卡點最多 2 次的上限，超過時 MUST 停下來等維護者。
-  有進展而接續時 MUST 由同一家執行，不適用 `specs/023-model-routing` 的失敗接手；該家用量用完時依它的用量規則。
+  有進展而接續時 MUST 由同一家執行，不適用 `specs/024-model-routing` 的失敗接手；該家用量用完時依它的用量規則。
 
 **結束後的處理**
 
@@ -110,5 +110,5 @@
 
 ## Assumptions
 
-- 依賴 `specs/022-bot-supervision` 與 `specs/023-model-routing`；同一卡點最多 2 次的上限與停下來等維護者的規則沿用 `specs/022-bot-supervision`。
+- 依賴 `specs/022-bot-supervision` 與 `specs/024-model-routing`；同一卡點最多 2 次的上限與停下來等維護者的規則沿用 `specs/022-bot-supervision`。
 - 只適用於 Orca bot 監督的工作。

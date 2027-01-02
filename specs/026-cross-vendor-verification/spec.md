@@ -1,6 +1,6 @@
 # Feature Specification: 高風險實作由另一家模型驗證並記錄
 
-**Feature Branch**: `025-cross-vendor-verification`
+**Feature Branch**: `026-cross-vendor-verification`
 
 **Created**: 2027-01-01
 
@@ -76,7 +76,7 @@
 
 ### Edge Cases
 
-- 無法判斷複雜度：依 `specs/023-model-routing` 視為高風險，需要驗證。
+- 無法判斷複雜度：依 `specs/024-model-routing` 視為高風險，需要驗證。
 - 驗證者改動了專案：違反只審查的限制，該次驗證不算通過。
 - 驗證者只說有問題，沒有指出位置或違反的需求：不算有效的問題，需要重新驗證。
 
@@ -86,7 +86,7 @@
 
 **何時驗證**
 
-- **FR-001**: 高風險的 spec 通過測試與對照檢查後，bot MUST 再交由另一家模型驗證；高風險的定義沿用 `specs/023-model-routing`。
+- **FR-001**: 高風險的 spec 通過測試與對照檢查後，bot MUST 再交由另一家模型驗證；高風險的定義沿用 `specs/024-model-routing`。
 - **FR-002**: 一般與機械性的 spec MUST NOT 增加這道驗證；原有的對照檢查 MUST 維持不變。
 - **FR-003**: 驗證通過 MUST 是高風險的 spec 自動合併的額外條件。
 
@@ -134,6 +134,6 @@
 
 ## Assumptions
 
-- 依賴 `specs/022-bot-supervision`、`specs/023-model-routing` 與 `specs/024-bot-fresh-session`。
+- 依賴 `specs/022-bot-supervision`、`specs/024-model-routing` 與 `specs/025-bot-fresh-session`。
 - 合併門檻、停下來等維護者與回報的規則沿用 `specs/022-bot-supervision`。
 - 只適用於 Orca bot 監督的工作。

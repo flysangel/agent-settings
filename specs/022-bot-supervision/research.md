@@ -74,12 +74,12 @@
   沒有任何 CI 檢查時不能算通過。
 - **Alternatives considered**: 使用 GitHub 的 auto-merge：需要 repo 設定，也不知道規格方面的條件。
 
-## R7. 高風險改動在 025 之前的處理
+## R7. 高風險改動在 026 之前的處理
 
 - **Decision**: bot 判斷風險為 `high` 時（契約、機密、跨平台、資料遷移、缺乏測試保護或無法判斷），保留 PR 等維護者確認，並記錄「尚無另一家驗證」。對照檢查本來就在全新的 session 進行。
 - **Rationale**: constitution 原則 VIII 要求高風險實作由另一家驗證，不能使用時由同一家全新 session 驗證、記錄原因並等維護者確認。本 spec 只用 Claude，屬於後者。
-  這比 FR-009 更嚴格而不牴觸；`specs/025-cross-vendor-verification` 之後以跨家驗證取代這項等待。
-- **Alternatives considered**: 只等待缺乏測試保護的改動：025 完成前會違反 constitution。
+  這比 FR-009 更嚴格而不牴觸；`specs/026-cross-vendor-verification` 之後以跨家驗證取代這項等待。
+- **Alternatives considered**: 只等待缺乏測試保護的改動：026 完成前會違反 constitution。
 
 ## R8. 定期檢查與喚醒
 

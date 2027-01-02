@@ -1,6 +1,6 @@
 # Feature Specification: 依任務複雜度切換 Claude 與 agy
 
-**Feature Branch**: `023-model-routing`
+**Feature Branch**: `024-model-routing`
 
 **Created**: 2027-01-01
 
