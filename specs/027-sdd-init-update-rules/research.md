@@ -102,6 +102,8 @@
   - R5 的交集，以及查看差異的 `git diff HEAD -- <檔案>`。取回舊內容的方式是 `git show HEAD:<檔案>`；由維護者決定，agent 不執行。
   - `git status --porcelain --untracked-files=all -- .specify/memory/constitution.md specs` 有輸出時，指出檔案並提醒還原。
 - 導入與更新後，`git check-ignore` 顯示兩家的 skill 或 `.specify/integration.json` 被忽略時，提醒它們不會進 git，另一個平台就用不到。
+- 實作時補充（T015 實測）：在 `core.autocrlf=true` 的 clone 更新後，`git status` 會把只有換行不同、內容沒變的範本也標成修改。
+  這些檔案仍列出，另以 `git diff HEAD --numstat` 分辨並註明只有換行不同；真正改過的檔案仍由 R5 判斷，不受影響。
 - `.specify/.workflow-install.lock` 是官方工具留下的空檔案，照常列出；agent 不刪除。
 
 ## R8. 沒有程式，也不新增測試（原則 II、IX）

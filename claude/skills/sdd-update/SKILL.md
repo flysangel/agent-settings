@@ -159,21 +159,24 @@ Run these first:
 
 ```text
 git status --porcelain --untracked-files=all
+git diff HEAD --numstat
 git status --porcelain --untracked-files=all -- .specify/memory/constitution.md specs
 git check-ignore -- .specify/integration.json .claude/skills/speckit-specify/SKILL.md .agents/skills/speckit-specify/SKILL.md
 ```
 
-For `git check-ignore`, exit code 1 without output is expected: nothing is ignored.
+In a project with CRLF line endings, `git status` also marks files as modified when only their line endings changed. Those
+are tracked files that `git diff HEAD --numstat` does not list. For `git check-ignore`, exit code 1 without output is expected: nothing is ignored.
 
 Then tell the maintainer:
 
 - The old and the new version, and which agent was added, if any.
-- Every changed path from the first command, without leaving any out. Say that the scripts are staged only to record
+- Every changed path from the first command, without leaving any out; name separately those where only the line endings
+  changed. Say that the scripts are staged only to record
   their execute permission, and that nothing was committed.
 - Which of those paths are also in the list from step 3: the files the maintainer had changed and the update replaced or
   removed. For each, give `git diff HEAD -- <file>` to compare and `git show HEAD:<file>` to get the old content. What to
   keep is the maintainer's decision.
-- If the second command printed anything: the update must not change the constitution or `specs/`. Name the files and
+- If the third command printed anything: the update must not change the constitution or `specs/`. Name the files and
   remind the maintainer to restore them; do not restore them yourself.
 - If `git check-ignore` printed anything: those Spec Kit files are ignored, so they will not be in git and the other
   platform will not get them until the maintainer stops ignoring them.

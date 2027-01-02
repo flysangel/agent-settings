@@ -67,7 +67,7 @@ description: "027-sdd-init-update-rules 的工作清單"
 - [X] T012 [P] 更新根目錄 `README.md`：現況說明、「在專案導入 Spec Kit」、「與 Spec Kit 官方流程的對照」、「更新專案的 Spec Kit」與「開發」各節改為符合新規則；刪除 `remove`、代建 repository、初始 commit、`.new` 比對副本與 `not network` 的說明（contracts/skills.md「README」、research R11）
 - [X] T013 [P] 在 `claude/skills/sdd-grill/README.md` 刪除提到 `.specify/sdd-init.json` 的文字，只改這一句（research R11）
 - [X] T014 [P] 以 `git rm` 刪除本 repo 的 `.specify/sdd-init.json`（research R11），不動 `.specify/` 的其他檔案
-- [ ] T015 在暫存目錄依 `claude/skills/sdd-init/SKILL.md` 與 `claude/skills/sdd-update/SKILL.md` 的指令逐步走一次 [quickstart.md](./quickstart.md) 情境 1 至 4（Linux，不部署到家目錄），規則與實際行為不符時修正這兩個檔案；再執行自動測試，並確認 `git ls-files claude/skills/sdd-init claude/skills/sdd-update` 只列出兩份 `SKILL.md` 與兩份 `README.md`（SC-004）
+- [X] T015 在暫存目錄依 `claude/skills/sdd-init/SKILL.md` 與 `claude/skills/sdd-update/SKILL.md` 的指令逐步走一次 [quickstart.md](./quickstart.md) 情境 1 至 4（Linux，不部署到家目錄），規則與實際行為不符時修正這兩個檔案；再執行自動測試，並確認 `git ls-files claude/skills/sdd-init claude/skills/sdd-update` 只列出兩份 `SKILL.md` 與兩份 `README.md`（SC-004）
 
 ---
 
