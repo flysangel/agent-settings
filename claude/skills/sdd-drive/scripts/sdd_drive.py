@@ -1437,6 +1437,63 @@ BRIEF_PLAN_INPUT_RESUME = """\
    item; correct them where they do not.
 """
 
+# Only in implement (specs/028-sdd-drive-trim/contracts/decisions.md). The Chinese headings and words are fixed: the
+# coordinator and the maintainer read them. {commit} depends on whether the project is a git repository.
+BRIEF_DECISIONS = """\
+## Decisions of your own
+
+Sometimes the spec, plan.md, tasks.md and the constitution all leave open how to do something, and somebody else might
+well choose differently. In this step, the reasons of such decisions go only into {spec_path}/decisions.md.
+This takes precedence over the rule above to write down reasons in the documents of this spec.
+
+1. Record such a decision at the moment you make it, then go on. Do not stop and do not ask.
+2. Do not record what has only one reasonable way, what follows the existing conventions of the project, or what a
+   document already settles.
+3. As alternatives, write only what you really compared when you decided. When you compared nothing, say so with
+   `沒有比較過其他做法`; never make up alternatives afterwards.
+4. Give each decision exactly one category; when you are not sure, take the one that comes first in this list:
+   - A: how you read a requirement: the spec can be read in two ways or does not mention the case
+   - B: an external interface: names and parameters of commands, output fields, exit codes, settings
+   - C: stored data: the format and place of records, file names
+   - D: secrets and permissions: what counts as a secret, credentials, behaviour that affects something outside
+   - E: default values and error handling
+   - F: trade-offs in the tests
+   - G: internal structure
+5. A decision that affects several files is one entry that lists all of them.
+6. When the only workable way would violate the spec or the constitution, it is not a decision of your own: do not
+   record it, stop, and report status failed with kind requirements.
+7. Keep the entries that are already there, add new ones at the end, number them on from D001, and never renumber.
+8. When there is no entry at the end of this step, the file says so as shown below; do not invent any. Remove that line
+   when you add the first entry.
+9. Write the entries in Traditional Chinese, without secret values, personal e-mail addresses or paths of this machine.
+{commit}
+The format, with the headings and labels exactly as they are here:
+
+```markdown
+# 自行決定的事項
+
+## D001 [B] <short title>
+
+- 決定：<what you decided>
+- 檔案：<every file it affects, in backticks>
+- 文件的空白：<which document does not settle what>
+- 比較過的做法：<what you compared and why not, or 沒有比較過其他做法>
+- 理由：<why>
+```
+
+Without any entry:
+
+```markdown
+# 自行決定的事項
+
+沒有自行決定的事項。
+```
+"""
+BRIEF_DECISIONS_COMMIT = """\
+10. Commit an entry together with the task it belongs to, and have the file committed when you finish, also when you
+    report status failed.
+"""
+
 # Only in implement (research.md R9). {commit}, {failed} and {state} depend on whether the project is a git repository.
 BRIEF_PARALLEL = """\
 ## Parallel tasks
@@ -1452,14 +1509,17 @@ state of its files: part of it may already be done.
    is not a failure.
 4. A subagent does exactly one task. Its model MUST NOT be stronger than yours; use a weaker one for mechanical work.
    Give it the task ID and the full text of the task, the files it may change, the paths of the design documents it
-   needs, the tests to run (only the tests of its own files), and this text:
+   needs, the tests to run (only the tests of its own files), the section "Decisions of your own" and this text:
 
    Do only this task and change only the files listed for it. Do not check off tasks in tasks.md.{state}
    Do not start subagents. Do not change the constitution, any spec.md, plan-input.md or checklist, or any file of
-   Spec Kit. Never write secret values into files. When you are done, report the files you changed, the result of the
-   tests, and whether the task is done or why it is not.
+   Spec Kit. Never write secret values into files. Do not write {spec_path}/decisions.md:
+   for every decision that the section "Decisions of your own" asks to record, give the content of the entry in your
+   report instead. When you are done, report the files you changed, the result of the tests, and whether the task is
+   done or why it is not.
 
-5. Only you check tasks off{commit}. Check the work of a subagent before you accept it.
+5. Only you check tasks off{commit}. Check the work of a subagent before you accept it. When you accept it, write the
+   decisions it reported into {spec_path}/decisions.md yourself{same}.
 6. When a task fails, let the tasks that are running end, check off the ones that are done{failed}, start no other
    task, and report status failed with the failed task IDs in tasks.
 """
@@ -1467,11 +1527,12 @@ PARALLEL_LIMIT = 5
 BRIEF_PARALLEL_GIT = {
     "state": " Do not commit, and run\n   no git command that changes the state of the repository.",
     "commit": " and commit",
+    "same": ", in the same commit as the task",
     "failed": " and commit them, put what\n"
               "   the failed tasks left behind in a separate commit whose message says it is unfinished and names the\n"
               "   task IDs",
 }
-BRIEF_PARALLEL_NO_GIT = {"state": "", "commit": "", "failed": ""}
+BRIEF_PARALLEL_NO_GIT = {"state": "", "commit": "", "same": "", "failed": ""}
 
 BRIEF_GIT_COMMIT = """\
 - Commit to the current branch each time a document or a group of tasks is done; follow the commit message rules of
@@ -1562,8 +1623,9 @@ def brief_text(root: Path, attempt: dict, git: bool, continues: bool = False) ->
         delete = BRIEF_PLAN_INPUT_DELETE_GIT if git else BRIEF_PLAN_INPUT_DELETE_NO_GIT
         parts.append(BRIEF_PLAN_INPUT.format(delete=delete, **values) + (BRIEF_PLAN_INPUT_RESUME if continues else ""))
     if phase == "implement":
+        parts.append(BRIEF_DECISIONS.format(commit=BRIEF_DECISIONS_COMMIT if git else "", **values))
         wording = BRIEF_PARALLEL_GIT if git else BRIEF_PARALLEL_NO_GIT
-        parts.append(BRIEF_PARALLEL.format(limit=PARALLEL_LIMIT, **wording))
+        parts.append(BRIEF_PARALLEL.format(limit=PARALLEL_LIMIT, **wording, **values))
     if git:
         commit = BRIEF_GIT_CHECK if phase == "check" else BRIEF_GIT_COMMIT
         parts.append(BRIEF_GIT.format(commit=commit.format(**values), **values))

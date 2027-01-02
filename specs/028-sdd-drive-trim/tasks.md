@@ -44,7 +44,7 @@ T001 到 T007 每一個完成時，全部測試 MUST 通過：`uv run --with pyt
 
 **Independent Test**：只有 implement 的工作說明含紀錄的規則與格式；check 步驟改動 `decisions.md` 不判失敗，未提交仍是 `uncommitted`。
 
-- [ ] T006 [US2] 依 contracts/cli.md「工作說明」第 1 到 4 項、contracts/decisions.md 與 research R7、R8：在 `claude/skills/sdd-drive/scripts/sdd_drive.py` 的 implement 工作說明加上英文的 `## Decisions of your own` 一節（固定的中文標題文字照 contracts/decisions.md），並在平行任務規則中要求 subagent 不寫該檔、於回報附上內容、由執行者接受任務時記入同一個 commit；欄位規則見 data-model.md 第 3 節 `decisions.md` 的 `編號`、`類別`、`決定與檔案`、`文件的空白`、`比較過的做法`、`理由`；plan、tasks、check 的工作說明不提。在 `tests/unit/test_sdd_drive_brief.py` 測試依步驟與 git 含有或不含該節，不逐字比對規則
+- [X] T006 [US2] 依 contracts/cli.md「工作說明」第 1 到 4 項、contracts/decisions.md 與 research R7、R8：在 `claude/skills/sdd-drive/scripts/sdd_drive.py` 的 implement 工作說明加上英文的 `## Decisions of your own` 一節（固定的中文標題文字照 contracts/decisions.md），並在平行任務規則中要求 subagent 不寫該檔、於回報附上內容、由執行者接受任務時記入同一個 commit；欄位規則見 data-model.md 第 3 節 `decisions.md` 的 `編號`、`類別`、`決定與檔案`、`文件的空白`、`比較過的做法`、`理由`；plan、tasks、check 的工作說明不提。在 `tests/unit/test_sdd_drive_brief.py` 測試依步驟與 git 含有或不含該節，不逐字比對規則
 - [ ] T007 [US2] 依 research R9 與 contracts/cli.md「驗收」：在 `claude/skills/sdd-drive/scripts/sdd_drive.py` 的 check 驗收中，本 spec 的 `decisions.md` 不列入 `check-touched-files`，「沒有漏做卻多了 commit」只在它的內容也沒有變時才判為問題；不新增 `problems` 代碼，不解析該檔。在 `tests/unit/test_sdd_drive.py` 測試：改動並提交不判失敗、同時改其他檔案仍失敗、未提交是 `uncommitted`、沒有該檔不影響驗收、別的 spec 的 `decisions.md` 仍列入
 
 **Checkpoint**：US2 的程式行為完成，全部測試通過。

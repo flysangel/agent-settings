@@ -1,4 +1,4 @@
-"""Unit tests for the work brief of claude/skills/sdd-drive/scripts/sdd_drive.py (spec 019).
+"""Unit tests for the work brief of claude/skills/sdd-drive/scripts/sdd_drive.py (specs 019 and 028).
 
 The contract is specs/019-sdd-drive-slim/contracts/cli.md, the section on brief.md (items 1-5, 7 and 8), with the
 protected files and the report of data-model.md, sections 2 and 3. The fake projects and the isolation of HOME and git
@@ -347,7 +347,47 @@ def test_plain_english_without_paths_or_agent_specifics(m, root, agent, phase, g
     assert not re.search(r"\b(opus|sonnet|haiku|fable|gemini|gpt)\b", text, re.IGNORECASE)
     assert "{" not in text and "}" not in text
     assert "\r" not in text and text.endswith("\n")
+    if phase == "implement":
+        text = text.replace(decisions_section(text), "")  # its format has fixed Chinese words
     assert not re.search("[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uff00-\uffef]", text)
+
+
+# ======================================================== decisions of the executor (spec 028)
+
+
+DECISIONS = "## Decisions of your own"
+
+
+def decisions_section(text: str) -> str:
+    return text.split(DECISIONS + "\n")[1].split("\n## Parallel tasks")[0]
+
+
+@pytest.mark.parametrize("git", [True, False])
+@pytest.mark.parametrize("phase", PHASES)
+def test_only_implement_asks_for_the_record_of_decisions(m, root, phase, git):
+    text = brief(m, root, phase, git=git)
+    assert (DECISIONS + "\n" in text) is (phase == "implement")
+    assert ("decisions.md" in text) is (phase == "implement")
+
+
+@pytest.mark.parametrize("git", [True, False])
+def test_the_record_names_its_file_its_categories_and_its_format(m, root, git):
+    section = decisions_section(brief(m, root, "implement", git=git))
+    assert f"{SPEC_PATH}/decisions.md" in section
+    assert re.findall(r"^   - ([A-Z]):", section, re.MULTILINE) == list("ABCDEFG")
+    for fixed in ("# 自行決定的事項", "## D001 [B] ", "- 決定：", "- 檔案：", "- 文件的空白：", "- 比較過的做法：", "- 理由：",
+                  "沒有比較過其他做法", "沒有自行決定的事項。"):
+        assert fixed in section, fixed
+    assert ("ommit" in section) is git
+    assert max(len(line) for line in section.split("\n")) <= 120
+
+
+@pytest.mark.parametrize("git", [True, False])
+def test_a_subagent_reports_its_decisions_and_the_executor_records_them(m, root, git):
+    section = parallel_section(brief(m, root, "implement", git=git))
+    has(section, f"Do not write {SPEC_PATH}/decisions.md", "in your report instead. When you are done, report the files you changed",
+        f"write the decisions it reported into {SPEC_PATH}/decisions.md yourself")
+    assert ("in the same commit as the task" in flat(section)) is git
 
 
 # ======================================================== start writes this text
