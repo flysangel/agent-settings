@@ -55,7 +55,7 @@ T001 到 T007 每一個完成時，全部測試 MUST 通過：`uv run --with pyt
 
 **Independent Test**：依 quickstart 情境 4 審閱規則與實際回報。
 
-- [ ] T008 [P] [US3] 依 contracts/skill.md 全文改寫英文的 `claude/skills/sdd-drive/SKILL.md`：刪除「移除」一節列的指令、規則與階段；套用「修改」表（選模型只留一張表、不 commit／push／開 PR、`state-unreadable`、舊 spec）；加入「結束回報新增的一節」1 到 6 項；兩家只有既有的 Agent differences 表不同
+- [X] T008 [P] [US3] 依 contracts/skill.md 全文改寫英文的 `claude/skills/sdd-drive/SKILL.md`：刪除「移除」一節列的指令、規則與階段；套用「修改」表（選模型只留一張表、不 commit／push／開 PR、`state-unreadable`、舊 spec）；加入「結束回報新增的一節」1 到 6 項；兩家只有既有的 Agent differences 表不同
 
 ## Phase 6: Polish
 
